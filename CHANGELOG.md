@@ -72,6 +72,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   values as tokens, and has a modernize mode that audits and proposes before changing anything.
 
 ### Fixed
+- The bundled `figma` MCP server was silently dropped at load. Its `.mcp.json` entry had a `url`
+  but no `"type"`, so Claude Code parsed it as a stdio server and discarded it for having no
+  `command`. It now sets `"type": "http"`, and `claude plugin validate --strict` passes again.
 - `ui-craft` and `ui-designer` gave web measurement advice that did not work against the bundled
   `chrome-devtools` server. Found while measuring a Flutter web app: `lighthouse_audit` does not
   score performance, a trace of a canvas app reports no LCP, a cache-bypassing reload was still
