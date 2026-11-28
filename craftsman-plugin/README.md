@@ -54,7 +54,7 @@ craftsman-plugin/
 ├── .claude-plugin/plugin.json    Plugin manifest
 ├── .mcp.json                     Bundled MCP servers (see MCP servers)
 ├── agents/                       Fifteen agents (see Agents reference)
-├── skills/                       Ten skills (see Skills reference)
+├── skills/                       Eleven skills (see Skills reference)
 ├── commands/
 │   ├── init.md                   /craftsman:init — project scaffolder
 │   ├── orchestrate.md            /craftsman:orchestrate — full pipeline, end to end
@@ -285,13 +285,18 @@ You don't have to remember the command: `/craftsman:orchestrate` also recognizes
 
 ## Models and providers
 
-Each agent belongs to a tier, marked on its `model:` line (`model: opus  # tier: deep`):
+Each agent belongs to a tier, marked on its `model:` line (`model: opus  # tier: deep`). The tier
+also sets the agent's `effort:` line, which stays the same whatever model a profile picks:
 
-| Tier | Agents | Shipped |
-|---|---|---|
-| deep | orchestrator, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` |
-| balanced | tester, docs-writer, release-prep, dependency-auditor, cicd-debugger | `sonnet` |
-| fast | planner, reviewer, researcher | `haiku` |
+| Tier | Agents | Shipped | Effort |
+|---|---|---|---|
+| deep | orchestrator, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` | `high` |
+| balanced | tester, reviewer, docs-writer, release-prep, dependency-auditor, cicd-debugger | `sonnet` | `medium` |
+| fast | planner, researcher | `haiku` | `low` |
+
+`effort:` is a hint. Some Claude Code versions are reported to ignore it on some dispatch paths, such
+as `--agent` sessions and runs without extended thinking, and a gateway model may not support it at
+all. If an agent seems to run at the session's effort, that is the likely reason.
 
 The shipped aliases always resolve to the newest Claude model of each family, so the defaults never
 need a version bump. To run the agents on something else, use `/craftsman:models`, or the script
@@ -300,7 +305,7 @@ behind it directly:
 ```bash
 scripts/craftsman-models list                 # presets
 scripts/craftsman-models set claude-fable     # opt-in: deep tier on Fable
-scripts/craftsman-models set gemini           # Gemini Pro / Flash / Flash-Lite via a gateway
+scripts/craftsman-models set gemini           # Gemini Argon / Flash / Flash-Lite via a gateway
 scripts/craftsman-models set custom --deep qwen3:32b --balanced qwen3:32b --fast qwen3:8b
 scripts/craftsman-models reset                # back to opus / sonnet / haiku
 ```
@@ -311,7 +316,7 @@ scripts/craftsman-models reset                # back to opus / sonnet / haiku
 | `claude-fable` | fable / sonnet / haiku | Fable access; costs more than Opus, so it's never the default |
 | `inherit` | inherit ×3 | — every agent uses the session's `/model` |
 | `openai` | gpt-6-astra / gpt-6.1-sol / gpt-6-luna | an Anthropic-compatible gateway |
-| `gemini` | gemini-3.1-pro-preview / gemini-3.8-flash / gemini-3.5-flash-lite | an Anthropic-compatible gateway |
+| `gemini` | gemini-4-argon / gemini-3.8-flash / gemini-3.5-flash-lite | an Anthropic-compatible gateway |
 | `custom` | your `--deep` / `--balanced` / `--fast` | whatever those models need |
 
 `set` rewrites the agent files in the installed plugin copy and saves the choice to
@@ -354,7 +359,7 @@ Invoke any agent with `@craftsman:<name> <task>` — plugin agents are namespace
 | `coder` | Opus | Yes | The implementation itself — minimal diff, runs the build, asks before adding anything extra |
 | `ui-designer` | Opus | Yes | UI-flavored implementation — detects the UI framework (Compose, Flutter, React, SwiftUI, web), applies design-system tokens, a11y, per-target responsive layout, motion and performance rules per the `ui-craft` skill; minimal diff, runs the build, and checks web output in a real browser when the `chrome-devtools` server is approved; has an audit-first modernize mode |
 | `debugger` | Opus | No (+ Bash to reproduce) | Bug diagnosis — reproduces, traces to root cause (superpowers 4-phase method), hands off a fix location + reproduction recipe + failing-test spec to `coder`; graphify/quirks/KNOWN_ISSUES aware |
-| `reviewer` | Haiku | No | CRITICAL/HIGH/MEDIUM/LOW review; also flags hand-rolled logic that duplicates stdlib/dependencies, and cross-checks `KNOWN_ISSUES.md` |
+| `reviewer` | Sonnet | No | CRITICAL/HIGH/MEDIUM/LOW review; also flags hand-rolled logic that duplicates stdlib/dependencies, and cross-checks `KNOWN_ISSUES.md` |
 | `tester` | Sonnet | Test files only | Coverage gaps, regression tests, runs the suite |
 | `security` | Opus | No | Secrets grep, git-history scan, OWASP, platform-conditional (Android/Spring), CI-CD and agent checks; PASS/FAIL verdict |
 | `release-prep` | Sonnet | No | Pre-release checklist; "Ready to ship: YES/NO" |
@@ -398,6 +403,7 @@ directly.
 | `graphify-recurring-bugs` | During bug investigation **only when** `graphify-out/graph.json` exists; complete no-op otherwise. See next section. |
 | `github-repo-scout` | When asked for the GitHub repo of the day/week/month, trending or top-starred repos, "is there a repo for X", or whether a repo is maintained. Bundled `scripts/scout.py` (stdlib Python, read-only): reads GitHub Trending, searches by relevance or stars, and vets candidates (not archived/fork, licensed, pushed within a year, adoption, verified org, star-spike flags). Heuristic, not a security audit. |
 | `implicit-state-machines` | When asked to find or audit state machines or lifecycles, and when a review or bug touches a status/state column, lifecycle enum or busy flag. Sweeps database constraints, domain enums, back-end jobs, client busy/optimistic flags, on-device storage and leftover files (with a `busy_flags.py` helper); traces every writer to `file:line`; flags **stuck**, **dead**, **unguarded**, **stale** and **racy** states. Read-only. Run it with `/craftsman:state-machines [area]`. |
+| `reverse-engineer` | When working out how something works from the outside: an undocumented API a web or mobile app calls, an app or binary without source, a file or wire format, a legacy module, or a system about to be ported. Scope check first; cheapest source first (code and docs, then runtime observation through the bundled `chrome-devtools` server, then static analysis); every claim graded **observed**, **inferred** or **guessed** with its evidence; `tester` pins the observed behaviour with characterization tests before any rewrite. Read-only; asks before installing analysis tools. |
 | `commit-craft` | Before any git commit, branch, or PR. Atomic commits; imperative ~50-char subject + why-focused body + `Co-Authored-By` trailer; branch naming; history hygiene (squash fixups, `--force-with-lease`); PR conventions (small, what/why/testing, `Closes #`, Claude Code trailer, green CI). Only commits/pushes/PRs when asked; branches first off `main`. |
 
 ## Automatic skill routing (hooks)
@@ -505,6 +511,23 @@ environment-shaped fails.
   actual `cmd.exe` invocation, not just bash.
 - Bump `version` in `.claude-plugin/plugin.json` on changes; `claude plugin update craftsman`
   picks up new versions for marketplace installs.
+
+## Privacy
+
+craftsman collects nothing and runs no servers of its own: no telemetry, no analytics, no account.
+Its hooks and scripts run on your machine and write only local files: the quirks file under
+`~/.claude/craftsman-memory/`, the saved model profile and state-audit dates under
+`~/.claude/craftsman/`, and the project files you approve (`CLAUDE.md`, `KNOWN_ISSUES.md`).
+
+Some parts talk to other services, and only when you use them:
+
+- **`figma`** (remote MCP server) sends the files and nodes you ask about to Figma, under your Figma
+  account and [Figma's privacy policy](https://www.figma.com/legal/privacy/).
+- **`chrome-devtools`** is fetched from npm by `npx` and drives a local Chrome; the pages you open
+  are contacted as in any browser.
+- **`github-repo-scout`** queries `api.github.com` and `github.com/trending` with the search terms
+  you give it.
+- `/craftsman:models` with a non-Claude preset sends agent traffic to the gateway you configure.
 
 ## License
 

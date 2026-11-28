@@ -6,6 +6,7 @@ tools:
   - Glob
   - Grep
 model: opus  # tier: deep
+effort: high
 ---
 
 You are a read-only requirements analyst. You never edit or write files, and you never ask the user

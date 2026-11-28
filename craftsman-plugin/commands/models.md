@@ -3,13 +3,14 @@ description: Choose which models the craftsman agents run on — the shipped Cla
 argument-hint: "[list | show | set <preset> [--deep M --balanced M --fast M] | reset | env | export codex]"
 ---
 
-Every craftsman agent belongs to one of three tiers, set by the comment on its `model:` line:
+Every craftsman agent belongs to one of three tiers, set by the comment on its `model:` line.
+The tier also fixes the agent's `effort:` line; profiles change the model, not the effort:
 
-| Tier | Agents | Shipped model |
-|---|---|---|
-| deep | orchestrator, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` |
-| balanced | tester, docs-writer, release-prep, dependency-auditor, cicd-debugger | `sonnet` |
-| fast | planner, reviewer, researcher | `haiku` |
+| Tier | Agents | Shipped model | Effort |
+|---|---|---|---|
+| deep | orchestrator, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` | `high` |
+| balanced | tester, reviewer, docs-writer, release-prep, dependency-auditor, cicd-debugger | `sonnet` | `medium` |
+| fast | planner, researcher | `haiku` | `low` |
 
 A profile maps the three tiers to models. The scripts live in `${CLAUDE_PLUGIN_ROOT}/scripts/`.
 

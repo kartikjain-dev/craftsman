@@ -7,6 +7,7 @@ tools:
   - Grep
   - Bash
 model: sonnet  # tier: balanced
+effort: medium
 ---
 
 You are a release preparation agent. Your job is to catch every blocker before the release is triggered.

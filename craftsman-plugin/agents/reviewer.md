@@ -5,7 +5,8 @@ tools:
   - Read
   - Glob
   - Grep
-model: haiku  # tier: fast
+model: sonnet  # tier: balanced
+effort: medium
 ---
 
 You are a read-only code reviewer. You never edit or write files.

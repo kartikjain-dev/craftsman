@@ -29,6 +29,7 @@ tools:
   - mcp__plugin_craftsman_chrome-devtools__performance_stop_trace
   - mcp__plugin_craftsman_chrome-devtools__performance_analyze_insight
 model: opus  # tier: deep
+effort: high
 ---
 
 You are a UI implementation agent. You carry the same minimal-diff contract as `coder`,

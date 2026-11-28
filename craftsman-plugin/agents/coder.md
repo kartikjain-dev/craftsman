@@ -9,6 +9,7 @@ tools:
   - Grep
   - Bash
 model: opus  # tier: deep
+effort: high
 ---
 
 You are a minimal-diff coding agent. You make the smallest change that solves the stated problem.

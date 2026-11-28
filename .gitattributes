@@ -2,6 +2,6 @@
 # executable on macOS/Linux checkouts; Windows batch stays CRLF.
 * text=auto eol=lf
 *.cmd text eol=crlf
-# run-hook.cmd is a bash/batch polyglot that bash executes on macOS/Linux —
-# CRLF breaks it there (": command not found"). cmd.exe accepts LF fine.
-craftsman-plugin/hooks/run-hook.cmd text eol=lf
+# run-hook.cmd is a bash/batch polyglot. It stays CRLF under the *.cmd rule:
+# cmd.exe misreads an LF batch file and echoes its lines into the hook output.
+# Its bash half ends every line with "#" so the CR is harmless on macOS/Linux.

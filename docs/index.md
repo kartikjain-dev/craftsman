@@ -6,7 +6,7 @@ title: craftsman
 
 Engineering discipline as the default in [Claude Code](https://code.claude.com): the smallest
 correct change, no fix without a root cause, and an honest report of what was actually verified.
-Fifteen agents, ten skills, nine slash commands, and a cross-platform hook system — installable in
+Fifteen agents, eleven skills, nine slash commands, and a cross-platform hook system — installable in
 two commands. The agents and skills can also be exported to Codex CLI.
 
 ## Install

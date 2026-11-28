@@ -41,9 +41,12 @@ REM No bash found - exit silently rather than error
 REM (plugin still works, just without hook context injection)
 exit /b 0
 CMDBLOCK
-
-# Unix: run the named script directly
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-SCRIPT_NAME="$1"
-shift
-exec bash "${SCRIPT_DIR}/${SCRIPT_NAME}" "$@"
+# Unix: run the named script directly. This file is stored with CRLF endings,
+# which cmd.exe needs (with LF it misreads the batch lines and echoes them into
+# the hook output). The trailing "#" on each line below turns the CR into part
+# of a comment, so bash and sh never see it. Keep it there, and keep blank
+# lines out of this half.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)" #
+SCRIPT_NAME="$1" #
+shift #
+exec bash "${SCRIPT_DIR}/${SCRIPT_NAME}" "$@" #

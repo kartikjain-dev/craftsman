@@ -10,6 +10,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
+- `reverse-engineer` skill: for working out how something works from the outside (an undocumented
+  API, an app or binary without source, a file format, a legacy module, a system about to be
+  ported). It takes the cheapest source first, grades every claim observed, inferred or guessed
+  with its evidence, and asks before installing analysis tools. The session-start list and the
+  prompt router point to it.
+- `tester` has a characterization mode that pins what existing code does before a rewrite,
+  including behaviour that looks wrong.
+- The session-start hook warns when `graphify-out/graph.json` is older than the repo's last commit.
+- A Privacy section in the plugin README, linked from `privacyPolicyUrl` in `plugin.json`.
 - `github-repo-scout` skill: GitHub repo of the day/week/month (from GitHub Trending), top-starred
   lists, task-based repo search ranked by relevance, and a verification pass per repo. Ships a
   stdlib-only `scripts/scout.py`; read-only, uses `GITHUB_TOKEN`/`gh` for rate limits when present.
@@ -41,6 +50,18 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   - All of it is in the stdlib-only `scripts/state_audit.py`.
 
 ### Changed
+- The `gemini` preset's deep tier is now `gemini-4-argon`, replacing `gemini-3.1-pro-preview`.
+- The README notes that `effort:` is a hint some Claude Code versions don't apply on every path.
+- Every agent now sets `effort:` from its tier: deep `high`, balanced `medium`, fast `low`. This is
+  the same mapping `craftsman-export codex` already used. Model profiles change the model, not the
+  effort.
+- `reviewer` moves from the fast tier (`haiku`) to the balanced tier (`sonnet`), because it is the
+  pipeline's quality gate.
+- The graphify PreToolUse hooks suggest graphify instead of saying "MANDATORY / You MUST". Current
+  models over-apply shouted rules, and the old wording got in the way when the file was already
+  known.
+- The orchestrator's Codex row now says Codex has custom agents (installed by
+  `craftsman-export codex`), instead of "no native subagent primitive".
 - `ui-craft` now covers the target, motion and speed. Before, it had two lines on motion and
   nothing on performance or on which device the UI runs on. New sections:
   - **Know the target, not only the framework.** Rules for desktop web, mobile web, native
@@ -62,6 +83,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   values as tokens, and has a modernize mode that audits and proposes before changing anything.
 
 ### Fixed
+- The bundled `figma` MCP server was silently dropped at load. Its `.mcp.json` entry had a `url`
+  but no `"type"`, so Claude Code parsed it as a stdio server and discarded it for having no
+  `command`. It now sets `"type": "http"`, and `claude plugin validate --strict` passes again.
+- On Windows, every hook's output was broken. `run-hook.cmd` was checked out with LF endings, so
+  cmd.exe misread it, left echo on and printed the batch lines ahead of the hook's JSON. It is
+  CRLF again, and its bash half ends each line with `#` so the CR does no harm on macOS/Linux.
 - `ui-craft` and `ui-designer` gave web measurement advice that did not work against the bundled
   `chrome-devtools` server. Found while measuring a Flutter web app: `lighthouse_audit` does not
   score performance, a trace of a canvas app reports no LCP, a cache-bypassing reload was still
