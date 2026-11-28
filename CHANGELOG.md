@@ -75,6 +75,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - The bundled `figma` MCP server was silently dropped at load. Its `.mcp.json` entry had a `url`
   but no `"type"`, so Claude Code parsed it as a stdio server and discarded it for having no
   `command`. It now sets `"type": "http"`, and `claude plugin validate --strict` passes again.
+- On Windows, every hook's output was broken. `run-hook.cmd` was checked out with LF endings, so
+  cmd.exe misread it, left echo on and printed the batch lines ahead of the hook's JSON. It is
+  CRLF again, and its bash half ends each line with `#` so the CR does no harm on macOS/Linux.
 - `ui-craft` and `ui-designer` gave web measurement advice that did not work against the bundled
   `chrome-devtools` server. Found while measuring a Flutter web app: `lighthouse_audit` does not
   score performance, a trace of a canvas app reports no LCP, a cache-bypassing reload was still
