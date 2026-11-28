@@ -9,6 +9,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-11-28
+
 ### Added
 - `reverse-engineer` skill: for working out how something works from the outside (an undocumented
   API, an app or binary without source, a file format, a legacy module, a system about to be
