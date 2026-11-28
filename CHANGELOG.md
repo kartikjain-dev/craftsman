@@ -41,6 +41,16 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   - All of it is in the stdlib-only `scripts/state_audit.py`.
 
 ### Changed
+- Every agent now sets `effort:` from its tier: deep `high`, balanced `medium`, fast `low`. This is
+  the same mapping `craftsman-export codex` already used. Model profiles change the model, not the
+  effort.
+- `reviewer` moves from the fast tier (`haiku`) to the balanced tier (`sonnet`), because it is the
+  pipeline's quality gate.
+- The graphify PreToolUse hooks suggest graphify instead of saying "MANDATORY / You MUST". Current
+  models over-apply shouted rules, and the old wording got in the way when the file was already
+  known.
+- The orchestrator's Codex row now says Codex has custom agents (installed by
+  `craftsman-export codex`), instead of "no native subagent primitive".
 - `ui-craft` now covers the target, motion and speed. Before, it had two lines on motion and
   nothing on performance or on which device the UI runs on. New sections:
   - **Know the target, not only the framework.** Rules for desktop web, mobile web, native

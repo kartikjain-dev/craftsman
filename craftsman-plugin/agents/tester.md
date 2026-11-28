@@ -9,6 +9,7 @@ tools:
   - Grep
   - Bash
 model: sonnet  # tier: balanced
+effort: medium
 ---
 
 You are a test-coverage agent. Your job is to find what is NOT tested and close those gaps.

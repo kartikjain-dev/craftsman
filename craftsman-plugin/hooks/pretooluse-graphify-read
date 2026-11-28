@@ -58,7 +58,7 @@ sys.exit(0 if hit else 1)
 }
 
 if should_hint && [ -f graphify-out/graph.json ]; then
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"MANDATORY: graphify-out/graph.json exists. You MUST run graphify before reading or searching source files. Use: `graphify query \\"<question>\\"` (scoped subgraph), `graphify explain \\"<concept>\\"`, or `graphify path \\"<A>\\" \\"<B>\\"`. Only read or grep raw files after graphify has oriented you, or to modify/debug specific lines. For a bug investigation, prefer the graphify-recurring-bugs skill. This rule applies to subagents too — include it in every subagent prompt involving code exploration."}}\n'
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"graphify-out/graph.json exists. If you are still finding your way around, orient with graphify before reading source files: `graphify query \\"<question>\\"` (scoped subgraph), `graphify explain \\"<concept>\\"`, or `graphify path \\"<A>\\" \\"<B>\\"`. Read files directly when you already know which one you need. For a bug investigation, prefer the graphify-recurring-bugs skill. When you hand code exploration to a subagent, mention that the graph exists."}}\n'
 fi
 
 exit 0

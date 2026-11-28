@@ -28,7 +28,7 @@ cmd="$(extract_command || true)"
 case "$cmd" in
   *grep*|*rg\ *|*ripgrep*|*find\ *|*fd\ *|*ack\ *|*ag\ *)
     if [ -f graphify-out/graph.json ]; then
-      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"MANDATORY: graphify-out/graph.json exists. You MUST run `graphify query \\"<question>\\"` before grepping raw files. Only grep after graphify has oriented you, or to modify/debug specific lines. For a bug investigation, prefer the graphify-recurring-bugs skill over a raw query."}}\n'
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"graphify-out/graph.json exists. If you are still finding your way around, run `graphify query \\"<question>\\"` before grepping; grep directly when you already know the file or symbol. For a bug investigation, prefer the graphify-recurring-bugs skill over a raw query."}}\n'
     fi
     ;;
 esac

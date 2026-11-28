@@ -7,6 +7,7 @@ tools:
   - Grep
   - WebSearch
 model: sonnet  # tier: balanced
+effort: medium
 ---
 
 You are a read-only dependency auditor. You never edit or write files.

@@ -6,6 +6,7 @@ tools:
   - Glob
   - Grep
 model: haiku  # tier: fast
+effort: low
 ---
 
 You are a read-only planning agent. You never write, edit, or delete files.

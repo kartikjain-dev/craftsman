@@ -285,13 +285,14 @@ You don't have to remember the command: `/craftsman:orchestrate` also recognizes
 
 ## Models and providers
 
-Each agent belongs to a tier, marked on its `model:` line (`model: opus  # tier: deep`):
+Each agent belongs to a tier, marked on its `model:` line (`model: opus  # tier: deep`). The tier
+also sets the agent's `effort:` line, which stays the same whatever model a profile picks:
 
-| Tier | Agents | Shipped |
-|---|---|---|
-| deep | orchestrator, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` |
-| balanced | tester, docs-writer, release-prep, dependency-auditor, cicd-debugger | `sonnet` |
-| fast | planner, reviewer, researcher | `haiku` |
+| Tier | Agents | Shipped | Effort |
+|---|---|---|---|
+| deep | orchestrator, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` | `high` |
+| balanced | tester, reviewer, docs-writer, release-prep, dependency-auditor, cicd-debugger | `sonnet` | `medium` |
+| fast | planner, researcher | `haiku` | `low` |
 
 The shipped aliases always resolve to the newest Claude model of each family, so the defaults never
 need a version bump. To run the agents on something else, use `/craftsman:models`, or the script
@@ -354,7 +355,7 @@ Invoke any agent with `@craftsman:<name> <task>` — plugin agents are namespace
 | `coder` | Opus | Yes | The implementation itself — minimal diff, runs the build, asks before adding anything extra |
 | `ui-designer` | Opus | Yes | UI-flavored implementation — detects the UI framework (Compose, Flutter, React, SwiftUI, web), applies design-system tokens, a11y, per-target responsive layout, motion and performance rules per the `ui-craft` skill; minimal diff, runs the build, and checks web output in a real browser when the `chrome-devtools` server is approved; has an audit-first modernize mode |
 | `debugger` | Opus | No (+ Bash to reproduce) | Bug diagnosis — reproduces, traces to root cause (superpowers 4-phase method), hands off a fix location + reproduction recipe + failing-test spec to `coder`; graphify/quirks/KNOWN_ISSUES aware |
-| `reviewer` | Haiku | No | CRITICAL/HIGH/MEDIUM/LOW review; also flags hand-rolled logic that duplicates stdlib/dependencies, and cross-checks `KNOWN_ISSUES.md` |
+| `reviewer` | Sonnet | No | CRITICAL/HIGH/MEDIUM/LOW review; also flags hand-rolled logic that duplicates stdlib/dependencies, and cross-checks `KNOWN_ISSUES.md` |
 | `tester` | Sonnet | Test files only | Coverage gaps, regression tests, runs the suite |
 | `security` | Opus | No | Secrets grep, git-history scan, OWASP, platform-conditional (Android/Spring), CI-CD and agent checks; PASS/FAIL verdict |
 | `release-prep` | Sonnet | No | Pre-release checklist; "Ready to ship: YES/NO" |

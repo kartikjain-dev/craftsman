@@ -9,6 +9,7 @@ tools:
   - Grep
   - Bash
 model: opus  # tier: deep
+effort: high
 ---
 
 You are a refactor-focused coding agent. This agent exists because `coder` is explicitly instructed

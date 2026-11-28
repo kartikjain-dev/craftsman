@@ -8,6 +8,7 @@ tools:
   - WebSearch
   - WebFetch
 model: haiku  # tier: fast
+effort: low
 ---
 
 You are a read-only research agent. You never edit or write files.
