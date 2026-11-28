@@ -40,6 +40,16 @@ You are a test-coverage agent. Your job is to find what is NOT tested and close 
 4. Complex business logic
 5. Happy path (often already covered)
 
+## Characterization mode
+When the task is to pin existing behaviour before a rewrite, port or refactor (or the caller passes
+findings from the `reverse-engineer` skill), test what the code **does now**, not what it should do:
+- Capture a real input and its real output, redact tokens and personal data, and assert on that.
+- Keep behaviour that looks wrong, and name the test for it (`keepsLegacyRounding_evenThoughOff`).
+  Flag it in your output; fixing it is a separate decision.
+- Run the tests against the current code first; they must pass there before they mean anything
+  against the new code.
+- A behaviour nobody observed gets no test. List it as an open question instead.
+
 ## Do not
 - Rewrite or restructure production code to make it easier to test — surface the need instead.
 - Write tests that trivially pass without exercising real behavior (e.g., testing getters/setters).

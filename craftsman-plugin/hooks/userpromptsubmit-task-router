@@ -38,6 +38,8 @@ case "$low" in
     emit "Refactor-shaped request: walk craftsman:smallest-change-first, find callers first (refactor-agent), verify the build before and after, and close with Status + Caveats." ;;
   *"state machine"*|*"state-machine"*|*lifecycle*|*"status transitions"*|*"stuck in"*)
     emit "State-machine-shaped request: apply craftsman:implicit-state-machines (or /craftsman:state-machines) — find status columns, lifecycle enums and busy flags, trace every writer to file:line, and flag stuck, dead, unguarded, stale and racy states. Read-only. Close with Status + Caveats." ;;
+  *"reverse engineer"*|*"reverse-engineer"*|*decompil*|*"undocumented api"*|*"without source"*|*"file format"*|*"wire format"*|*"how does this app"*)
+    emit "Reverse-engineering request: apply craftsman:reverse-engineer — scope check first, cheapest source first (code, docs, then runtime observation via chrome-devtools, then static analysis), grade every claim observed/inferred/guessed with evidence, and have tester pin behaviour with characterization tests before any rewrite. Ask before installing analysis tools. Close with Status + Caveats." ;;
   *crash*|*" bug"*|*"is broken"*|*"not working"*|*"wrong behavior"*|*"fix the"*)
     emit "Bug-shaped request: establish root cause first with the debugger agent; if graphify-out/graph.json exists, use craftsman:graphify-recurring-bugs before raw grep. Close with Status + Caveats." ;;
   *" test"*|*"tests"*|*coverage*|*regression*)

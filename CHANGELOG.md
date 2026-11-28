@@ -10,6 +10,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
+- `reverse-engineer` skill: for working out how something works from the outside (an undocumented
+  API, an app or binary without source, a file format, a legacy module, a system about to be
+  ported). It takes the cheapest source first, grades every claim observed, inferred or guessed
+  with its evidence, and asks before installing analysis tools. The session-start list and the
+  prompt router point to it.
+- `tester` has a characterization mode that pins what existing code does before a rewrite,
+  including behaviour that looks wrong.
+- The session-start hook warns when `graphify-out/graph.json` is older than the repo's last commit.
+- A Privacy section in the plugin README, linked from `privacyPolicyUrl` in `plugin.json`.
 - `github-repo-scout` skill: GitHub repo of the day/week/month (from GitHub Trending), top-starred
   lists, task-based repo search ranked by relevance, and a verification pass per repo. Ships a
   stdlib-only `scripts/scout.py`; read-only, uses `GITHUB_TOKEN`/`gh` for rate limits when present.
@@ -41,6 +50,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   - All of it is in the stdlib-only `scripts/state_audit.py`.
 
 ### Changed
+- The `gemini` preset's deep tier is now `gemini-4-argon`, replacing `gemini-3.1-pro-preview`.
+- The README notes that `effort:` is a hint some Claude Code versions don't apply on every path.
 - Every agent now sets `effort:` from its tier: deep `high`, balanced `medium`, fast `low`. This is
   the same mapping `craftsman-export codex` already used. Model profiles change the model, not the
   effort.

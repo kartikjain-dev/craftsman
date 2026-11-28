@@ -48,7 +48,7 @@ preset_values() {
         claude-fable) echo "fable sonnet haiku no" ;;
         inherit)      echo "inherit inherit inherit no" ;;
         openai)       echo "gpt-6-astra gpt-6.1-sol gpt-6-luna yes" ;;
-        gemini)       echo "gemini-3.1-pro-preview gemini-3.8-flash gemini-3.5-flash-lite yes" ;;
+        gemini)       echo "gemini-4-argon gemini-3.8-flash gemini-3.5-flash-lite yes" ;;
         custom)       echo "opus sonnet haiku no" ;;
         *)            return 1 ;;
     esac
@@ -61,7 +61,7 @@ claude         opus                     sonnet              haiku               
 claude-fable   fable                    sonnet              haiku                  Fable access (opt-in)
 inherit        inherit                  inherit             inherit                - (every agent uses your /model choice)
 openai         gpt-6-astra              gpt-6.1-sol         gpt-6-luna             Anthropic-compatible gateway
-gemini         gemini-3.1-pro-preview   gemini-3.8-flash    gemini-3.5-flash-lite  Anthropic-compatible gateway
+gemini         gemini-4-argon           gemini-3.8-flash    gemini-3.5-flash-lite  Anthropic-compatible gateway
 custom         --deep                   --balanced          --fast                 whatever the models need
 
 Any preset accepts --deep / --balanced / --fast overrides, e.g. a local dense model:

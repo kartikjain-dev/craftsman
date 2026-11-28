@@ -9,6 +9,7 @@
   "homepage": "https://github.com/kartikjain-dev/craftsman",
   "repository": "https://github.com/kartikjain-dev/craftsman",
   "license": "MIT",
+  "privacyPolicyUrl": "https://github.com/kartikjain-dev/craftsman/blob/main/craftsman-plugin/README.md#privacy",
   "keywords": [
     "agents",
     "skills",
