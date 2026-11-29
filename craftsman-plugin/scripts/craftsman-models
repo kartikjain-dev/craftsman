@@ -32,7 +32,7 @@ Commands:
 Options for `set`:
   --deep MODEL              Override the deep tier     (orchestrator, coder, debugger, ...)
   --balanced MODEL          Override the balanced tier (tester, reviewer, docs-writer, ...)
-  --fast MODEL              Override the fast tier     (planner, researcher)
+  --fast MODEL              Override the fast tier     (researcher)
   --allow-git               Allow rewriting agents inside a git checkout (plugin development)
 
 MODEL is anything Claude Code's `model` field accepts: an alias (opus, sonnet, haiku, fable),

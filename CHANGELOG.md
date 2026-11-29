@@ -23,6 +23,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `researcher` now searches for versions, deprecations, prices and anything "latest" even when it
   feels sure. It runs on Haiku, which can answer from stale training data without that nudge.
 - `caveats-and-status` asks to validate an assumption when a check is available, not to "try to".
+- `planner` moves from the fast tier (`haiku`, effort `low`) to the deep tier (`opus`, effort
+  `high`). `coder` and `refactor-agent` follow its plans on Opus, so a weaker plan gets built in;
+  plan quality matters more than the cost of one read-only call. The fast tier is now `researcher`
+  alone.
 
 ### Fixed
 - The plugin README's `claude plugin details` count now reads 11 skill files + 9 command files = 20.

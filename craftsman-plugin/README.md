@@ -290,9 +290,9 @@ also sets the agent's `effort:` line, which stays the same whatever model a prof
 
 | Tier | Agents | Shipped | Effort |
 |---|---|---|---|
-| deep | orchestrator, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` | `high` |
+| deep | orchestrator, planner, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` | `high` |
 | balanced | tester, reviewer, docs-writer, release-prep, dependency-auditor, cicd-debugger | `sonnet` | `medium` |
-| fast | planner, researcher | `haiku` | `low` |
+| fast | researcher | `haiku` | `low` |
 
 `effort:` is a hint. Some Claude Code versions are reported to ignore it on some dispatch paths, such
 as `--agent` sessions and runs without extended thinking, and a gateway model may not support it at
@@ -355,7 +355,7 @@ Invoke any agent with `@craftsman:<name> <task>` — plugin agents are namespace
 |---|---|---|---|
 | `orchestrator` | Opus | No (delegates) | Any multi-step task; picks the smallest pipeline, enforces gates, max 2 repairs per gate, structured report |
 | `requirements-analyst` | Opus | No | Drafting the clarifying questions an underspecified request leaves open — grounded in prior art and `file:line` evidence, with an assumption default each. Returns a question dossier for a main-thread interviewer; asks the user nothing itself. Normally reached via `/craftsman:discover` |
-| `planner` | Haiku | No | Decomposing a feature/bug into ordered steps before coding |
+| `planner` | Opus | No | Decomposing a feature/bug into ordered steps before coding |
 | `coder` | Opus | Yes | The implementation itself — minimal diff, runs the build, asks before adding anything extra |
 | `ui-designer` | Opus | Yes | UI-flavored implementation — detects the UI framework (Compose, Flutter, React, SwiftUI, web), applies design-system tokens, a11y, per-target responsive layout, motion and performance rules per the `ui-craft` skill; minimal diff, runs the build, and checks web output in a real browser when the `chrome-devtools` server is approved; has an audit-first modernize mode |
 | `debugger` | Opus | No (+ Bash to reproduce) | Bug diagnosis — reproduces, traces to root cause (superpowers 4-phase method), hands off a fix location + reproduction recipe + failing-test spec to `coder`; graphify/quirks/KNOWN_ISSUES aware |
