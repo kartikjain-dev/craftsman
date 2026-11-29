@@ -25,12 +25,37 @@ extract_command() {
 
 cmd="$(extract_command || true)"
 
-case "$cmd" in
-  *grep*|*rg\ *|*ripgrep*|*find\ *|*fd\ *|*ack\ *|*ag\ *)
-    if [ -f graphify-out/graph.json ]; then
-      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"graphify-out/graph.json exists. If you are still finding your way around, run `graphify query \\"<question>\\"` before grepping; grep directly when you already know the file or symbol. For a bug investigation, prefer the graphify-recurring-bugs skill over a raw query."}}\n'
-    fi
-    ;;
-esac
+[ -f graphify-out/graph.json ] || exit 0
+
+# Fire only when a search tool starts a command (the start of the line, or
+# after ; && || or a newline). A grep after a pipe filters output; it is not
+# a search of the code, and nudging on it is noise.
+is_search=no
+segments="${cmd//&&/$'\n'}"
+segments="${segments//||/$'\n'}"
+segments="${segments//;/$'\n'}"
+while IFS= read -r seg; do
+  seg="${seg#"${seg%%[![:space:]]*}"}"
+  # Skip leading `cd dir` (already split off) and env assignments.
+  while [[ "$seg" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+ ]]; do
+    seg="${seg#"${BASH_REMATCH[0]}"}"
+  done
+  first="${seg%%[[:space:]|]*}"
+  case "$first" in
+    grep|egrep|rg|ripgrep|find|fd|ack|ag|git)
+      if [ "$first" = git ]; then
+        rest="${seg#git}"; rest="${rest#"${rest%%[![:space:]]*}"}"
+        case "$rest" in grep*) is_search=yes ;; esac
+      else
+        is_search=yes
+      fi
+      ;;
+  esac
+  [ "$is_search" = yes ] && break
+done <<< "$segments"
+
+if [ "$is_search" = yes ]; then
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"graphify-out/graph.json exists. If you are still finding your way around, run `graphify query \\"<question>\\"` before grepping; grep directly when you already know the file or symbol. For a bug investigation, prefer the graphify-recurring-bugs skill over a raw query."}}\n'
+fi
 
 exit 0

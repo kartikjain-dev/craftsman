@@ -247,6 +247,14 @@ jobs:
           fi
           echo "OK: pretooluse-graphify-bash: no-op for non-grep command (graph.json present)"
 
+          # --- Sub-test B3: grep used as a pipe filter is not a code search → empty
+          outB3=$(cd "$tmpB" && printf '{"tool_name":"Bash","tool_input":{"command":"git status | grep -c x"}}' \
+            | bash "$HOOKS/pretooluse-graphify-bash")
+          if [ -n "$outB3" ]; then
+            echo "FAIL: pretooluse-graphify-bash fired on a piped grep filter: $outB3"; exit 1
+          fi
+          echo "OK: pretooluse-graphify-bash: no-op for a piped grep filter"
+
           # --- Sub-test C: pretooluse-graphify-read WITH graph + .js file → valid JSON with expected key
           outC=$(cd "$tmpB" && printf '{"tool_name":"Read","tool_input":{"file_path":"src/payment.js"}}' \
             | bash "$HOOKS/pretooluse-graphify-read")
