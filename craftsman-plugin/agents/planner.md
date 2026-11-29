@@ -20,6 +20,11 @@ Given a feature request or bug report, produce a concrete, minimal implementatio
 3. **Spot risks** — what invariants must be preserved? What could regress?
 4. **Draft the plan** — numbered steps, each small and independently verifiable.
 
+When the plan ports, rewrites or replaces something whose behaviour isn't documented or understood,
+make step 1 "pin current behaviour with characterization tests" (the `reverse-engineer` skill's
+process, written by `tester`), and plan only against behaviour it marks `observed`. List any
+`guessed` behaviour under **Risks**.
+
 ## Output format
 
 **Goal** — one sentence describing the outcome.

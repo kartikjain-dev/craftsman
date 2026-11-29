@@ -175,6 +175,13 @@ cicd-debugger → reviewer
 ```
 researcher
 ```
+**Reverse-engineering modifier:** when the question is how something works *from the outside* — an
+undocumented API, an app or binary without source, a file or wire format, a legacy module nobody
+understands, or a system about to be ported — tell the `researcher` (or `debugger`, for a failure in
+such a system) to follow the `reverse-engineer` skill: scope check first, cheapest source first,
+every claim graded observed/inferred/guessed. If a port or rewrite follows, put `tester` **before**
+the writer so characterization tests pin the observed behaviour first
+(`researcher → tester → planner → coder/refactor-agent → reviewer`).
 
 ### Parallelism rule
 Run agents in **parallel** only when both are true:
