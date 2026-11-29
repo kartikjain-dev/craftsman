@@ -37,21 +37,24 @@ if not isinstance(text, str):
     text = ''
 if not text:
     try:
-        with open(d.get('transcript_path') or '', encoding='utf-8') as f:
+        with open(d.get('transcript_path') or '', encoding='utf-8', errors='replace') as f:
             for line in f:
                 try:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if e.get('type') != 'assistant':
+                if not isinstance(e, dict) or e.get('type') != 'assistant':
                     continue
-                parts = (e.get('message') or {}).get('content') or []
-                t = ''.join(p.get('text', '') for p in parts
+                msg = e.get('message')
+                parts = msg.get('content') if isinstance(msg, dict) else None
+                if not isinstance(parts, list):
+                    continue
+                t = ''.join(str(p.get('text', '')) for p in parts
                             if isinstance(p, dict) and p.get('type') == 'text')
                 if t.strip():
                     text = t
-    except (OSError, TypeError):
-        pass
+    except Exception:
+        text = ''
 head = lambda w: re.search(r'(?im)^\s*(#{1,6}\s*|\*\*)' + w + r'\b', text)
 print('yes' if head('status') and head('caveats') else 'no')
 " 2>/dev/null)"
