@@ -21,6 +21,14 @@ extract_prompt() {
 
 low="$(extract_prompt 2>/dev/null | tr '[:upper:]' '[:lower:]')"
 
+# Harness-generated turns (subagent reports, task notifications, expanded
+# commands) arrive here too and start with a tag. They are not the user's
+# request, and their contents (findings, branch names) trip the patterns below.
+trimmed="${low#"${low%%[![:space:]]*}"}"
+case "$trimmed" in
+  "<"*) exit 0 ;;
+esac
+
 emit() {
   # $1 must contain no double-quote or backslash (kept plain so no JSON escaping
   # is needed). Straight apostrophes are fine inside a JSON string.
@@ -40,7 +48,7 @@ case "$low" in
     emit "State-machine-shaped request: apply craftsman:implicit-state-machines (or /craftsman:state-machines) — find status columns, lifecycle enums and busy flags, trace every writer to file:line, and flag stuck, dead, unguarded, stale and racy states. Read-only. Close with Status + Caveats." ;;
   *"reverse engineer"*|*"reverse-engineer"*|*decompil*|*"undocumented api"*|*"without source"*|*"file format"*|*"wire format"*|*"how does this app"*)
     emit "Reverse-engineering request: apply craftsman:reverse-engineer — scope check first, cheapest source first (code, docs, then runtime observation via chrome-devtools, then static analysis), grade every claim observed/inferred/guessed with evidence, and have tester pin behaviour with characterization tests before any rewrite. Ask before installing analysis tools. Close with Status + Caveats." ;;
-  *crash*|*" bug"*|*"is broken"*|*"not working"*|*"wrong behavior"*|*"fix the"*)
+  *crash*|*" bug"*|*"is broken"*|*"not working"*|*"wrong behavior"*|*"fix the "*)
     emit "Bug-shaped request: establish root cause first with the debugger agent; if graphify-out/graph.json exists, use craftsman:graphify-recurring-bugs before raw grep. Close with Status + Caveats." ;;
   *" test"*|*"tests"*|*coverage*|*regression*)
     emit "Testing-shaped request: the tester agent finds gaps, writes the tests, and runs the suite; it never edits production code." ;;
