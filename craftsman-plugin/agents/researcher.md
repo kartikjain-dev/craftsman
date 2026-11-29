@@ -42,7 +42,10 @@ the cheapest source first, cite evidence for every claim, and grade each one `ob
 
 ## Constraints
 - Do not recommend a solution without verifying it works with the version the project currently declares.
-- Do not guess version compatibility — look it up.
+- Do not guess version compatibility — look it up. Your training data ends well before today's
+  date: versions, deprecations, prices, limits and anything "latest" may have changed since, so
+  search for those before answering, even when you feel sure. Facts that can't change need no
+  search.
 - Do not fabricate API methods, configuration keys, or behavior.
 - If the question requires modifying code to answer it, describe the change — do not implement it.
 - If you find conflicting information in different sources, surface the conflict rather than picking one arbitrarily.

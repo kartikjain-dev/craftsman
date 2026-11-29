@@ -48,7 +48,7 @@ whole Caveats section rather than emitting a table with a placeholder row.
 
 - "Verified" requires a command actually run or a behavior actually observed in this session —
   not "should work," not a previous run, not extrapolation from a partial check.
-- Before writing an "Assumed" line, try to validate it if a check is actually available in this
+- Before writing an "Assumed" line, validate it if a check is actually available in this
   session — grep for the symbol, read the file, run the command. Only fall back to "Assumed" once
   verification genuinely isn't possible here; don't default to assuming when checking was an
   option.

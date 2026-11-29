@@ -8,9 +8,9 @@ The tier also fixes the agent's `effort:` line; profiles change the model, not t
 
 | Tier | Agents | Shipped model | Effort |
 |---|---|---|---|
-| deep | orchestrator, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` | `high` |
+| deep | orchestrator, planner, coder, debugger, refactor-agent, security, requirements-analyst, ui-designer | `opus` | `high` |
 | balanced | tester, reviewer, docs-writer, release-prep, dependency-auditor, cicd-debugger | `sonnet` | `medium` |
-| fast | planner, researcher | `haiku` | `low` |
+| fast | researcher | `haiku` | `low` |
 
 A profile maps the three tiers to models. The scripts live in `${CLAUDE_PLUGIN_ROOT}/scripts/`.
 

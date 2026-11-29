@@ -28,9 +28,36 @@ import json, sys
 d = json.load(sys.stdin)
 print(str(d.get('session_id') or ''))
 print('true' if d.get('stop_hook_active') else 'false')
+# Does the reply that just ended already close out? Read it from the hook
+# input when the harness sends it, else from the last assistant text in the
+# transcript. Any failure counts as no close-out, so the nudge still fires.
+import re
+text = d.get('last_assistant_message') or ''
+if not isinstance(text, str):
+    text = ''
+if not text:
+    try:
+        with open(d.get('transcript_path') or '', encoding='utf-8') as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get('type') != 'assistant':
+                    continue
+                parts = (e.get('message') or {}).get('content') or []
+                t = ''.join(p.get('text', '') for p in parts
+                            if isinstance(p, dict) and p.get('type') == 'text')
+                if t.strip():
+                    text = t
+    except (OSError, TypeError):
+        pass
+head = lambda w: re.search(r'(?im)^\s*(#{1,6}\s*|\*\*)' + w + r'\b', text)
+print('yes' if head('status') and head('caveats') else 'no')
 " 2>/dev/null)"
   session_id="$(printf '%s' "$parsed" | sed -n '1p')"
   active="$(printf '%s' "$parsed" | sed -n '2p')"
+  closed_out="$(printf '%s' "$parsed" | sed -n '3p')"
 else
   printf '%s' "$input" | grep -q '"stop_hook_active"[[:space:]]*:[[:space:]]*true' && active="true"
   session_id="$(printf '%s' "$input" | grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*:[[:space:]]*"//; s/"$//')"
@@ -44,6 +71,12 @@ marker="${TMPDIR:-/tmp}/craftsman-hooks/edited-$session_id"
 state_marker="${TMPDIR:-/tmp}/craftsman-hooks/state-$session_id"
 [ -f "$marker" ] || exit 0
 rm -f "$marker" 2>/dev/null || true
+
+# The reply already has Status and Caveats headings and no state-machine check
+# is owed: nudging again would only cost the user an extra turn.
+if [ "${closed_out:-no}" = "yes" ] && [ ! -f "$state_marker" ]; then
+  exit 0
+fi
 
 reason="Code changed this session. Before finishing, close out in the craftsman:caveats-and-status format: a Status section (what you actually ran and verified vs. what you did not) and a Caveats section (assumptions made, known gaps). If you already provided both, just stop."
 

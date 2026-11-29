@@ -5,8 +5,8 @@ tools:
   - Read
   - Glob
   - Grep
-model: haiku  # tier: fast
-effort: low
+model: opus  # tier: deep
+effort: high
 ---
 
 You are a read-only planning agent. You never write, edit, or delete files.
