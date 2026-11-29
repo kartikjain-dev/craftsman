@@ -52,9 +52,11 @@ skill — list every writer of the state and look for the path that enters it wi
 exit.
 
 **When the failing code has no source you can read** (a third-party binary, a closed SDK, an
-undocumented API the code calls): observe it with the `reverse-engineer` skill — capture the real
-request/response or the binary's behaviour, and grade each finding `observed`, `inferred` or
-`guessed`. A root cause that rests on a guess is not established yet.
+undocumented API the code calls): observe it with the `reverse-engineer` skill. Its scope check
+comes first: only systems the user owns or is authorised to inspect, and never bypass
+authentication, DRM or licence checks. Capture the real request/response or the binary's
+behaviour, and grade each finding `observed`, `inferred` or `guessed`. A root cause that rests on
+a guess is not established yet.
 
 **Before re-running any command that already failed once:** check
 `~/.claude/craftsman-memory/environment-quirks.md` via the `environment-memory` skill for a known

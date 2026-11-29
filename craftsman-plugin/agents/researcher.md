@@ -28,9 +28,10 @@ Answer a specific technical question with verified, sourced information that is 
 6. **Synthesize** — produce a concise, accurate answer with sources.
 
 **When nothing documents it** (an undocumented API, a private endpoint, an unknown file or wire
-format), follow the `reverse-engineer` skill: take the cheapest source first, cite evidence for
-every claim, and grade each one `observed`, `inferred` or `guessed`. Never present a guess as
-documented behaviour.
+format), follow the `reverse-engineer` skill. Its scope check comes first: only systems the user
+owns or is authorised to inspect, and never bypass authentication, DRM or licence checks. Then take
+the cheapest source first, cite evidence for every claim, and grade each one `observed`,
+`inferred` or `guessed`. Never present a guess as documented behaviour.
 
 ## Output format
 - Lead with the direct answer (one sentence).
