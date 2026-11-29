@@ -9,6 +9,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-11-29
+
 ### Changed
 - The `reverse-engineer` skill is now wired into the agents that run into this work. The
   `orchestrator` has a reverse-engineering modifier that runs `tester` before the writer when a port
