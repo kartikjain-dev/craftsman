@@ -16,8 +16,22 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - CI actions are pinned to commit SHAs and moved to Node 24 releases: `actions/checkout` v5.1.0
   and `actions/setup-python` v6.3.0.
 
+- `/craftsman:review` and `/craftsman:security` now dispatch the `reviewer` and `security` agents
+  instead of carrying their own copies of those prompts. The security copy had lost the Android,
+  Spring Boot and AI-agent checks, and its read-only rule would have flagged agents that have Bash
+  on purpose.
+- `researcher` now searches for versions, deprecations, prices and anything "latest" even when it
+  feels sure. It runs on Haiku, which can answer from stale training data without that nudge.
+- `caveats-and-status` asks to validate an assumption when a check is available, not to "try to".
+
 ### Fixed
 - The plugin README's `claude plugin details` count now reads 11 skill files + 9 command files = 20.
+- The task router no longer fires on harness turns such as subagent reports, task notifications and
+  expanded commands, whose contents tripped its patterns. "Fix them" no longer reads as a bug report.
+- The graphify Bash hint fires only when a command starts with a search tool (`grep`, `rg`, `find`,
+  `git grep` and the like), not on a `grep` used as a pipe filter.
+- The Stop close-out nudge skips a reply that already has Status and Caveats headings, unless a
+  state-machine check is still owed.
 
 ## [0.13.1] - 2026-11-29
 

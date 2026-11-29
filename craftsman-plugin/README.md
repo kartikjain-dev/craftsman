@@ -74,12 +74,12 @@ craftsman-plugin/
     ├── run-hook.cmd                  Polyglot dispatcher (Windows CMD + Unix bash)
     ├── session-start                 Injects the plugin reminder into new sessions
     ├── userpromptsubmit-task-router  Routes the prompt to the matching skill/agent by task shape
-    ├── pretooluse-graphify-bash      "Use graphify first" hint on grep/find Bash calls
+    ├── pretooluse-graphify-bash      "Use graphify first" hint when a command starts with grep/rg/find (not a piped filter)
     ├── pretooluse-graphify-read      Same hint on Read/Glob of source files
     ├── pretooluse-git-guard          commit-craft hint on git commit/push/tag & gh pr calls
     ├── pretooluse-edit-guard         File-pattern skill hints, state-write nudge, close-out markers
     ├── pretooluse-skill-state-audit  Records the date whenever implicit-state-machines runs
-    └── stop-closeout                 Nudges caveats-and-status once (plus a state check), after real edits
+    └── stop-closeout                 Nudges caveats-and-status once (plus a state check), after real edits, unless the reply already has both
 ```
 
 ## MCP servers
