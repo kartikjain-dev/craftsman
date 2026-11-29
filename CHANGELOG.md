@@ -9,13 +9,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-11-29
+
 ### Changed
 - `researcher` and `debugger` now restate the `reverse-engineer` skill's scope check where they
   point to it: only systems the user owns or is authorised to inspect, and no bypassing of
   authentication, DRM or licence checks.
 - CI actions are pinned to commit SHAs and moved to Node 24 releases: `actions/checkout` v5.1.0
   and `actions/setup-python` v6.3.0.
-
 - `/craftsman:review` and `/craftsman:security` now dispatch the `reviewer` and `security` agents
   instead of carrying their own copies of those prompts. The security copy had lost the Android,
   Spring Boot and AI-agent checks, and its read-only rule would have flagged agents that have Bash
@@ -29,7 +30,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   alone.
 
 ### Fixed
-- The plugin README's `claude plugin details` count now reads 11 skill files + 9 command files = 20.
+- The plugin README's `claude plugin details` count now reads 11 skill files + 9 command files = 20,
+  and its intro says eleven skills, not ten.
 - The task router no longer fires on harness turns such as subagent reports, task notifications and
   expanded commands, whose contents tripped its patterns. "Fix them" no longer reads as a bug report.
 - The graphify Bash hint fires only when a command starts with a search tool (`grep`, `rg`, `find`,
