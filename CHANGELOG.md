@@ -9,6 +9,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Changed
+- The `reverse-engineer` skill is now wired into the agents that run into this work. The
+  `orchestrator` has a reverse-engineering modifier that runs `tester` before the writer when a port
+  follows. `researcher` follows the skill when nothing documents the thing being researched, and
+  `debugger` follows it when the failing code has no readable source. `planner` makes
+  characterization tests step 1 of a port. `refactor-agent` asks for those tests before refactoring
+  legacy code the suite doesn't cover.
+
 ## [0.13.0] - 2026-11-28
 
 ### Added

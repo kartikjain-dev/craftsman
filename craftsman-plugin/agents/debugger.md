@@ -51,6 +51,11 @@ stays "error", a flag that never clears): map that machine with the `implicit-st
 skill — list every writer of the state and look for the path that enters it without a matching
 exit.
 
+**When the failing code has no source you can read** (a third-party binary, a closed SDK, an
+undocumented API the code calls): observe it with the `reverse-engineer` skill — capture the real
+request/response or the binary's behaviour, and grade each finding `observed`, `inferred` or
+`guessed`. A root cause that rests on a guess is not established yet.
+
 **Before re-running any command that already failed once:** check
 `~/.claude/craftsman-memory/environment-quirks.md` via the `environment-memory` skill for a known
 fix — don't rediscover an OS/shell/tool quirk by trial and error.

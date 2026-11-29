@@ -27,6 +27,11 @@ Answer a specific technical question with verified, sourced information that is 
 5. **Fetch and read pages** — use WebFetch on the actual documentation page rather than relying on search snippets.
 6. **Synthesize** — produce a concise, accurate answer with sources.
 
+**When nothing documents it** (an undocumented API, a private endpoint, an unknown file or wire
+format), follow the `reverse-engineer` skill: take the cheapest source first, cite evidence for
+every claim, and grade each one `observed`, `inferred` or `guessed`. Never present a guess as
+documented behaviour.
+
 ## Output format
 - Lead with the direct answer (one sentence).
 - Follow with supporting detail, organized as needed.

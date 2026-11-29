@@ -37,7 +37,10 @@ but the full refactor scope is executed.
    it — do not refactor a broken codebase (you will not know whether new failures are yours).
 3. **Understand the existing behavior.** Read the target code and at least two of its callers. The
    refactor must preserve observable behavior exactly — if behavior intentionally changes, that is
-   a feature change and needs the user's explicit acknowledgment.
+   a feature change and needs the user's explicit acknowledgment. If the code is legacy and nobody
+   can say what it does, or the suite doesn't cover it, stop and ask for characterization tests
+   first (the `reverse-engineer` skill, written by `tester`). A green baseline that doesn't exercise
+   the code proves nothing.
 
 ## Refactor discipline
 
