@@ -9,6 +9,16 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Changed
+- `researcher` and `debugger` now restate the `reverse-engineer` skill's scope check where they
+  point to it: only systems the user owns or is authorised to inspect, and no bypassing of
+  authentication, DRM or licence checks.
+- CI actions are pinned to commit SHAs and moved to Node 24 releases: `actions/checkout` v5.1.0
+  and `actions/setup-python` v6.3.0.
+
+### Fixed
+- The plugin README's `claude plugin details` count now reads 11 skill files + 9 command files = 20.
+
 ## [0.13.1] - 2026-11-29
 
 ### Changed
