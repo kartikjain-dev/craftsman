@@ -9,6 +9,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-08
+
+### Added
+- `instagram-research` skill for summarizing Instagram Reels and named Saved collections, with
+  local audio transcription when available.
+- `youtube-research` skill for summarizing YouTube videos, Shorts, and playlists, with timestamps
+  from captions or local transcription when available.
+
 ## [0.13.2] - 2026-11-29
 
 ### Changed

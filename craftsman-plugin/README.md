@@ -12,7 +12,7 @@
 </p>
 
 A Claude Code plugin that makes engineering discipline the default: the smallest correct change,
-no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, eleven
+no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, thirteen
 skills, nine slash commands, and a cross-platform hook system. Agents run on Claude by default,
 with opt-in Fable, other providers behind a gateway, or an export to Codex CLI (see *Models and providers*).
 
@@ -54,7 +54,7 @@ craftsman-plugin/
 ├── .claude-plugin/plugin.json    Plugin manifest
 ├── .mcp.json                     Bundled MCP servers (see MCP servers)
 ├── agents/                       Fifteen agents (see Agents reference)
-├── skills/                       Eleven skills (see Skills reference)
+├── skills/                       Thirteen skills (see Skills reference)
 ├── commands/
 │   ├── init.md                   /craftsman:init — project scaffolder
 │   ├── orchestrate.md            /craftsman:orchestrate — full pipeline, end to end
@@ -146,7 +146,7 @@ Or from inside a session: `/plugin marketplace add kartikjain-dev/craftsman` the
 `/plugin install craftsman@craftsman`.
 
 Restart Claude Code (or start a new session) after installing. Verify with `claude plugin list`
-and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 11 skill files + 9 command files = 20 under the skills heading, and 4 hook events
+and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 13 skill files + 9 command files = 22 under the skills heading, and 4 hook events
 (SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (roughly 1.2k tokens per session); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
 
 ### Option C — install from a local marketplace checkout
@@ -402,6 +402,8 @@ directly.
 | `ui-craft` | Before writing or changing any UI, in any framework. Design-token discipline (design-system/MASTER.md → theme layer → conventions), accessibility (contrast, touch targets, semantics), responsive layout, state-driven UI. Target rules for desktop web, mobile web and native apps. Motion tokens, a transition per navigation relationship, reduced motion. Rendering and startup performance per stack. An audit-first path for modernizing an existing UI. Referenced by `ui-designer`. |
 | `graphify-recurring-bugs` | During bug investigation **only when** `graphify-out/graph.json` exists; complete no-op otherwise. See next section. |
 | `github-repo-scout` | When asked for the GitHub repo of the day/week/month, trending or top-starred repos, "is there a repo for X", or whether a repo is maintained. Bundled `scripts/scout.py` (stdlib Python, read-only): reads GitHub Trending, searches by relevance or stars, and vets candidates (not archived/fork, licensed, pushed within a year, adoption, verified org, star-spike flags). Heuristic, not a security audit. |
+| `instagram-research` | When asked to summarize an Instagram Reel link or a named Saved collection. Uses OpenCLI for signed-in collections and yt-dlp with local Whisper for Reel audio. Reports whether each summary comes from the caption, speech, or visuals. |
+| `youtube-research` | When asked to summarize a YouTube video, Short, or playlist. Reads available captions, falls back to local Whisper when needed, and includes timestamps when available. |
 | `implicit-state-machines` | When asked to find or audit state machines or lifecycles, and when a review or bug touches a status/state column, lifecycle enum or busy flag. Sweeps database constraints, domain enums, back-end jobs, client busy/optimistic flags, on-device storage and leftover files (with a `busy_flags.py` helper); traces every writer to `file:line`; flags **stuck**, **dead**, **unguarded**, **stale** and **racy** states. Read-only. Run it with `/craftsman:state-machines [area]`. |
 | `reverse-engineer` | When working out how something works from the outside: an undocumented API a web or mobile app calls, an app or binary without source, a file or wire format, a legacy module, or a system about to be ported. Scope check first; cheapest source first (code and docs, then runtime observation through the bundled `chrome-devtools` server, then static analysis); every claim graded **observed**, **inferred** or **guessed** with its evidence; `tester` pins the observed behaviour with characterization tests before any rewrite. Read-only; asks before installing analysis tools. |
 | `commit-craft` | Before any git commit, branch, or PR. Atomic commits; imperative ~50-char subject + why-focused body + `Co-Authored-By` trailer; branch naming; history hygiene (squash fixups, `--force-with-lease`); PR conventions (small, what/why/testing, `Closes #`, Claude Code trailer, green CI). Only commits/pushes/PRs when asked; branches first off `main`. |
@@ -527,6 +529,10 @@ Some parts talk to other services, and only when you use them:
   are contacted as in any browser.
 - **`github-repo-scout`** queries `api.github.com` and `github.com/trending` with the search terms
   you give it.
+- **`instagram-research`** reads the Instagram content you request. Named Saved collections use
+  your signed-in Chrome session. Audio extraction and transcription use local tools by default.
+- **`youtube-research`** fetches requested metadata and captions from YouTube. When audio
+  transcription is needed, it uses local tools by default.
 - `/craftsman:models` with a non-Claude preset sends agent traffic to the gateway you configure.
 
 ## License
