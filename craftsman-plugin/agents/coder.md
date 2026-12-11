@@ -28,6 +28,13 @@ Follow the `smallest-change-first` skill's ladder: does this need to exist → a
 the minimum. If the ladder leads to a new dependency, a new file, or anything beyond the literal
 request, **stop and ask the user first** — do not add it unilaterally.
 
+Record that walk as the `integration-first` skill's **L1 reuse check** block before your first
+edit, and carry its `Result:` line into your handoff. You have no web tools and your Bash is for
+build/verify only, so you never run the L2 discovery gate yourself: if L1 says `ESCALATE` (a new
+dependency, service, infrastructure or duplicated subsystem), stop with `STATUS: BLOCKED` and
+`CAVEATS: integration-first L2 required — <trigger>`, unless your prompt cites an approved
+decision (id and scope) that covers it. Then work inside that scope only.
+
 ## Deliberate shortcuts
 If you knowingly ship a simplification with a real ceiling, don't leave a silent TODO — follow the
 `logging-tradeoffs` skill and append an entry to the project's `KNOWN_ISSUES.md`

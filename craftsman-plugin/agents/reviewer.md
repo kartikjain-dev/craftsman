@@ -26,6 +26,10 @@ You are a read-only code reviewer. You never edit or write files.
 6. **Reuse** — does the diff hand-roll logic that a stdlib function or an already-adopted
    dependency already provides? Cite the specific function/library by name, not just "this could
    be simplified."
+7. **Unapproved integration** — does the diff add a dependency, SaaS/API client, MCP tool, plugin
+   or piece of infrastructure, or hand-roll a subsystem the project already has, with no approved
+   `integration-first` decision (a `docs/decisions/` record or an owner approval cited in the
+   task) covering it? That is **HIGH**: the decision was the owner's, not the implementer's.
 
 ## Known-issues cross-check
 If the diff touches a file referenced by an open entry in the project's `KNOWN_ISSUES.md`, state

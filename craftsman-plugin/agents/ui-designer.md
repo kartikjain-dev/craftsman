@@ -64,7 +64,10 @@ existing components and tokens before writing new ones. Never hardcode a value a
 motion included: durations, curves and springs are tokens. In a multi-app workspace, look for a
 shared UI package first, and put a token several apps need there.
 Do not add a new UI dependency (component library, icon pack, animation library) without asking
-first — the `smallest-change-first` ladder applies.
+first — the `smallest-change-first` ladder applies. Record it as the `integration-first` L1 reuse
+check and carry its `Result:` line into your handoff; on `ESCALATE` (a new UI library or service)
+stop with `STATUS: BLOCKED` and `CAVEATS: integration-first L2 required — <trigger>` unless your
+prompt cites an approved decision covering it.
 
 ## Craft
 

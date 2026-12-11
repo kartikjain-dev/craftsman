@@ -189,6 +189,8 @@ jobs:
             craftsman-plugin/hooks/session-start \
             craftsman-plugin/hooks/pretooluse-graphify-bash \
             craftsman-plugin/hooks/pretooluse-graphify-read \
+            craftsman-plugin/hooks/pretooluse-dependency-guard \
+            craftsman-plugin/hooks/userpromptsubmit-task-router \
             craftsman-plugin/hooks/run-hook.cmd \
             craftsman-plugin/scripts/craftsman-models \
             craftsman-plugin/scripts/craftsman-export; do
@@ -286,6 +288,7 @@ jobs:
             craftsman-plugin/hooks/session-start \
             craftsman-plugin/hooks/pretooluse-graphify-bash \
             craftsman-plugin/hooks/pretooluse-graphify-read \
+            craftsman-plugin/hooks/pretooluse-dependency-guard \
             craftsman-plugin/hooks/run-hook.cmd; do
             echo "bash -n $script"
             bash -n "$script"

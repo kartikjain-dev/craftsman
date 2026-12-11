@@ -35,29 +35,48 @@ emit() {
   printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"%s"}}\n' "$1"
 }
 
+msg=""
 case "$low" in
   *secret*|*vulnerab*|*" cve"*|*"security audit"*|*owasp*)
-    emit "Security-shaped request: route to the security agent (or /craftsman:security) for a PASS/FAIL audit; never skip it before a release." ;;
+    msg="Security-shaped request: route to the security agent (or /craftsman:security) for a PASS/FAIL audit; never skip it before a release." ;;
   *"version bump"*|*"ready to ship"*|*"release checklist"*|*" deploy"*|*"play store"*)
-    emit "Release-shaped request: run the security agent, then release-prep, before shipping. Close out with Status + Caveats (craftsman:caveats-and-status)." ;;
+    msg="Release-shaped request: run the security agent, then release-prep, before shipping. Close out with Status + Caveats (craftsman:caveats-and-status)." ;;
   *"github actions"*|*"pipeline failing"*|*"ci is red"*|*"ci failing"*|*"workflow failing"*)
-    emit "CI/CD-shaped request: root-cause with the cicd-debugger agent (read-only) before editing any workflow YAML." ;;
+    msg="CI/CD-shaped request: root-cause with the cicd-debugger agent (read-only) before editing any workflow YAML." ;;
   *refactor*|*restructure*|*"extract method"*|*"clean up this"*)
-    emit "Refactor-shaped request: walk craftsman:smallest-change-first, find callers first (refactor-agent), verify the build before and after, and close with Status + Caveats." ;;
+    msg="Refactor-shaped request: walk craftsman:smallest-change-first, find callers first (refactor-agent), verify the build before and after, and close with Status + Caveats." ;;
   *"state machine"*|*"state-machine"*|*lifecycle*|*"status transitions"*|*"stuck in"*)
-    emit "State-machine-shaped request: apply craftsman:implicit-state-machines (or /craftsman:state-machines) — find status columns, lifecycle enums and busy flags, trace every writer to file:line, and flag stuck, dead, unguarded, stale and racy states. Read-only. Close with Status + Caveats." ;;
+    msg="State-machine-shaped request: apply craftsman:implicit-state-machines (or /craftsman:state-machines) — find status columns, lifecycle enums and busy flags, trace every writer to file:line, and flag stuck, dead, unguarded, stale and racy states. Read-only. Close with Status + Caveats." ;;
   *"reverse engineer"*|*"reverse-engineer"*|*decompil*|*"undocumented api"*|*"without source"*|*"file format"*|*"wire format"*|*"how does this app"*)
-    emit "Reverse-engineering request: apply craftsman:reverse-engineer — scope check first, cheapest source first (code, docs, then runtime observation via chrome-devtools, then static analysis), grade every claim observed/inferred/guessed with evidence, and have tester pin behaviour with characterization tests before any rewrite. Ask before installing analysis tools. Close with Status + Caveats." ;;
+    msg="Reverse-engineering request: apply craftsman:reverse-engineer — scope check first, cheapest source first (code, docs, then runtime observation via chrome-devtools, then static analysis), grade every claim observed/inferred/guessed with evidence, and have tester pin behaviour with characterization tests before any rewrite. Ask before installing analysis tools. Close with Status + Caveats." ;;
   *crash*|*" bug"*|*"is broken"*|*"not working"*|*"wrong behavior"*|*"fix the "*)
-    emit "Bug-shaped request: establish root cause first with the debugger agent; if graphify-out/graph.json exists, use craftsman:graphify-recurring-bugs before raw grep. Close with Status + Caveats." ;;
+    msg="Bug-shaped request: establish root cause first with the debugger agent; if graphify-out/graph.json exists, use craftsman:graphify-recurring-bugs before raw grep. Close with Status + Caveats." ;;
   *" test"*|*"tests"*|*coverage*|*regression*)
-    emit "Testing-shaped request: the tester agent finds gaps, writes the tests, and runs the suite; it never edits production code." ;;
+    msg="Testing-shaped request: the tester agent finds gaps, writes the tests, and runs the suite; it never edits production code." ;;
   *readme*|*"document "*|*"docs for"*|*changelog*)
-    emit "Docs-shaped request: the docs-writer agent grounds every claim in current code, no speculation." ;;
+    msg="Docs-shaped request: the docs-writer agent grounds every claim in current code, no speculation." ;;
   *"pull request"*|*" commit"*|*"git push"*)
-    emit "Version-control request: apply craftsman:commit-craft (atomic commits, message format, branch naming). Commit/push/PR only when asked." ;;
+    msg="Version-control request: apply craftsman:commit-craft (atomic commits, message format, branch naming). Commit/push/PR only when asked." ;;
   *implement*|*"add a "*|*"add support"*|*"new screen"*|*"build a "*|*"new feature"*|*"let users"*)
-    emit "Feature-shaped request: if underspecified, run craftsman:ideation-first for a scope brief first (or /craftsman:discover for a substantially open request — it grounds the questions in the codebase and produces a numbered spec); then plan, then walk craftsman:smallest-change-first before writing (if the feature is a self-contained capability a library might already provide, run craftsman:github-repo-scout first and propose, not add, what it finds). Close with Status + Caveats." ;;
+    msg="Feature-shaped request: if underspecified, run craftsman:ideation-first for a scope brief first (or /craftsman:discover for a substantially open request — it grounds the questions in the codebase and produces a numbered spec); then plan, then walk craftsman:smallest-change-first before writing, with the craftsman:integration-first L1 reuse check recorded; a new capability, dependency, service or infrastructure needs its L2 discovery gate and the owner decision before any code. Close with Status + Caveats." ;;
 esac
+
+# Discovery rides along with whichever shape matched first: a prompt that asks
+# to build or add something but also says "test", "bug" or "commit" must not
+# lose the integration-first nudge just because an earlier case won.
+discovery="Discovery: this asks for new functionality, so record the craftsman:integration-first L1 reuse check before writing; adding a dependency, service, MCP tool, infrastructure or a duplicate subsystem needs its L2 gate and the owner decision first."
+case "$low" in
+  *implement*|*"add a "*|*"add an "*|*"add support"*|*"new screen"*|*"build a "*|*"new feature"*|*"let users"*|*integrate*|*"set up "*|*"install a "*|*"install an "*|*"build vs"*|*"build or buy"*)
+    # Only next to shapes that can carry a build request. Bug, security,
+    # release, CI, docs, refactor and the rest have their own discipline, and
+    # words like implement or set up in them name existing code, not new work.
+    case "${msg:-}" in
+      *integration-first*) ;;
+      "") msg="$discovery" ;;
+      Testing-shaped*|Version-control*) msg="${msg} ${discovery}" ;;
+    esac ;;
+esac
+
+[ -n "${msg:-}" ] && emit "$msg"
 
 exit 0

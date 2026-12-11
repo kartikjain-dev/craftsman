@@ -1,0 +1,72 @@
+# craftsman integration-first policy — example and defaults.
+#
+# Copy to <project>/.craftsman/integration-policy.yaml (or
+# ~/.claude/craftsman-memory/integration-policy.yaml for every project) and edit.
+# With no file, these defaults apply. Only the owner changes this file; an
+# override of a full-gate rule needs a reason and a date in `overrides`.
+#
+# The pretooluse-dependency-guard hook reads `mode:` only (a plain top-level
+# line). Everything else is read by the integration-first skill.
+
+version: 1
+
+# What the dependency-guard hook does when a package install or manifest edit
+# is not covered by an approved decision in docs/decisions/:
+#   off  — nothing
+#   warn — add a note to the context, let the call run (default)
+#   ask  — ask the user to confirm the call
+#   deny — refuse the call
+# In ask and deny, only a committed decision record counts as an approval (an
+# agent can write a file; it can't make the owner commit one).
+mode: warn
+
+timebox:
+  l1_minutes: 2
+  l2_minutes: 15
+  l2_extensions: 1          # each at most l2_minutes, with a recorded reason
+
+sources:
+  allow:
+    - official documentation and vendor licence / pricing pages
+    - github.com
+    - api.deps.dev
+    - api.scorecard.dev
+  deny: []                  # domains never used as evidence
+
+# Tools and services already approved for this project. Prefer these before
+# searching. Each entry should point at a decision record.
+approved_tools: []
+#  - name: healthchecks.io
+#    scope: "off-host alerting for scheduled jobs"
+#    decision_id: "0007"
+#    expires: 2027-06-11
+
+prohibited_licenses:        # never recommended
+  - NONE                    # no licence = no right to use
+  - SSPL-1.0
+  - BUSL-1.1
+  - Commons-Clause
+ask_licenses:               # recommended only with an explicit owner decision
+  - AGPL-3.0-only
+  - AGPL-3.0-or-later
+
+# Request kinds that always need the full L2 gate.
+always_full:
+  - monitoring
+  - auth
+  - payments
+  - datastore
+
+budget_eur_without_approval: 0
+
+freshness_days:             # older evidence is STALE and must be re-checked
+  pricing: 30
+  release_and_maintenance: 90
+  license: 180
+  decision: 180
+
+overrides: []
+#  - rule: "L2 for monitoring"
+#    reason: "..."
+#    by: owner
+#    on: 2026-12-11

@@ -125,6 +125,36 @@ done
 [[ $EMPTY_FAIL -eq 0 ]] && ok "new-empty: no stack markers present (correct for empty project)"
 
 # ---------------------------------------------------------------------------
+# fixture: integration-first
+# Proves: the 12 discovery-gate scenarios are documented with an expected
+# outcome each, and the hook-enforceable part of them holds (check-hooks.sh)
+# ---------------------------------------------------------------------------
+SCEN="$TESTBED/integration-first/scenarios.md"
+if [[ -f "$SCEN" ]]; then
+  missing=""
+  for n in 01 02 03 04 05 06 07 08 09 10 11 12; do
+    grep -qE "^\| F$n \|[^|]+\|[^|]+\| [^|]*[A-Za-z][^|]* \|" "$SCEN" || missing="$missing F$n"
+  done
+  [[ -z "$missing" ]] \
+    && ok  "integration-first: scenarios F01-F12 each have a prompt and an expected outcome" \
+    || fail "integration-first: scenarios missing or incomplete:$missing"
+else
+  fail "integration-first: scenarios.md missing"
+fi
+IF_LOG="$(mktemp)"
+if bash "$TESTBED/integration-first/check-hooks.sh" >"$IF_LOG" 2>&1; then
+  if grep -q '^SKIP' "$IF_LOG"; then
+    echo "SKIP: integration-first hook checks — $(grep '^SKIP' "$IF_LOG" | head -1)"
+  else
+    ok "integration-first: $(tail -1 "$IF_LOG")"
+  fi
+else
+  grep -E '^FAIL' "$IF_LOG" || true
+  fail "integration-first: hook checks failed ($(tail -1 "$IF_LOG"))"
+fi
+rm -f "$IF_LOG"
+
+# ---------------------------------------------------------------------------
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed."
 [[ $FAIL -eq 0 ]]
