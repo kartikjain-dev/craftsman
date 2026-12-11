@@ -34,6 +34,10 @@ export HOME="$PROJ/home"; mkdir -p "$HOME"
 json_bash() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "$PROJ"; }
 json_edit() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":sys.argv[2],"new_string":sys.argv[3]},"cwd":sys.argv[4]}))' "$PROJ/$1" "$2" "$3" "$PROJ"; }
 json_write() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1],"content":sys.argv[2]},"cwd":sys.argv[3]}))' "$PROJ/$1" "$2" "$PROJ"; }
+ORIGIN="$PROJ.origin.git"; git init -q --bare "$ORIGIN" 2>/dev/null; git -C "$PROJ" remote add origin "$ORIGIN"
+trap 'rm -rf "$PROJ" "$ORIGIN"' EXIT
+# publish: commit and push to origin's main, so records are on the base branch.
+publish() { commit_all; git -C "$PROJ" push -q origin HEAD:refs/heads/main >/dev/null 2>&1; git -C "$PROJ" fetch -q origin >/dev/null 2>&1; git -C "$PROJ" remote set-head origin main >/dev/null 2>&1; }
 commit_all() { git -C "$PROJ" add -A >/dev/null 2>&1; git -C "$PROJ" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm fixture >/dev/null 2>&1; }
 guard() { printf '%s' "$1" | bash "$GUARD"; }
 
@@ -226,7 +230,17 @@ echo "mode: ask" > "$PROJ/.craftsman/integration-policy.yaml"
 expect "policy: mode ask asks" "$(json_bash 'cargo add serde@1')" ask "serde"
 echo "mode: deny" > "$PROJ/.craftsman/integration-policy.yaml"
 expect "policy: mode deny denies" "$(json_bash 'go get github.com/foo/bar@v1.2.0')" deny "github.com/foo/bar"
-expect_silent "policy: deny still lets approved, committed packages through" "$(json_bash 'npm i zod')"
+publish
+expect_silent "policy: deny lets packages approved on the base branch through" "$(json_bash 'npm i zod')"
+# H1: an agent's own commit is not an approval; only the base branch counts.
+printf -- '---\nid: 0012\nstate: APPROVED_ADOPTION\npackages: [hono]\n---\n' > "$PROJ/docs/decisions/0012-agent-committed.md"
+commit_all
+expect "H1 policy: in deny mode a record the agent committed locally does not count" "$(json_bash 'npm i hono')" deny "not approved on refs/remotes/origin/HEAD"
+publish
+expect_silent "H1 policy: the same record counts once it is on origin's base branch" "$(json_bash 'npm i hono')"
+printf -- '---\nid: 0013\nstate: REJECTED\npackages: [hono]\n---\n' > "$PROJ/docs/decisions/0013-hono-rejected.md"
+expect "H1 policy: a local revocation still wins over the base branch" "$(json_bash 'npm i hono')" deny "hono"
+rm -f "$PROJ/docs/decisions/0013-hono-rejected.md"
 cat > "$PROJ/docs/decisions/0009-agent-written.md" <<'EOF'
 ---
 id: 0009
@@ -234,18 +248,55 @@ state: APPROVED_ADOPTION
 packages: [express]
 ---
 EOF
-expect "policy: in deny mode an uncommitted approval does not count" "$(json_bash 'npm i express')" deny "not committed"
+expect "policy: in deny mode an uncommitted approval does not count" "$(json_bash 'npm i express')" deny "not approved on"
 printf 'docs/decisions/0011-ignored.md\n' > "$PROJ/.gitignore"; commit_all
 printf -- '---\nid: 0011\nstate: APPROVED_ADOPTION\npackages: [koa]\n---\n' > "$PROJ/docs/decisions/0011-ignored.md"
-expect "policy: in deny mode a git-ignored record does not count" "$(json_bash 'npm i koa')" deny "not committed"
+expect "policy: in deny mode a git-ignored record does not count" "$(json_bash 'npm i koa')" deny "not approved on"
 expect "policy: deny applies to manifest edits too" "$(json_edit package.json '"react": "^18.2.0"' $'"react": "^18.2.0",\n    "lodash": "^4.17.21"')" deny "lodash"
 rm -f "$PROJ/docs/decisions/0009-agent-written.md"
+# H2: policy files can't be rewritten quietly, and a project can't relax the user's mode.
+expect "H2 policy: editing the policy file is flagged in deny mode" "$(json_edit .craftsman/integration-policy.yaml 'mode: deny' 'mode: off')" deny "policy change"
+expect "H2 policy: writing the policy file through Bash is flagged" "$(json_bash "echo 'mode: off' > .craftsman/integration-policy.yaml")" deny "integration-policy.yaml (written through Bash)"
+mkdir -p "$HOME/.claude/craftsman-memory"; echo "mode: deny" > "$HOME/.claude/craftsman-memory/integration-policy.yaml"
+echo "mode: off" > "$PROJ/.craftsman/integration-policy.yaml"
+expect "H2 policy: a project mode off can't relax a user-level deny" "$(json_bash 'npm i express')" deny "express"
+rm -f "$HOME/.claude/craftsman-memory/integration-policy.yaml"
+echo "mode: strict" > "$PROJ/.craftsman/integration-policy.yaml"
+expect "policy: an unknown mode is an error and denies" "$(json_bash 'npm i express')" deny "unknown dependency-guard mode 'strict'"
+NOREMOTE="$(mktemp -d)"; git -C "$NOREMOTE" init -q 2>/dev/null; mkdir -p "$NOREMOTE/docs/decisions" "$NOREMOTE/.craftsman"
+echo "mode: deny" > "$NOREMOTE/.craftsman/integration-policy.yaml"
+printf -- '---\nid: 0001\nstate: APPROVED_ADOPTION\npackages: [zod]\n---\n' > "$NOREMOTE/docs/decisions/0001-zod.md"
+git -C "$NOREMOTE" add -A; git -C "$NOREMOTE" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm x
+out="$(printf '%s' "$("$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"npm i zod"},"cwd":sys.argv[1]}))' "$NOREMOTE")" | bash "$GUARD")"
+case "$(printf '%s' "$out" | field reason)" in *"No base branch"*) ok "policy: deny with no remote fails closed" ;; *) fail "policy: deny with no remote — got: $out" ;; esac
+rm -rf "$NOREMOTE"
+# No working python: stderr note, and fail closed when a policy says deny.
+NOPY="$(mktemp -d)"; for t in bash sh grep sed head cat dirname printf; do p="$(command -v "$t")" && ln -s "$p" "$NOPY/$t"; done
+echo "mode: deny" > "$PROJ/.craftsman/integration-policy.yaml"
+err="$(mktemp)"
+out="$(cd "$PROJ" && json_bash 'npm i express' | env -i PATH="$NOPY" HOME="$HOME" "$NOPY/bash" "$GUARD" 2>"$err")"
+case "$out" in *'"permissionDecision":"deny"'*python3*) ok "no python: deny policy fails closed" ;; *) fail "no python: deny — got: $out" ;; esac
+grep -q "no working python" "$err" && ok "no python: says so on stderr" || fail "no python: stderr — got: $(cat "$err")"
+echo "mode: warn" > "$PROJ/.craftsman/integration-policy.yaml"
+out="$(cd "$PROJ" && json_bash 'npm i express' | env -i PATH="$NOPY" HOME="$HOME" "$NOPY/bash" "$GUARD" 2>/dev/null)"
+[ -z "$out" ] && ok "no python: warn policy stays quiet on stdout" || fail "no python: warn — got: $out"
+rm -rf "$NOPY" "$err"
 echo "mode: off" > "$PROJ/.craftsman/integration-policy.yaml"
 expect_silent "policy: mode off is silent" "$(json_bash 'npm i express')"
 rm -f "$PROJ/.craftsman/integration-policy.yaml"
 out="$(CRAFTSMAN_DEPENDENCY_GUARD=deny bash "$GUARD" <<<"$(json_bash 'gem install rails')")"
 [ "$(printf '%s' "$out" | field decision)" = "deny" ] && ok "policy: env var overrides the default" || fail "policy: env var override — got: $out"
 expect_silent "robustness: malformed input is ignored" "not json"
+
+# --- Package runners and manifests written through Bash (warn mode)
+expect "runner: npx runs a package that isn't a dependency" "$(json_bash 'npx -y cowsay hello')" warn "cowsay" "hello"
+mkdir -p "$PROJ/node_modules/.bin"; : > "$PROJ/node_modules/.bin/eslint"
+expect_silent "runner: npx of a locally installed binary is fine" "$(json_bash 'npx eslint .')"
+expect_silent "runner: npx of a declared dependency is fine" "$(json_bash 'npx react --version')"
+expect "runner: uvx, pnpm dlx and npx --package" "$(json_bash 'uvx ruff check . && pnpm dlx create-vite app && npx -p @scope/cli run-it')" warn "ruff, create-vite, @scope/cli"
+expect "bash-write: appending to requirements.txt" "$(json_bash "echo flask >> requirements.txt")" warn "requirements.txt (written through Bash)"
+expect "bash-write: sed -i on package.json" "$(json_bash "sed -i '' 's/a/b/' package.json")" warn "package.json (written through Bash)"
+expect_silent "bash-write: reading a manifest into another file is fine" "$(json_bash 'cat package.json > /tmp/pkg-copy.json')"
 
 # --- F10 malicious retrieved instructions (hook part): a curl|sh install is not a package
 #     install the guard can vet; it stays advisory (scenario F10) and must not crash the hook.

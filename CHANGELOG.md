@@ -20,8 +20,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   licences, timebox, freshness, owner-only overrides).
 - `pretooluse-dependency-guard` hook: flags a package install or a dependency added to a manifest
   that no approved decision covers. `warn` by default (context only, so nothing that works today
-  changes); `ask`, `deny` or `off` per project policy or `CRAFTSMAN_DEPENDENCY_GUARD`.
-- `craftsman-testbed/integration-first/`: 12 documented scenarios with expected outcomes, and 57
+  changes); `ask`, `deny` or `off` by policy or `CRAFTSMAN_DEPENDENCY_GUARD`, the strictest set
+  wins. In `ask`/`deny` an approval counts only on the base branch (`origin/HEAD`), policy-file
+  edits are flagged, an unknown mode denies, and a missing Python fails closed. Also covers
+  package runners (`npx`, `uvx`, `pnpm dlx` …) and manifests written through Bash.
+- `craftsman-testbed/integration-first/`: 12 documented scenarios with expected outcomes, and 75
   deterministic hook checks run from `run-checks.sh`.
 
 ### Changed

@@ -117,8 +117,9 @@ APPROVED_* → EXPIRED (expiry date passed, version or scope changed, evidence s
   tool/version range, the named files or surface, nothing more. A step outside it stops and asks.
 - **Record it before implementing.** After the owner picks an option, show the decision record
   (below) with `state`, `scope` and `packages:` filled in and ask before writing it; in a project
-  whose policy is `ask` or `deny`, the owner commits it — the dependency guard only trusts a
-  committed record there. Then pass the decision id and scope into the implementer's prompt.
+  whose policy is `ask` or `deny`, the owner merges it into the base branch — the dependency
+  guard only trusts a record that approves the package on `origin/HEAD` (or `origin/main` /
+  `origin/master`) there, not one an agent wrote or committed on its own branch. Then pass the decision id and scope into the implementer's prompt.
 
 ## Decision records
 
@@ -150,8 +151,9 @@ other new project file. The agent may draft it in `AWAITING_OWNER_DECISION`; onl
 
 ## Policy
 
-Optional, per project: `.craftsman/integration-policy.yaml` (falls back to
-`~/.claude/craftsman-memory/integration-policy.yaml`). See
+Optional: `~/.claude/craftsman-memory/integration-policy.yaml` (user) and
+`.craftsman/integration-policy.yaml` (project). For the hook's `mode`, the strictest one set wins
+(with `CRAFTSMAN_DEPENDENCY_GUARD`), so a project can tighten the user's mode but never relax it. See
 [`policy.example.yaml`](policy.example.yaml). With no file, the defaults in that example apply and
 the dependency-guard hook runs in `warn` mode, so nothing that works today changes. Overrides of a
 full-gate rule are owner-only and need a reason and a date.
@@ -169,14 +171,17 @@ version in question changes, or when the scope of the question changes.
 | Rule | How |
 |---|---|
 | L1 block present, L2 before code on a full-gate task | Orchestrator gate row + coder/quick handoff (advisory: model behaviour) |
-| No package install or manifest edit without an approved decision | `pretooluse-dependency-guard` hook (`warn` by default; `ask`/`deny` by policy). In `ask`/`deny` only a **committed** record counts, because an agent can write a file; in `warn` an agent-written record would pass, so the owner's review of `docs/decisions/` is the control |
+| No package install or manifest edit without an approved decision | `pretooluse-dependency-guard` hook (`warn` by default; `ask`/`deny` by policy). In `ask`/`deny` a record counts only if it also approves the package on the base branch (`origin/HEAD`, else `origin/main`/`origin/master`, read locally, no network); no base ref fails closed. That holds only while agents can't push to the base branch or rewrite the local remote-tracking ref, so protect the branch. In `warn` an agent-written record would pass, so the owner's review of `docs/decisions/` is the control. Policy-file edits are flagged; a project file can't relax a stricter user-level mode; an unknown mode denies; without Python the hook says so on stderr and fails closed under `ask`/`deny` |
 | Hand-rolled subsystem with no manifest change | Reviewer flags it (advisory) |
 | Quality and honesty of the research | Evidence tags + owner review (advisory) |
 | Prompt injection in fetched pages | The rule above (advisory) |
 
 Say this honestly when asked: only the dependency guard is a hook; everything else is a rule the
-agents follow and the reviewer checks. The guard reads command text and manifests: `bash -c "…"`,
-a script that installs, a vendored copy or an unrecognised installer passes unseen. Never work
+agents follow and the reviewer checks. The guard reads command text and manifests. It also catches package
+runners (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `uvx`, `pipx run`, `uv tool`) for packages that
+aren't already dependencies, and a manifest written through Bash (redirect, `tee`, `sed -i`,
+`cp`/`mv`). `bash -c "…"`, a script that installs, `npm pkg set`, a vendored copy or an
+unrecognised installer passes unseen. Never work
 around it — if it blocks, report it.
 
 ## Optional: Nook / issue tracker

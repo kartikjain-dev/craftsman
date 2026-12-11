@@ -30,8 +30,8 @@ with the deviations noted above. The operational spine:
    evidence if useful), present the report, and stop at `AWAITING_OWNER_DECISION`. Continue only
    when the user approves an option, and then only within the approved scope. Record the decision
    first — show the `docs/decisions/` record (state, scope, versions, `packages:`, rationale) and
-   ask before writing it; under an `ask` or `deny` policy, ask the owner to commit it too, since the
-   dependency guard only trusts a committed record there — then pass its id and scope into the
+   ask before writing it; under an `ask` or `deny` policy, ask the owner to merge it into the base
+   branch too, since the dependency guard only trusts a record on the base branch there — then pass its id and scope into the
    implementer's prompt. An
    implementer that returns BLOCKED on an L2 escalation is not a repair case: bring it back here.
 

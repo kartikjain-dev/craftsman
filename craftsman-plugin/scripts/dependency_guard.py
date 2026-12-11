@@ -16,17 +16,30 @@ has not expired. Anything not covered gets the policy's response:
     ask   Claude Code asks the user to confirm the call
     deny  the call is refused
 
-In ask and deny modes an approval only counts once its record is committed:
-an agent can write a file, so an uncommitted record is not proof that the
-owner decided.
+In ask and deny modes an approval only counts when the record also approves
+the package on the base branch: the first of origin/HEAD, origin/main,
+origin/master that exists locally ($CRAFTSMAN_APPROVAL_REF overrides). An agent
+can write and commit a file on its own branch, so neither is proof that the
+owner decided. No base ref (no remote, or not a git repository) fails closed.
+This holds only as far as the base branch does: an agent that can push to it,
+or that rewrites the local remote-tracking ref, gets past it. Protect the
+branch, and review docs/decisions/ changes.
 
-The mode comes from $CRAFTSMAN_DEPENDENCY_GUARD, else the `mode:` line of
-<project>/.craftsman/integration-policy.yaml, else
-~/.claude/craftsman-memory/integration-policy.yaml, else warn.
+The mode is the strictest one set by $CRAFTSMAN_DEPENDENCY_GUARD,
+~/.claude/craftsman-memory/integration-policy.yaml and
+<project>/.craftsman/integration-policy.yaml (off < warn < ask < deny), or warn
+when none is set: a project file can't relax a stricter user-level mode. An
+unknown mode value is an error and acts as deny. Edits to either policy file
+are reported like an uncovered package.
+
+Package runners (npx, bunx, pnpm dlx, yarn dlx, uvx, pipx run, uv tool) count
+as installs unless the package is already a project dependency or in
+node_modules/.bin. A manifest written through Bash (a redirect, tee, sed -i,
+perl -i, cp or mv onto it) can't be parsed, so it is reported as such.
 
 Limits: this reads command text and manifest contents. It does not see a
-dependency added by a script, `bash -c "..."`, a vendored copy, an install
-through an unrecognised tool, or a hand-rolled subsystem. Every failure is
+dependency added by a script, `bash -c "..."`, `npm pkg set`, a vendored copy,
+an install through an unrecognised tool, or a hand-rolled subsystem. Every failure is
 silent: a hook must never break the session.
 """
 
@@ -42,6 +55,18 @@ import sys
 APPROVED_STATES = {"APPROVED_SPIKE", "APPROVED_IMPLEMENTATION", "APPROVED_ADOPTION"}
 REVOKING_STATES = {"REJECTED", "EXPIRED", "DEFERRED"}  # drafts (AWAITING_…) revoke nothing
 MODES = {"off", "warn", "ask", "deny"}
+RANK = {"off": 0, "warn": 1, "ask": 2, "deny": 3}
+BASE_REFS = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master")
+
+# Package runners: (prefix, ecosystem). The first positional token, or the value
+# of --package/-p/--from, is the package.
+RUNNERS = [
+    (["npx"], "npm"), (["bunx"], "npm"), (["pnpx"], "npm"), (["pnpm", "dlx"], "npm"),
+    (["yarn", "dlx"], "npm"), (["npm", "exec"], "npm"), (["uvx"], "pypi"), (["pipx", "run"], "pypi"),
+    (["uv", "tool", "run"], "pypi"), (["uv", "tool", "install"], "pypi"),
+]
+RUNNER_PKG_FLAGS = {"-p", "--package", "--from", "--spec"}
+RUNNER_VALUE_FLAGS = {"--python", "-c", "--call", "--with", "--index-url", "--registry", "--cache"}
 
 # --------------------------------------------------------------------------
 # Bash: package installs
@@ -122,6 +147,27 @@ def packages_from_bash(cmd):
         if not toks:
             continue
         toks[0] = os.path.basename(toks[0])
+        runner = next(((p, e) for p, e in RUNNERS if toks[: len(p)] == p), None)
+        if runner:
+            name, skip, rest = None, False, toks[len(runner[0]):]
+            for i, t in enumerate(rest):
+                if skip:
+                    skip = False
+                    continue
+                if t in RUNNER_PKG_FLAGS and i + 1 < len(rest):
+                    name = rest[i + 1]
+                    break
+                if t.startswith("-"):
+                    skip = t in RUNNER_VALUE_FLAGS
+                    continue
+                name = t
+                break
+            if name and not name.startswith((".", "/", "~")):
+                found.append(("run-" + runner[1], strip_version(runner[1], name)))
+            continue
+        for target in bash_write_targets(toks):
+            if manifest_kind(target) or is_policy_file(target):
+                found.append(("bash-write", "%s (written through Bash)" % os.path.basename(target)))
         for prefix, eco in INSTALLERS:
             if toks[: len(prefix)] != prefix:
                 continue
@@ -150,6 +196,32 @@ def packages_from_bash(cmd):
             found += [(eco, n) for n in names if n]
             break
     return found
+
+
+def bash_write_targets(toks):
+    """Files a simple command writes: redirect targets, tee arguments, the file
+    operands of sed -i / perl -i, and the last operand of cp / mv."""
+    out = []
+    for i, t in enumerate(toks):
+        m = re.match(r"^\d*(>>?|>\|)(.*)$", t)
+        if m:
+            if m.group(2) and not m.group(2).startswith("&"):
+                out.append(m.group(2))
+            elif not m.group(2) and i + 1 < len(toks):
+                out.append(toks[i + 1])
+    cmd, args = toks[0], [a for a in toks[1:] if not re.match(r"^\d*[<>]", a)]
+    plain = [a for a in args if not a.startswith("-")]
+    if cmd == "tee":
+        out += plain
+    elif cmd in ("sed", "gsed", "perl") and any(a.startswith("-i") or a == "--in-place" or re.match(r"^-\w*i", a) for a in args):
+        out += plain[1:]  # the first operand is the script
+    elif cmd in ("cp", "mv", "install", "ln") and len(plain) >= 2:
+        out.append(plain[-1])
+    return out
+
+
+def is_policy_file(path):
+    return os.path.basename(path) == "integration-policy.yaml"
 
 
 # --------------------------------------------------------------------------
@@ -400,6 +472,14 @@ def before_and_after(tool, ti, path):
 # Approvals and policy
 # --------------------------------------------------------------------------
 
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 def norm(name):
     return re.sub(r"[-_.]+", "-", str(name).strip().strip("'\"").lower())
 
@@ -429,9 +509,12 @@ def find_root(start):
 def front_matter(path):
     try:
         with open(path, encoding="utf-8") as f:
-            text = f.read()
+            return front_matter_text(f.read())
     except OSError:
         return {}
+
+
+def front_matter_text(text):
     if not text.startswith("---"):
         return {}
     parts = text.split("---", 2)
@@ -462,18 +545,36 @@ def is_git(root):
         return False
 
 
-def committed(root, path):
-    """True when the record is tracked and unchanged since HEAD (an ignored or
-    untracked file, or a working-tree edit, is not)."""
+def git(root, *args):
+    return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, timeout=3)
+
+
+def base_ref(root):
+    """The ref approvals must exist on, or None. No network: local refs only."""
+    env = os.environ.get("CRAFTSMAN_APPROVAL_REF", "").strip()
+    for ref in ([env] if env else []) + list(BASE_REFS):
+        try:
+            if git(root, "rev-parse", "--verify", "--quiet", ref + "^{commit}").returncode == 0:
+                return ref
+        except Exception:
+            return None
+    return None
+
+
+def approvals_at(root, ref, today):
+    """approvals() over the docs/decisions/ tree as it is on `ref`."""
+    approved = {}
     try:
-        rel = os.path.relpath(path, root)
-        tracked = subprocess.run(["git", "-C", root, "ls-files", "--error-unmatch", "--", rel],
-                                 capture_output=True, timeout=3).returncode == 0
-        clean = subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD", "--", rel],
-                               capture_output=True, timeout=3).returncode == 0
-        return tracked and clean
+        names = git(root, "ls-tree", "--name-only", ref, "docs/decisions/").stdout.split()
     except Exception:
-        return False
+        return approved
+    for rel in sorted(n for n in names if n.endswith(".md")):
+        try:
+            text = git(root, "show", "%s:%s" % (ref, rel)).stdout
+        except Exception:
+            continue
+        _apply(approved, front_matter_text(text), os.path.normpath(os.path.join(root, rel)), today)
+    return approved
 
 
 def not_expired(value, today):
@@ -491,36 +592,51 @@ def approvals(root, today):
     a later REJECTED, EXPIRED or DEFERRED record, or an expired approval, revokes."""
     approved = {}
     for path in sorted(glob.glob(os.path.join(root, "docs", "decisions", "*.md"))):
-        fm = front_matter(path)
-        pkgs = fm.get("packages") or []
-        if isinstance(pkgs, str):
-            pkgs = [pkgs]
-        state = str(fm.get("state", "")).upper()
-        ok = state in APPROVED_STATES and not_expired(fm.get("expires"), today)
-        for p in pkgs:
-            if ok:
-                approved[norm(p)] = ("%s (%s)" % (fm.get("id") or os.path.basename(path), state),
-                                     os.path.normpath(path))
-            elif state in REVOKING_STATES or state in APPROVED_STATES:
-                approved.pop(norm(p), None)  # a later rejection, deferral or expiry revokes
+        _apply(approved, front_matter(path), os.path.normpath(path), today)
     return approved
 
 
+def _apply(approved, fm, path, today):
+    pkgs = fm.get("packages") or []
+    if isinstance(pkgs, str):
+        pkgs = [pkgs]
+    state = str(fm.get("state", "")).upper()
+    ok = state in APPROVED_STATES and not_expired(fm.get("expires"), today)
+    for p in pkgs:
+        if ok:
+            approved[norm(p)] = ("%s (%s)" % (fm.get("id") or os.path.basename(path), state), path)
+        elif state in REVOKING_STATES or state in APPROVED_STATES:
+            approved.pop(norm(p), None)  # a later rejection, deferral or expiry revokes
+
+
+def user_policy_path():
+    return os.path.join(os.path.expanduser("~"), ".claude", "craftsman-memory", "integration-policy.yaml")
+
+
 def policy_mode(root):
+    """(mode, error). The strictest mode any source sets, so a project file
+    can't relax the user's; warn when none is set. An unknown value is an error
+    and the mode is deny."""
+    sources = []
     env = os.environ.get("CRAFTSMAN_DEPENDENCY_GUARD", "").strip().lower()
-    if env in MODES:
-        return env
-    for path in (os.path.join(root, ".craftsman", "integration-policy.yaml"),
-                 os.path.join(os.path.expanduser("~"), ".claude", "craftsman-memory", "integration-policy.yaml")):
+    if env:
+        sources.append(("CRAFTSMAN_DEPENDENCY_GUARD", env))
+    for path in (user_policy_path(), os.path.join(root, ".craftsman", "integration-policy.yaml")):
         try:
             with open(path, encoding="utf-8") as f:
                 for line in f:
-                    m = re.match(r"^mode\s*:\s*['\"]?(\w+)", line)
-                    if m and m.group(1).lower() in MODES:
-                        return m.group(1).lower()
+                    m = re.match(r"""^mode\s*:\s*['"]?([^'"#\s]*)""", line)
+                    if m:
+                        sources.append((path, m.group(1).lower()))
+                        break
         except OSError:
             continue
-    return "warn"
+    bad = [(src, v) for src, v in sources if v not in MODES]
+    if bad:
+        return "deny", "unknown dependency-guard mode %r in %s (expected off, warn, ask or deny)" % (bad[0][1], bad[0][0])
+    if not sources:
+        return "warn", None
+    return max((v for _, v in sources), key=RANK.get), None
 
 
 # --------------------------------------------------------------------------
@@ -535,38 +651,50 @@ def main():
     cwd = d.get("cwd") or os.getcwd()
 
     if tool == "Bash":
-        found, what, start = packages_from_bash(ti.get("command") or ""), "install", cwd
+        found, what, start = packages_from_bash(ti.get("command") or ""), "command", cwd
     elif tool in ("Edit", "Write", "MultiEdit"):
         path = ti.get("file_path") or ""
-        kind = manifest_kind(path)
-        if not kind:
-            return
         if not os.path.isabs(path):
             path = os.path.join(cwd, path)
-        old, new = before_and_after(tool, ti, path)
-        old_names = {norm(n) for _, n in deps_in(kind, old)}
-        found = sorted((e, n) for e, n in deps_in(kind, new) if norm(n) not in old_names)
-        what, start = "manifest edit", os.path.dirname(path)
+        if is_policy_file(path):
+            found, what, start = [("policy", "integration-policy.yaml (policy change)")], "edit", os.path.dirname(path)
+        else:
+            kind = manifest_kind(path)
+            if not kind:
+                return
+            old, new = before_and_after(tool, ti, path)
+            old_names = {norm(n) for _, n in deps_in(kind, old)}
+            found = sorted((e, n) for e, n in deps_in(kind, new) if norm(n) not in old_names)
+            what, start = "manifest edit", os.path.dirname(path)
     else:
         return
     if not found:
         return
 
     root = find_root(start)
-    mode = policy_mode(root)
+    mode, error = policy_mode(root)
     if mode == "off":
         return
-    approved = approvals(root, datetime.date.today())
-    strict = mode in ("ask", "deny") and is_git(root)
+    if any(e.startswith("run-") for e, _ in found):
+        local = {norm(n) for _, n in deps_in("json", _read(os.path.join(root, "package.json")))}
+        found = [(e, n) for e, n in found if not (e == "run-npm" and (
+            norm(n) in local or os.path.exists(os.path.join(root, "node_modules", ".bin", n))))]
+        if not found:
+            return
+    today = datetime.date.today()
+    approved = approvals(root, today)
+    strict = mode in ("ask", "deny")
+    ref = base_ref(root) if strict and is_git(root) else None
+    on_base = approvals_at(root, ref, today) if ref else {}
     uncovered, covered, seen = [], [], set()
-    for _, name in found:
+    for eco, name in found:
         key = norm(name)
         if key in seen:
             continue
         seen.add(key)
-        hit = approved.get(key)
-        if hit and strict and not committed(root, hit[1]):
-            uncovered.append("%s (record %s is not committed)" % (name, hit[0]))
+        hit = approved.get(key) if eco not in ("policy", "bash-write") else None
+        if hit and strict and key not in on_base:
+            uncovered.append("%s (record %s is not approved on %s)" % (name, hit[0], ref or "a base branch"))
         elif hit:
             covered.append("%s → %s" % (name, hit[0]))
         else:
@@ -575,15 +703,20 @@ def main():
         return
 
     reason = ("craftsman integration-first: this %s adds %s, which no approved decision in "
-              "docs/decisions/ covers. Adding a dependency, service or MCP tool is the owner's decision. "
-              % (what, ", ".join(uncovered[:8])))
+              "docs/decisions/ covers. Adding a dependency, service or MCP tool, or changing the "
+              "integration policy, is the owner's decision. " % (what, ", ".join(uncovered[:8])))
+    if error:
+        reason = "craftsman integration-first: %s. " % error + reason
+    if strict and not ref:
+        reason += ("No base branch (origin/HEAD, origin/main or origin/master) exists locally to check "
+                   "approvals against, so none count. ")
     if mode == "warn":
         reason += ("Unless the owner approved it in this conversation, stop: run the integration-first "
                    "skill (L1, then the L2 gate) and wait at AWAITING_OWNER_DECISION.")
     else:
-        reason += ("This project's policy (mode: %s) needs a committed decision record whose packages: "
-                   "list names it, with an approved state. Do not work around this check: report it, and if "
-                   "the owner has approved, show them the record to add and commit." % mode)
+        reason += ("The policy (mode: %s) needs a decision record whose packages: list names it, with an "
+                   "approved state, on the base branch. Do not work around this check: report it, and if the "
+                   "owner has approved, show them the record to merge into the base branch." % mode)
     if covered:
         reason += " Already approved: %s." % ", ".join(covered[:8])
     if mode == "warn":

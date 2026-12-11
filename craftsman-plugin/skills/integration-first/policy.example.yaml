@@ -16,8 +16,13 @@ version: 1
 #   warn — add a note to the context, let the call run (default)
 #   ask  — ask the user to confirm the call
 #   deny — refuse the call
-# In ask and deny, only a committed decision record counts as an approval (an
-# agent can write a file; it can't make the owner commit one).
+# In ask and deny, a decision record counts only if it also approves the
+# package on the base branch (origin/HEAD, else origin/main or origin/master;
+# CRAFTSMAN_APPROVAL_REF overrides). No base ref, as outside a git repository or
+# with no remote, means no approval counts. Protect the base branch: an agent
+# that can push to it can approve itself.
+# The strictest mode set here, in the project file and in
+# CRAFTSMAN_DEPENDENCY_GUARD wins. An unknown value acts as deny.
 mode: warn
 
 timebox:

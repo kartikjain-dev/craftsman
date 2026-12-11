@@ -48,7 +48,16 @@ dependency-guard hook are the two things standing in the way there.
   manifest, or an install through an unrecognised tool passes unseen.
 - In `warn` mode an agent-written decision record counts as an approval; only the owner's review
   of `docs/decisions/` catches a forged one. In `ask` and `deny` modes the guard only trusts a
-  **committed** record, so an agent can't approve itself by writing a file.
+  record that approves the package on the base branch (`origin/HEAD`, else `origin/main` /
+  `origin/master`, read from local refs), so writing or committing a record on the agent's own
+  branch doesn't count. An agent that can push to the base branch, or rewrites the local
+  remote-tracking ref with `git update-ref`, gets past it; branch protection is the control.
+- Outside a git repository, or with no `origin` base ref, nothing counts as approved in `ask` /
+  `deny` (fails closed); `warn` behaves the same everywhere.
+- Without a working Python the hook can't parse anything: it prints a note on stderr and, when a
+  policy or `CRAFTSMAN_DEPENDENCY_GUARD` sets `ask`/`deny`, returns that decision for any call the
+  prefilter matched.
+- `bash -c "…"`, install scripts, `npm pkg set` and unrecognised installers pass unseen.
 - `permissionDecision: ask` needs an interactive session to answer it; in a headless run
   (`claude -p`) Claude Code's own permission mode decides what happens. Use `deny` for headless
   enforcement.
