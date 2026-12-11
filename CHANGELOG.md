@@ -9,6 +9,42 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Added
+- `integration-first` skill: a recorded **L1 reuse check** (≤ 2 min, no web) on every build or
+  change request, and a read-only **L2 discovery gate** (15-minute timebox) for a new capability,
+  dependency, SaaS/API, MCP tool, infrastructure or duplicated subsystem. L2 compares reuse /
+  integrate / buy / build / defer with dated, evidence-tagged sources and stops at
+  `AWAITING_OWNER_DECISION`; approvals are separate per level (discovery, spike, implementation,
+  adoption) and recorded as MADR-style `docs/decisions/` files. Ships a report template and an
+  example policy (`.craftsman/integration-policy.yaml`: sources, approved tools, prohibited
+  licences, timebox, freshness, owner-only overrides).
+- `pretooluse-dependency-guard` hook: flags a package install or a dependency added to a manifest
+  that no approved decision covers. `warn` by default (context only, so nothing that works today
+  changes); `ask`, `deny` or `off` by policy or `CRAFTSMAN_DEPENDENCY_GUARD`, the strictest set
+  wins. In `ask`/`deny` an approval counts only on the base branch (`origin/HEAD`), policy-file
+  edits are flagged, an unknown mode denies, and a missing Python fails closed. Also covers
+  package runners (`npx`, `uvx`, `pnpm dlx` …) and manifests written through Bash.
+- `craftsman-testbed/integration-first/`: 12 documented scenarios with expected outcomes, and 75
+  deterministic hook checks run from `run-checks.sh`.
+
+### Changed
+- `smallest-change-first` step 5 hands a missing capability to `integration-first` instead of
+  straight to `github-repo-scout`, which is now one L2 evidence source.
+- `coder` records the L1 block and returns `STATUS: BLOCKED` on `ESCALATE` unless its prompt cites
+  an approved decision; it never runs discovery itself (it has no web tools). `ui-designer` does
+  the same for a new UI library or service.
+- `/craftsman:quick` prints the L1 block and stops on `ESCALATE`; it never installs anything.
+- The orchestrator's new-dependency stop now includes a discovery gate with its own gate-table row
+  and a `Discovery` line on the report; `/craftsman:orchestrate` runs L2 in the main thread and
+  records the owner's decision before dispatching. A BLOCKED on an L2 escalation is not a repair
+  case: it goes back to the caller.
+- `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
+
+### Fixed
+- The prompt router lost the feature nudge whenever an earlier shape matched first ("implement X
+  with tests" got only the testing nudge). The discovery line now rides along with any match on a
+  build, add or integrate request.
+
 ## [0.14.0] - 2026-12-08
 
 ### Added

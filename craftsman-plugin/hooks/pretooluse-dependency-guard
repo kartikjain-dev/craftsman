@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# PreToolUse hook (Bash and Edit|Write|MultiEdit matchers) — the one enforceable
+# part of craftsman:integration-first. When a package install or a dependency
+# added to a manifest is not covered by an approved decision record
+# (docs/decisions/*.md), respond per the project policy: off, warn (default:
+# context only), ask, or deny. scripts/dependency_guard.py does the work.
+# Without python the guard can't parse anything: it says so on stderr, and when
+# a policy file sets ask or deny it fails closed for calls that look like an
+# install or a manifest/policy change.
+
+set -uo pipefail
+
+input="$(cat)"
+
+# Cheap prefilter so ordinary commands and edits don't start Python: go on only
+# when the call could be an install or touches a manifest file.
+printf '%s' "$input" | grep -qiE 'install|[[:space:]]i[[:space:]]|[[:space:]]add[[:space:]]|[[:space:]]get[[:space:]]|require|npx|bunx|pnpx|dlx|uvx|pipx|uv tool|npm exec|integration-policy|package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^"/]*\.ya?ml' || exit 0
+
+for pybin in python3 python; do
+  if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1; then
+    helper="$(cd "$(dirname "$0")/../scripts" 2>/dev/null && pwd)/dependency_guard.py"
+    [ -f "$helper" ] || exit 0
+    printf '%s' "$input" | "$pybin" -I "$helper" 2>/dev/null || true
+    exit 0
+  fi
+done
+
+# No working python.
+echo "craftsman dependency guard: no working python3/python, so installs and manifest edits are not checked." >&2
+strict=""
+rank() { case "$1" in deny) strict=deny ;; ask) [ "$strict" = deny ] || strict=ask ;; off|warn|"") ;; *) strict=deny ;; esac; }
+rank "${CRAFTSMAN_DEPENDENCY_GUARD:-}"
+for f in "${HOME}/.claude/craftsman-memory/integration-policy.yaml" ".craftsman/integration-policy.yaml"; do
+  [ -f "$f" ] || continue
+  rank "$(sed -n 's/^mode[[:space:]]*:[[:space:]]*["'"'"']\{0,1\}\([A-Za-z]*\).*/\1/p' "$f" | head -1)"
+done
+if [ -n "$strict" ]; then
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"craftsman integration-first: the dependency guard needs python3 or python and none works here, so this call (a possible install, manifest or policy change) cannot be checked against docs/decisions/. Policy mode is %s, so it fails closed. Report this to the owner; do not work around it."}}\n' "$strict" "$strict"
+fi
+exit 0

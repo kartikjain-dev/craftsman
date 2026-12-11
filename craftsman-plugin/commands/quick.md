@@ -17,7 +17,11 @@ it as a separate subagent call:
 2. Follow the `smallest-change-first` skill: don't add anything beyond the literal request; if
    satisfying it turns out to need more than a small, well-understood edit, say so and stop rather
    than forcing it — this command is for genuinely small changes, not a shortcut around planning
-   a bigger one.
+   a bigger one. Print the `integration-first` skill's **L1 reuse check** block before editing.
+   If it says `ESCALATE` — the change would add a dependency, service, infrastructure or a
+   duplicate of an existing subsystem — stop and say the L2 discovery gate is required (or run it
+   with `/craftsman:orchestrate`). Quick never skips that gate; only the owner can waive it, with a
+   reason.
 3. If this reads as a bug fix rather than a small feature tweak, still establish root cause
    before changing anything — "quick" means skipping
    pipeline overhead, not skipping root-cause investigation. Check
@@ -32,3 +36,4 @@ it as a separate subagent call:
 7. Close with the `caveats-and-status` skill's Status and Caveats sections.
 
 Never add a file, dependency, or scope beyond the literal request without asking first.
+Never install a package, add an MCP tool, or start a service from this command.
