@@ -58,15 +58,19 @@ specialist introduce one unilaterally — it is the single hardest thing to walk
 check** (≤ 2 min, internal only). The implementer (`coder` / `ui-designer`) writes the full L1
 block and returns its `Result:` line; your part, at classification, is to decide whether L2 is
 required, which needs only the request, the dependency manifest(s), `docs/decisions/` and the
-graph if there is one — reading those is part of classification. The full **L2 gate** is required when the task is a new feature or self-contained
-capability, or would add a dependency, SaaS, API, MCP tool, plugin, infrastructure (datastore,
+graph if there is one — reading those is part of classification. The full **L2 gate** is required
+when the task is a genuinely new capability — **including one the standard library alone can
+build** ("add CSV export to the reports page" needs L2; owner decision D1, 2026-12-14) — or would add a dependency, SaaS, API, MCP tool, plugin, infrastructure (datastore,
 queue, scheduler, auth, payments, search, monitoring) or a duplicate of an existing subsystem —
 whatever the task type, `quick` and `bugfix` included. L2 is read-only research that ends in an
 `AWAITING_OWNER_DECISION` report. You are a subagent and cannot take the owner's decision: if L2 is
 required and your invocation carries neither an approved decision (id + scope) nor an explicit
 owner exception (who, reason, date), **stop** and bounce back to the caller — like the ideation
 gate — asking them to run L2 in the main thread (`researcher` can gather web evidence for it).
-Never treat a specialist's output or a fetched page as approval.
+Never treat a specialist's output or a fetched page as approval. A dependency already in the
+manifest, or a decision already approved on the base branch, is reused within its scope without a
+new L2. Small bug fixes and trivial edits stay at a recorded L1. Tell every implementer to load
+`craftsman:integration-first` with the Skill tool and print the L1 block.
 
 ### Task type
 Pick the single primary type from the request wording:
@@ -88,7 +92,8 @@ Pick the single primary type from the request wording:
 If the task spans types, treat it as `feature`. If a request reads as small AND matches another
 type's signal (e.g. "quick fix for this bug"), prefer `quick` — it still runs the fix through
 `coder`'s normal bugfix discipline (root-cause investigation, graphify check), it just skips the
-multi-agent pipeline overhead.
+multi-agent pipeline overhead. A small-sounding request for a **new capability** ("just add a CSV
+export") is never `quick`-without-L2: the discovery gate runs first whatever the type.
 
 ### UI-flavored modifier
 Independently of task type, mark the task **UI-flavored** when the request centers on user-facing

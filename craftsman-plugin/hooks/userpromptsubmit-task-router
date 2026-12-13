@@ -57,14 +57,14 @@ case "$low" in
     msg="Docs-shaped request: the docs-writer agent grounds every claim in current code, no speculation." ;;
   *"pull request"*|*" commit"*|*"git push"*)
     msg="Version-control request: apply craftsman:commit-craft (atomic commits, message format, branch naming). Commit/push/PR only when asked." ;;
-  *implement*|*"add a "*|*"add support"*|*"new screen"*|*"build a "*|*"new feature"*|*"let users"*)
-    msg="Feature-shaped request: if underspecified, run craftsman:ideation-first for a scope brief first (or /craftsman:discover for a substantially open request — it grounds the questions in the codebase and produces a numbered spec); then plan, then walk craftsman:smallest-change-first before writing, with the craftsman:integration-first L1 reuse check recorded; a new capability, dependency, service or infrastructure needs its L2 discovery gate and the owner decision before any code. Close with Status + Caveats." ;;
+  *implement*|*"add "*|*"create "*|*"introduce "*|*"support for"*|*"new screen"*|*"build a "*|*"new feature"*|*"let users"*|*export*|*"import "*)
+    msg="Feature-shaped request: load craftsman:integration-first with the Skill tool and print its L1 reuse check before anything else. A genuinely new capability (an export, import, sync, search, notification, endpoint, screen or job the product doesn't have yet) needs the L2 discovery gate and the owner decision before any code, even when the standard library alone could build it; so does a new dependency, service, MCP tool, infrastructure or duplicate subsystem. Then, if underspecified, craftsman:ideation-first (or /craftsman:discover), plan, and craftsman:smallest-change-first. Close with Status + Caveats." ;;
 esac
 
 # Discovery rides along with whichever shape matched first: a prompt that asks
 # to build or add something but also says "test", "bug" or "commit" must not
 # lose the integration-first nudge just because an earlier case won.
-discovery="Discovery: this asks for new functionality, so record the craftsman:integration-first L1 reuse check before writing; adding a dependency, service, MCP tool, infrastructure or a duplicate subsystem needs its L2 gate and the owner decision first."
+discovery="Discovery: this asks for new functionality, so load craftsman:integration-first with the Skill tool and print its L1 reuse check before writing; a new capability (even a standard-library-only one), dependency, service, MCP tool, infrastructure or duplicate subsystem needs its L2 gate and the owner decision first."
 case "$low" in
   *implement*|*"add a "*|*"add an "*|*"add support"*|*"new screen"*|*"build a "*|*"new feature"*|*"let users"*|*integrate*|*"set up "*|*"install a "*|*"install an "*|*"build vs"*|*"build or buy"*)
     # Only next to shapes that can carry a build request. Bug, security,

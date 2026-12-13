@@ -17,11 +17,15 @@ it as a separate subagent call:
 2. Follow the `smallest-change-first` skill: don't add anything beyond the literal request; if
    satisfying it turns out to need more than a small, well-understood edit, say so and stop rather
    than forcing it — this command is for genuinely small changes, not a shortcut around planning
-   a bigger one. Print the `integration-first` skill's **L1 reuse check** block before editing.
-   If it says `ESCALATE` — the change would add a dependency, service, infrastructure or a
-   duplicate of an existing subsystem — stop and say the L2 discovery gate is required (or run it
-   with `/craftsman:orchestrate`). Quick never skips that gate; only the owner can waive it, with a
-   reason.
+   a bigger one. **Load the `craftsman:integration-first` skill with the Skill tool** and print
+   its **L1 reuse check** block before editing. If it says `ESCALATE` — the change is a genuinely
+   new capability (an export, import, sync, search, notification, endpoint, job — even one only the
+   standard library is needed for, such as "add CSV export to the reports page"), or would add a
+   dependency, service, infrastructure or a duplicate of an existing subsystem — make no edit:
+   stop, show the L1 block, and say the L2 discovery gate is required (run it with
+   `/craftsman:orchestrate`). Quick never skips that gate; only the owner can waive it, with a
+   recorded reason and date. Bug fixes, typos and small changes to existing behaviour proceed on
+   the recorded L1; reusing a dependency already in the manifest is `REUSE`.
 3. If this reads as a bug fix rather than a small feature tweak, still establish root cause
    before changing anything — "quick" means skipping
    pipeline overhead, not skipping root-cause investigation. Check

@@ -8,6 +8,7 @@ tools:
   - Glob
   - Grep
   - Bash
+  - Skill
   - mcp__plugin_craftsman_chrome-devtools__navigate_page
   - mcp__plugin_craftsman_chrome-devtools__new_page
   - mcp__plugin_craftsman_chrome-devtools__list_pages
@@ -64,10 +65,13 @@ existing components and tokens before writing new ones. Never hardcode a value a
 motion included: durations, curves and springs are tokens. In a multi-app workspace, look for a
 shared UI package first, and put a token several apps need there.
 Do not add a new UI dependency (component library, icon pack, animation library) without asking
-first — the `smallest-change-first` ladder applies. Record it as the `integration-first` L1 reuse
-check and carry its `Result:` line into your handoff; on `ESCALATE` (a new UI library or service)
-stop with `STATUS: BLOCKED` and `CAVEATS: integration-first L2 required — <trigger>` unless your
-prompt cites an approved decision covering it.
+first — the `smallest-change-first` ladder applies. Load `craftsman:integration-first` with the
+Skill tool, print its L1 reuse check before your first edit and carry its `Result:` line into your
+handoff. `new-capability=y` when the screen or component brings a function the product doesn't
+have yet (an export button, a new flow); a screen that only presents existing data and actions is
+`n`. On `ESCALATE` (a new capability, UI library, service, infrastructure or duplicate) write no
+code and stop with `STATUS: BLOCKED` and `CAVEATS: integration-first L2 required — <trigger>`
+unless your prompt cites an approved decision or owner exception covering it.
 
 ## Craft
 

@@ -30,7 +30,8 @@ Before writing anything, walk this ladder in order. Stop at the first step that 
    nothing adopted fits and the need is more than a few lines (a parser, a chart, auth, PDF
    handling, a sync engine), don't hand-roll it and don't add a library either: the
    `integration-first` skill takes over. Its L1 reuse check records steps 2–5; when the need is a
-   new capability, dependency, service or piece of infrastructure, it escalates to the L2 gate,
+   new capability (even one steps 3–4 could build from the standard library or framework alone),
+   dependency, service or piece of infrastructure, it escalates to the L2 gate,
    which searches beyond GitHub (`github-repo-scout` is one of its sources), compares reuse /
    integrate / buy / build / defer with evidence, and stops for the owner's decision. A vetted
    candidate is a *proposal*, never a decision.
