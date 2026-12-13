@@ -127,8 +127,10 @@ class StateAuditTest(unittest.TestCase):
             return {c[0]: (int(c[1]), int(c[2])) for c in (l.rstrip("\n").split("\t") for l in f)}
 
     def seed(self, text):
+        # Native newlines, as the script's own text-mode writes produce
+        # (CRLF on Windows), so byte comparisons hold on every OS.
         os.makedirs(self.config, exist_ok=True)
-        with open(self.tsv, "w", encoding="utf-8", newline="") as f:
+        with open(self.tsv, "w", encoding="utf-8") as f:
             f.write(text)
 
     def tsv_bytes(self):
@@ -254,18 +256,17 @@ class StateAuditTest(unittest.TestCase):
     def test_existing_tsv_round_trips_unchanged(self):
         repo = self.git_repo("repo")
         recent = int(time.time()) - 86400
-        text = f"/a/old\t1700000000\t0\n/b/nudged\t0\t1700000001\n{repo}\t{recent}\t1700000002\n"
-        self.seed(text)
-        mod = _module()
-        mod._save(mod._load())
-        self.assertEqual(self.tsv_bytes(), text.encode())
+        self.seed(f"/a/old\t1700000000\t0\n/b/nudged\t0\t1700000001\n{repo}\t{recent}\t1700000002\n")
+        before = self.tsv_bytes()
         out, _ = self.cli("due", repo)  # audited yesterday: nothing to claim, nothing written
         self.assertEqual((out.returncode, out.stdout), (0, ""))
-        self.assertEqual(self.tsv_bytes(), text.encode())
-        out, _ = self.cli("record", repo)  # only this project's audit date moves
-        lines = self.tsv_bytes().decode().splitlines()
-        self.assertEqual(lines[:2], text.splitlines()[:2])
-        root, audited, nudged = lines[2].split("\t")
+        self.assertEqual(self.tsv_bytes(), before)
+        out, _ = self.cli("record", repo)  # load + rewrite: only this row's audit date moves
+        self.assertEqual(out.returncode, 0)
+        old, new = before.split(b"\n"), self.tsv_bytes().split(b"\n")
+        self.assertEqual(len(new), len(old))
+        self.assertEqual(new[:2] + new[3:], old[:2] + old[3:])  # other rows byte-identical
+        root, audited, nudged = new[2].decode().rstrip("\r").split("\t")
         self.assertEqual((root, nudged), (repo, "1700000002"))
         self.assertGreater(int(audited), recent)
 
