@@ -242,7 +242,9 @@ Hooks keep this checked without being asked:
   the lock, not reading or writing the file on a stalled disk. Only versions after 0.14.0 take the lock:
   if several accounts or installs share one `~/.claude/craftsman`, upgrade them all together, or an older
   one can still overwrite a newer one's rows. An update rewrites only that project's line, in place;
-  every other line keeps its content and position, including lines it doesn't recognise.
+  every other line keeps its content and position, including lines it doesn't recognise. A project
+  with a line it doesn't recognise is never rewritten, so it may be reminded every session until that
+  line is fixed.
 
 ### `/craftsman:discover <vague idea>`
 
