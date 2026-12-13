@@ -15,6 +15,7 @@ finished (no lock: B's write lands first and A then overwrites it) or started
 waiting for the lock (B's first poll sleep).
 """
 
+import errno
 import importlib.util
 import multiprocessing
 import os
@@ -55,10 +56,10 @@ def _paused_writer(op, key, now, paused, release, out):
     mod = _module()
     save = mod._save
 
-    def held_save(rows):
+    def held_save(*args):
         paused.set()
         release.wait(HANG)
-        save(rows)
+        save(*args)
 
     mod._save = held_save
     out.put(("A", _call(mod, op, key, now)))
@@ -132,6 +133,9 @@ class StateAuditTest(unittest.TestCase):
         os.makedirs(self.config, exist_ok=True)
         with open(self.tsv, "w", encoding="utf-8") as f:
             f.write(text)
+
+    def lines(self):
+        return self.tsv_bytes().decode("utf-8").splitlines()
 
     def tsv_bytes(self):
         with open(self.tsv, "rb") as f:
@@ -269,6 +273,74 @@ class StateAuditTest(unittest.TestCase):
         root, audited, nudged = new[2].decode().rstrip("\r").split("\t")
         self.assertEqual((root, nudged), (repo, "1700000002"))
         self.assertGreater(int(audited), recent)
+
+    # unreadable or unfamiliar content
+
+    def test_read_error_mid_transaction_writes_nothing(self):
+        self.seed("/a\t1\t2\n/b\t3\t4\n/c\t5\t6\n")
+        before = self.tsv_bytes()
+        mod = _module()
+        real_open = open
+
+        class FailsAfterOneLine:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def __iter__(self):
+                yield next(iter(self.f))
+                raise OSError(errno.EIO, "injected read error")
+
+        def flaky_open(path, *args, **kwargs):
+            f = real_open(path, *args, **kwargs)
+            return FailsAfterOneLine(f) if os.path.basename(str(path)) == "state-audits.tsv" else f
+
+        def denied_open(path, *args, **kwargs):
+            if os.path.basename(str(path)) == "state-audits.tsv":
+                raise PermissionError(errno.EACCES, "injected open error", str(path))
+            return real_open(path, *args, **kwargs)
+
+        for fault in (flaky_open, denied_open):
+            mod.open = fault  # module global shadows the builtin inside _load
+            for op in ("record", "due"):
+                try:
+                    _call(mod, op, "/proj/new", 5_000_000)
+                except OSError:
+                    pass  # older versions let an open error escape (main() then exits 0)
+                self.assertEqual(self.tsv_bytes(), before, f"{op} rewrote the store after {fault.__name__}")
+        self.assertEqual(os.listdir(self.config).count("state-audits.tsv"), 1)
+        self.assertFalse([n for n in os.listdir(self.config) if n.endswith(".tmp")])
+
+    def test_undecodable_store_is_left_alone(self):
+        os.makedirs(self.config, exist_ok=True)
+        with open(self.tsv, "wb") as f:
+            f.write(b"/a\t1\t2\n/\xff\xfe\t3\t4\n")
+        before = self.tsv_bytes()
+        repo = self.git_repo("repo")
+        for cmd in ("record", "due"):
+            out, _ = self.cli(cmd, repo)
+            self.assertEqual((out.returncode, out.stdout), (0, ""), cmd)
+            self.assertEqual(self.tsv_bytes(), before, cmd)
+
+    def test_unparsed_and_future_lines_survive_record(self):
+        repo = self.git_repo("repo")
+        kept = ["/a\t1\t2", "/future\t3\t4\tcomplete\tv2", "not a row", "/bad\tsoon\t0", "/short\t7", ""]
+        self.seed("\n".join(kept[:3]) + f"\n{repo}\t5\t6\tdone\n" + "\n".join(kept[3:]) + "\n")
+        out, _ = self.cli("record", repo)
+        self.assertEqual(out.returncode, 0)
+        lines = self.lines()
+        for line in kept:
+            self.assertIn(line, lines, f"dropped {line!r}")
+        mine = [l.split("\t") for l in lines if l.startswith(repo + "\t")]
+        self.assertEqual(len(mine), 1, lines)
+        self.assertGreater(int(mine[0][1]), 5)
+        self.assertEqual(mine[0][2:], ["6", "done"])
+        self.assertEqual(len(lines), len(kept) + 1)
 
 
 if __name__ == "__main__":

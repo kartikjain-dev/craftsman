@@ -19,6 +19,9 @@ drop each other's rows or both claim one reminder. The lock wait is bounded by
 LOCK_WAIT; when it runs out the update is skipped (see _transact for which way
 that errs).
 
+A line the parser doesn't understand (malformed, or a later version's format) is
+kept verbatim on rewrite, and columns after the third are kept with their row.
+
 Every failure is silent: a hook must never break the session.
 """
 
@@ -107,31 +110,53 @@ def _store():
     return os.path.join(base, "state-audits.tsv")
 
 
+_EPOCH = re.compile(r"[0-9]+")
+
+
 def _load():
-    rows = {}
+    """Read the store: (rows, extra, other).
+
+    rows maps project root -> [last audit, last reminder]; extra maps root ->
+    any columns after the third, kept as text; other is every line that isn't a
+    row, verbatim and in order. A missing file is an empty store. Any other
+    failure to open, read or decode raises (OSError / ValueError), so a caller
+    never mistakes a half-read file for the whole one.
+    """
+    rows, extra, other = {}, {}, []
     try:
-        with open(_store(), encoding="utf-8") as f:
-            for line in f:
-                cols = line.rstrip("\n").split("\t")
-                if len(cols) == 3:
-                    try:
-                        rows[cols[0]] = [int(cols[1]), int(cols[2])]
-                    except ValueError:
-                        pass
-    except OSError:
-        pass
-    return rows
+        f = open(_store(), encoding="utf-8")
+    except FileNotFoundError:
+        return rows, extra, other
+    with f:
+        for line in f:
+            text = line.rstrip("\n")
+            cols = text.split("\t")
+            if len(cols) >= 3 and cols[0] and _EPOCH.fullmatch(cols[1]) and _EPOCH.fullmatch(cols[2]):
+                rows[cols[0]] = [int(cols[1]), int(cols[2])]
+                extra[cols[0]] = cols[3:]
+            else:
+                other.append(text)
+    return rows, extra, other
 
 
-def _save(rows):
+def _save(rows, extra=None, other=()):
+    """Replace the store atomically: rows sorted by root, then the other lines."""
+    extra = extra or {}
     path = _store()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        for root in sorted(rows):
-            audited, nudged = rows[root]
-            f.write(f"{root}\t{audited}\t{nudged}\n")
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            for root in sorted(rows):
+                audited, nudged = rows[root]
+                f.write("\t".join([root, str(audited), str(nudged), *extra.get(root, [])]) + "\n")
+            for text in other:
+                f.write(text + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
 
 
 def _try_lock(fd):
@@ -197,22 +222,27 @@ def _transact(change, default=None):
 
     rows maps project root -> [last audit, last reminder]; change mutates it in
     place. The file is rewritten (atomic rename, so lock-free readers never see
-    a partial file) only when rows changed. Keep change short and free of I/O:
-    it runs inside the lock every hook shares.
+    a partial file) only when rows changed; extra columns and unparsed lines
+    (see _load) are carried through untouched. Keep change short and free of
+    I/O: it runs inside the lock every hook shares.
 
-    When the lock can't be had within LOCK_WAIT, nothing is read or written and
-    default is returned. That errs toward losing this one update, never another
-    project's row: a skipped record means a reminder may come again later, a
-    skipped due means no reminder this session.
+    When the lock can't be had within LOCK_WAIT, or the store exists but can't
+    be read in full, nothing is written and default is returned. That errs
+    toward losing this one update, never another project's row: a skipped
+    record means a reminder may come again later, a skipped due means no
+    reminder this session.
     """
     with _locked() as held:
         if not held:
             return default
-        rows = _load()
+        try:
+            rows, extra, other = _load()
+        except (OSError, ValueError):
+            return default
         before = {root: list(cols) for root, cols in rows.items()}
         result = change(rows)
         if rows != before:
-            _save(rows)
+            _save(rows, extra, other)
         return result
 
 
