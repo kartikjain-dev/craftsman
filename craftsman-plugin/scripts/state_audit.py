@@ -25,8 +25,10 @@ stall on a stalled filesystem.
 
 A rewrite keeps every line it didn't change, with the same content and in the
 same order. That includes lines it can't parse (malformed, or a later version's
-format) and any columns after the third. See _save for the exact order and the
-one exception, and for what happens to line endings.
+format) and any columns after the third. A project that has any line it can't
+parse is never updated, so a later version's data for it can't be overwritten
+(see _transact). See _save for the exact order and for what happens to line
+endings.
 
 Every failure is silent: a hook must never break the session.
 """
@@ -117,7 +119,7 @@ def _store():
 
 
 def _load():
-    """Read the store: (rows, extra, lines).
+    """Read the store: (rows, extra, lines, ambiguous).
 
     rows maps project root -> [last audit, last reminder]. extra maps root ->
     any columns after the third, as text. lines is every line in file order, as
@@ -125,43 +127,46 @@ def _load():
     line has a tab and that column isn't empty, so a line that doesn't parse
     still belongs to its root. Otherwise key is None. Each line is parsed on
     its own (int(), as before): a line with a bad or odd field just stays
-    unparsed and never stops other rows from loading. When a root has several
-    parseable lines, the last one counts.
+    unparsed and never stops other rows from loading. ambiguous is the set of
+    roots that have at least one line that doesn't parse. When a root has
+    several parseable lines, the last one counts.
 
     A missing file is an empty store. Any other failure to open, read or decode
     raises (OSError / ValueError), so a caller never mistakes a half-read file
     for the whole one.
     """
-    rows, extra, lines = {}, {}, []
+    rows, extra, lines, ambiguous = {}, {}, [], set()
     try:
         f = open(_store(), encoding="utf-8")
     except FileNotFoundError:
-        return rows, extra, lines
+        return rows, extra, lines, ambiguous
     with f:
         for line in f:
             text = line.rstrip("\n")
             cols = text.split("\t")
             key = cols[0] if len(cols) > 1 and cols[0] else None
             lines.append((key, text))
-            if key is None or len(cols) < 3:
+            if key is None:
                 continue
             try:
                 audited, nudged = int(cols[1]), int(cols[2])
-            except ValueError:
+            except (IndexError, ValueError):
+                ambiguous.add(key)
                 continue
             rows[key] = [audited, nudged]
             extra[key] = cols[3:]
-    return rows, extra, lines
+    return rows, extra, lines, ambiguous
 
 
 def _save(rows, extra, lines, changed):
     """Replace the store atomically, rewriting only the roots in changed.
 
     Every other line is written back with its content unchanged and in its
-    original order. A changed root that already has lines, parseable or not,
-    gets one row, in place of its last line. Its earlier lines are removed, so
-    no root ever has two lines. That is the one exception: an unparsed line
-    for a root is replaced when that root is updated. A changed root with no
+    original order. A changed root that already has lines gets one row, in
+    place of its last line, keeping that line's columns after the third. Its
+    earlier duplicate lines are removed, so no updated root has two lines.
+    changed never holds a root with a line that doesn't parse (see
+    _transact), so only parsed lines are ever replaced. A changed root with no
     line yet is added at the end (in sorted order when there are several).
     The file is written in text mode, so line endings come out native (CRLF on
     Windows), and the last line always ends in one. On failure the temp file
@@ -263,21 +268,28 @@ def _transact(change, default=None):
 
     When the lock can't be had within LOCK_WAIT, the store exists but can't be
     read in full, or the rewrite fails, the store is left as it was and default
-    is returned. That errs
-    toward losing this one update, never another project's row: a skipped
-    record means a reminder may come again later, a skipped due means no
-    reminder this session.
+    is returned. That errs toward losing this one update, never another
+    project's row: a skipped record means a reminder may come again later, a
+    skipped due means no reminder this session.
+
+    A root with any line that doesn't parse (malformed, or a format this
+    version doesn't know) is ambiguous. Its lines are never rewritten: change
+    still runs and its result is returned, but the root's update is dropped.
+    That errs toward an extra reminder. A due for such a root can remind every
+    session, and its record never lands, until the line is fixed or a version
+    that understands it takes over.
     """
     with _locked() as held:
         if not held:
             return default
         try:
-            rows, extra, lines = _load()
+            rows, extra, lines, ambiguous = _load()
         except (OSError, ValueError):
             return default
         before = {root: list(cols) for root, cols in rows.items()}
         result = change(rows)
         changed = {root for root in set(rows) | set(before) if rows.get(root) != before.get(root)}
+        changed -= ambiguous
         if changed:
             try:
                 _save(rows, extra, lines, changed)

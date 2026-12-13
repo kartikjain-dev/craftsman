@@ -348,19 +348,36 @@ class StateAuditTest(unittest.TestCase):
         self.assertEqual(lines[2:], before[2:] + ["/new\t5000000\t0"])
         self.assertIsNone(mod.due("/plus", 5_000_002))  # read back as a row: audited, no reminder
 
-    def test_root_with_only_an_unparsed_line_gets_one_line_in_place(self):
-        self.seed("/a\t1\t2\n/r\tsoon\t0\n/z\t3\t4\nfree text\n")
+    def test_root_with_an_unparsed_line_is_left_untouched(self):
+        cases = [
+            "/a\t1\t2\n/r\tsoon\t0\n/z\t3\t4\nfree text\n",               # only an unparsed line
+            "/a\t1\t2\n/r\tunknown\t0\tcomplete\n/z\t3\t4\n",             # a later format's line
+            "/r\t1\t2\told\n/a\t1\t2\n/r\tunknown\t0\tcomplete\n",          # parsed line, then a newer unparsed one
+            "/r\tunknown\t0\tcomplete\n/a\t1\t2\n/r\t1\t2\n",               # unparsed line, then a parsed one
+            "/a\t1\t2\n/r\t7\n",                                       # too few columns
+        ]
+        mod = _module()
+        for text in cases:
+            self.seed(text)
+            before = self.tsv_bytes()
+            mod.record("/r", 5_000_000)
+            self.assertEqual(self.tsv_bytes(), before, f"record rewrote an ambiguous root: {text!r}")
+            mod.due("/r", 9_000_000)  # may remind (errs toward an extra reminder), never writes
+            self.assertEqual(self.tsv_bytes(), before, f"due rewrote an ambiguous root: {text!r}")
+            mod.record("/new", 5_000_000)  # other projects still update
+            self.assertEqual(self.lines(), before.decode().splitlines() + ["/new\t5000000\t0"], text)
+
+    def test_ambiguous_root_errs_toward_an_extra_reminder(self):
+        self.seed("/r\tunknown\t0\tcomplete\n")
         mod = _module()
         self.assertTrue(mod.due("/r", 5_000_000))
-        self.assertEqual(self.lines(), ["/a\t1\t2", "/r\t0\t5000000", "/z\t3\t4", "free text"])
-        mod.record("/r", 5_000_001)
-        self.assertEqual(self.lines(), ["/a\t1\t2", "/r\t5000001\t5000000", "/z\t3\t4", "free text"])
+        self.assertTrue(mod.due("/r", 5_000_001))  # the claim can't be stored, so it reminds again
 
-    def test_root_with_duplicate_lines_collapses_to_its_last(self):
-        self.seed("/r\t1\t2\n/a\t1\t2\n/r\tjunk\n/z\t3\t4\n")
+    def test_root_with_duplicate_parsed_lines_collapses_to_its_last(self):
+        self.seed("/r\t1\t2\told\n/a\t1\t2\n/r\t3\t4\tnew\n/z\t3\t4\n")
         mod = _module()
         mod.record("/r", 5_000_000)
-        self.assertEqual(self.lines(), ["/a\t1\t2", "/r\t5000000\t2", "/z\t3\t4"])
+        self.assertEqual(self.lines(), ["/a\t1\t2", "/r\t5000000\t4\tnew", "/z\t3\t4"])
 
     def test_undecodable_store_is_left_alone(self):
         os.makedirs(self.config, exist_ok=True)
