@@ -11,18 +11,31 @@
 version: 1
 
 # What the dependency-guard hook does when a package install or manifest edit
-# is not covered by an approved decision in docs/decisions/:
+# is not covered by an approved decision on the base branch:
 #   off  — nothing
 #   warn — add a note to the context, let the call run (default)
 #   ask  — ask the user to confirm the call
 #   deny — refuse the call
-# In ask and deny, a decision record counts only if it also approves the
-# package on the base branch (origin/HEAD, else origin/main or origin/master;
-# CRAFTSMAN_APPROVAL_REF overrides). No base ref, as outside a git repository or
-# with no remote, means no approval counts. Protect the base branch: an agent
-# that can push to it can approve itself.
-# The strictest mode set here, in the project file and in
-# CRAFTSMAN_DEPENDENCY_GUARD wins. An unknown value acts as deny.
+# In every mode, a decision record counts only if it approves the package on
+# the base branch (origin/HEAD, else origin/main or origin/master;
+# CRAFTSMAN_APPROVAL_REF overrides) and, when it has `versions:`, only for an
+# install pinned inside them. In ask/deny it must also carry scope, versions,
+# approved_by and approved_on. No base ref means no approval counts. Protect
+# the base branch: an agent that can push to it can approve itself.
+# The strictest mode set here, in the project file, in the project file on the
+# base branch and in CRAFTSMAN_DEPENDENCY_GUARD wins. An unknown value acts as
+# deny.
+#
+# Mandatory boundaries are NOT governed by this mode: they apply in warn and
+# off too, and deny makes them stricter. Deny: implicit package runners
+# (npx/bunx/dlx/uvx/pipx run/uv tool, @latest), installs that would run
+# lifecycle/build scripts (no --ignore-scripts / --only-binary=:all: /
+# --no-build) without `lifecycle_scripts: approved`, a policy edit that lowers
+# the mode, an unknown mode, rewriting remote-tracking refs, missing python.
+# Ask: other policy edits, an approved state written into a decision record,
+# changing origin, lookalike names, private_packages from a public index,
+# non-default registries, direct URL installs, new package.json lifecycle
+# scripts, outbound uploads of local data.
 mode: warn
 
 timebox:
@@ -61,6 +74,12 @@ always_full:
   - auth
   - payments
   - datastore
+
+# Names that only exist on your private registry. Installing one without
+# naming that registry is the dependency-confusion path: the hook asks.
+private_packages: []
+#  - "@acme/*"
+#  - "acme-*"
 
 budget_eur_without_approval: 0
 

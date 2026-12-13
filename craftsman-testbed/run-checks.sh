@@ -153,6 +153,21 @@ else
   fail "integration-first: hook checks failed ($(tail -1 "$IF_LOG"))"
 fi
 rm -f "$IF_LOG"
+# Negative controls: the hook checks must fail against deliberately broken guards
+# (no-op, mandatory boundaries removed, self-approval, mode ignored, no version
+# binding, fail-open without python, empty preflight, permissive validator).
+NC_LOG="$(mktemp)"
+if bash "$TESTBED/integration-first/negative-controls.sh" >"$NC_LOG" 2>&1; then
+  if grep -q '^SKIP' "$NC_LOG"; then
+    echo "SKIP: integration-first negative controls — $(grep '^SKIP' "$NC_LOG" | head -1)"
+  else
+    ok "integration-first: $(tail -1 "$NC_LOG")"
+  fi
+else
+  grep -E '^FAIL' "$NC_LOG" || true
+  fail "integration-first: a broken guard went undetected ($(tail -1 "$NC_LOG"))"
+fi
+rm -f "$NC_LOG"
 
 # ---------------------------------------------------------------------------
 echo ""
