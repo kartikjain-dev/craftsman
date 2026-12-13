@@ -14,9 +14,21 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   weekly reminder: `scripts/state_audit.py` now does each read-modify-write of `state-audits.tsv`
   under an OS file lock (`flock` on macOS/Linux, `msvcrt.locking` on Windows) on a sidecar
   `state-audits.tsv.lock`. A hook waits at most about a second for the lock; if it can't get it,
-  it skips that one update (an audit date or a reminder) and never blocks the session. The TSV
-  format and location are unchanged. Regression tests in `craftsman-testbed/tests/` run from
-  `run-checks.sh`.
+  it skips that one update (an audit date or a reminder) instead of blocking the session. The
+  second bounds only the lock wait, not creating the directory, opening the lock file or reading
+  and writing the TSV on a stalled filesystem. The TSV format and location are unchanged.
+  Regression tests in `craftsman-testbed/tests/` run from `run-checks.sh`.
+- A file that existed but couldn't be read in full (an I/O error, a permission error, invalid
+  UTF-8) was treated as empty or partial and then saved, dropping other projects' rows. The update
+  is now skipped and the file left as it is. Lines the parser doesn't recognise, and columns after
+  the third, are now kept verbatim instead of being dropped on the next write.
+
+### Upgrade note
+- The lock only protects writers that take it. Versions up to and including 0.14.0 rewrite
+  `state-audits.tsv` without it, so the no-lost-rows guarantee holds only once every account or
+  install sharing one `~/.claude/craftsman` (or `CRAFTSMAN_CONFIG_DIR`) runs this version. Upgrade
+  them together; until then an older version can still overwrite a newer one's rows, and it still
+  drops lines it doesn't recognise.
 
 ## [0.14.0] - 2026-12-08
 

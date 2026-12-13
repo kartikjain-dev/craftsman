@@ -15,9 +15,13 @@ get (default 30); 0 turns the reminder off.
 
 Every change to the file is one read-modify-write under an exclusive lock on the
 sidecar file state-audits.tsv.lock (see _transact), so concurrent sessions can't
-drop each other's rows or both claim one reminder. The lock wait is bounded by
-LOCK_WAIT; when it runs out the update is skipped (see _transact for which way
-that errs).
+drop each other's rows or both claim one reminder. That holds only among writers
+that take the lock: craftsman 0.14.0 and earlier rewrite the same file without
+it, so every account sharing one config directory has to upgrade together.
+LOCK_WAIT bounds the wait for the lock, and when it runs out the update is
+skipped (see _transact for which way that errs). It does not bound creating the
+directory, opening the lock file or reading and writing the TSV, which can still
+stall on a stalled filesystem.
 
 A line the parser doesn't understand (malformed, or a later version's format) is
 kept verbatim on rewrite, and columns after the third are kept with their row.
