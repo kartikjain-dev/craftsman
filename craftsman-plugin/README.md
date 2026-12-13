@@ -237,7 +237,8 @@ Hooks keep this checked without being asked:
   a git project's last audit is older than `CRAFTSMAN_STATE_AUDIT_DAYS` (default 30), the session
   start adds a line asking Claude to offer `/craftsman:state-machines`. It never runs the audit unasked,
   and the reminder comes at most once a week per project. Set `CRAFTSMAN_STATE_AUDIT_DAYS=0` to turn it
-  off.
+  off. Concurrent sessions take turns through `state-audits.tsv.lock` beside it; a hook waits at most
+  about a second for its turn and otherwise skips that one update.
 
 ### `/craftsman:discover <vague idea>`
 

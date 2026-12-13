@@ -9,6 +9,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Fixed
+- Concurrent sessions could lose each other's state-machine audit dates or both show the same
+  weekly reminder: `scripts/state_audit.py` now does each read-modify-write of `state-audits.tsv`
+  under an OS file lock (`flock` on macOS/Linux, `msvcrt.locking` on Windows) on a sidecar
+  `state-audits.tsv.lock`. A hook waits at most about a second for the lock; if it can't get it,
+  it skips that one update (an audit date or a reminder) and never blocks the session. The TSV
+  format and location are unchanged. Regression tests in `craftsman-testbed/tests/` run from
+  `run-checks.sh`.
+
 ## [0.14.0] - 2026-12-08
 
 ### Added
