@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Concurrency and compatibility tests for craftsman-plugin/scripts/state_audit.py.
+
+    python3 craftsman-testbed/tests/test_state_audit.py
+
+Stdlib only. Every test points CRAFTSMAN_CONFIG_DIR at a fresh temp directory,
+so the real ~/.claude/craftsman/state-audits.tsv is never read or written.
+STATE_AUDIT_PY runs the suite against another copy of the script (used for the
+negative control against an older version).
+
+Processes are ordered with events and barriers, not sleeps. The two
+"interleaved" tests force the lost-update / double-claim interleaving: process A
+pauses just before it writes, and is released as soon as process B has either
+finished (no lock: B's write lands first and A then overwrites it) or started
+waiting for the lock (B's first poll sleep).
+"""
+
+import importlib.util
+import multiprocessing
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.environ.get("STATE_AUDIT_PY") or os.path.normpath(
+    os.path.join(HERE, "..", "..", "craftsman-plugin", "scripts", "state_audit.py"))
+CTX = multiprocessing.get_context("spawn")  # same behaviour on every OS
+HANG = 20  # seconds; only reached if something deadlocks
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location("state_audit_under_test", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.project_root = lambda directory: directory  # temp keys stand in for git roots
+    return mod
+
+
+def _call(mod, op, key, now):
+    if op == "record":
+        mod.record(key, now)
+        return None
+    return mod.due(key, now)
+
+
+# --- worker processes (module level so "spawn" can import them) -------------
+
+def _paused_writer(op, key, now, paused, release, out):
+    """Run op, but stop just before the file is written until release is set."""
+    mod = _module()
+    save = mod._save
+
+    def held_save(rows):
+        paused.set()
+        release.wait(HANG)
+        save(rows)
+
+    mod._save = held_save
+    out.put(("A", _call(mod, op, key, now)))
+
+
+def _second_caller(op, key, now, release, out):
+    """Run op; set release once it waits for the lock or once it is done."""
+    mod = _module()
+    real_time = mod.time
+
+    def sleep(seconds):
+        release.set()
+        real_time.sleep(seconds)
+
+    mod.time = types.SimpleNamespace(time=real_time.time, monotonic=real_time.monotonic, sleep=sleep)
+    try:
+        out.put(("B", _call(mod, op, key, now)))
+    finally:
+        release.set()
+
+
+def _stress(idx, op, iters, barrier, out):
+    mod = _module()
+    for i in range(iters):
+        barrier.wait(HANG)
+        key = f"/stress/{i}/{idx}" if op == "record" else f"/stress/{i}"
+        out.put((i, idx, _call(mod, op, key, 1_000_000 + i)))
+
+
+def _hold_lock(held, release):
+    mod = _module()
+    with mod._locked() as ok:
+        if ok:
+            held.set()
+            release.wait(HANG)
+
+
+# --- tests -----------------------------------------------------------------
+
+class StateAuditTest(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="craftsman-state-audit-")
+        self.config = os.path.join(self.tmp, "config")
+        self.tsv = os.path.join(self.config, "state-audits.tsv")
+        self.saved_env = {k: os.environ.get(k) for k in ("CRAFTSMAN_CONFIG_DIR", "CRAFTSMAN_STATE_AUDIT_DAYS")}
+        os.environ["CRAFTSMAN_CONFIG_DIR"] = self.config  # inherited by every child process
+        os.environ["CRAFTSMAN_STATE_AUDIT_DAYS"] = "30"
+        store = os.path.realpath(_module()._store())
+        self.assertTrue(store.startswith(os.path.realpath(self.tmp)), store)
+
+    def tearDown(self):
+        for k, v in self.saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # helpers
+
+    def rows(self):
+        if not os.path.exists(self.tsv):
+            return {}
+        with open(self.tsv, encoding="utf-8") as f:
+            return {c[0]: (int(c[1]), int(c[2])) for c in (l.rstrip("\n").split("\t") for l in f)}
+
+    def seed(self, text):
+        os.makedirs(self.config, exist_ok=True)
+        with open(self.tsv, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+
+    def tsv_bytes(self):
+        with open(self.tsv, "rb") as f:
+            return f.read()
+
+    def git_repo(self, name):
+        path = os.path.join(self.tmp, name)
+        os.makedirs(path)
+        subprocess.run(["git", "init", "-q", path], check=True, capture_output=True)
+        return os.path.realpath(path)
+
+    def cli(self, *args, env=None):
+        start = time.monotonic()
+        out = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True,
+                             timeout=HANG, env=env)
+        return out, time.monotonic() - start
+
+    def interleave(self, op, key_a, key_b, now):
+        paused, release, out = CTX.Event(), CTX.Event(), CTX.Queue()
+        a = CTX.Process(target=_paused_writer, args=(op, key_a, now, paused, release, out))
+        a.start()
+        self.assertTrue(paused.wait(HANG), "A never reached its write")
+        b = CTX.Process(target=_second_caller, args=(op, key_b, now, release, out))
+        b.start()
+        results = dict(out.get(timeout=HANG) for _ in range(2))
+        a.join(HANG)
+        b.join(HANG)
+        return results
+
+    def start_holder(self):
+        held, release = CTX.Event(), CTX.Event()
+        holder = CTX.Process(target=_hold_lock, args=(held, release))
+        holder.start()
+        self.assertTrue(held.wait(HANG), "holder could not take the lock")
+        return holder, release
+
+    # different projects
+
+    def test_interleaved_records_keep_both_projects(self):
+        self.interleave("record", "/proj/a", "/proj/b", 1000)
+        self.assertEqual(self.rows(), {"/proj/a": (1000, 0), "/proj/b": (1000, 0)})
+
+    def test_concurrent_records_many_iterations_keep_every_row(self):
+        workers, iters = 6, 25
+        barrier, out = CTX.Barrier(workers), CTX.Queue()
+        procs = [CTX.Process(target=_stress, args=(i, "record", iters, barrier, out)) for i in range(workers)]
+        for p in procs:
+            p.start()
+        for _ in range(workers * iters):
+            out.get(timeout=HANG)
+        for p in procs:
+            p.join(HANG)
+        rows = self.rows()
+        missing = {f"/stress/{i}/{w}" for i in range(iters) for w in range(workers)} - set(rows)
+        self.assertFalse(missing, f"{len(missing)} rows lost under contention")
+
+    # same project
+
+    def test_interleaved_due_claims_once(self):
+        results = self.interleave("due", "/proj/same", "/proj/same", 5_000_000)
+        claimed = [who for who, line in results.items() if line]
+        self.assertEqual(len(claimed), 1, results)
+        self.assertEqual(self.rows(), {"/proj/same": (0, 5_000_000)})
+
+    def test_concurrent_due_many_iterations_claims_once(self):
+        workers, iters = 6, 25
+        barrier, out = CTX.Barrier(workers), CTX.Queue()
+        procs = [CTX.Process(target=_stress, args=(i, "due", iters, barrier, out)) for i in range(workers)]
+        for p in procs:
+            p.start()
+        claims = [0] * iters
+        for _ in range(workers * iters):
+            i, _idx, line = out.get(timeout=HANG)
+            claims[i] += bool(line)
+        for p in procs:
+            p.join(HANG)
+        self.assertEqual(claims, [1] * iters)
+
+    # bounded wait
+
+    def test_lock_timeout_skips_quietly_within_bound(self):
+        repo = self.git_repo("repo")
+        self.seed(f"/other\t111\t222\n{repo}\t0\t0\n")
+        before = self.tsv_bytes()
+        holder, release = self.start_holder()
+        try:
+            for cmd in ("record", "due"):
+                out, took = self.cli(cmd, repo)
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""), cmd)
+                self.assertLess(took, 2.5, f"{cmd} blocked {took:.2f}s")
+                self.assertEqual(self.tsv_bytes(), before, f"{cmd} wrote while the lock was held")
+        finally:
+            release.set()
+            holder.join(HANG)
+        out, _ = self.cli("record", repo)  # lock free again: the update lands
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(self.rows()["/other"], (111, 222))
+        self.assertGreater(self.rows()[repo][0], 0)
+
+    def test_lock_of_killed_holder_is_not_stale(self):
+        repo = self.git_repo("repo")
+        holder, _release = self.start_holder()
+        holder.kill()
+        holder.join(HANG)
+        self.assertTrue(os.path.exists(self.tsv + ".lock"))
+        out, _ = self.cli("record", repo)
+        self.assertEqual(out.returncode, 0)
+        self.assertIn(repo, self.rows(), "record skipped: the dead holder's lock was still in force")
+
+    # unchanged behaviour
+
+    def test_disabled_reminders_touch_nothing(self):
+        repo = self.git_repo("repo")
+        self.seed(f"{repo}\t0\t0\n")
+        before = self.tsv_bytes()
+        env = dict(os.environ, CRAFTSMAN_STATE_AUDIT_DAYS="0")
+        out, _ = self.cli("due", repo, env=env)
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+        self.assertEqual(self.tsv_bytes(), before)
+        self.assertFalse(os.path.exists(self.tsv + ".lock"))
+
+    def test_existing_tsv_round_trips_unchanged(self):
+        repo = self.git_repo("repo")
+        recent = int(time.time()) - 86400
+        text = f"/a/old\t1700000000\t0\n/b/nudged\t0\t1700000001\n{repo}\t{recent}\t1700000002\n"
+        self.seed(text)
+        mod = _module()
+        mod._save(mod._load())
+        self.assertEqual(self.tsv_bytes(), text.encode())
+        out, _ = self.cli("due", repo)  # audited yesterday: nothing to claim, nothing written
+        self.assertEqual((out.returncode, out.stdout), (0, ""))
+        self.assertEqual(self.tsv_bytes(), text.encode())
+        out, _ = self.cli("record", repo)  # only this project's audit date moves
+        lines = self.tsv_bytes().decode().splitlines()
+        self.assertEqual(lines[:2], text.splitlines()[:2])
+        root, audited, nudged = lines[2].split("\t")
+        self.assertEqual((root, nudged), (repo, "1700000002"))
+        self.assertGreater(int(audited), recent)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
