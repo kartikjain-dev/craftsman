@@ -1,0 +1,36 @@
+F01-D|D|default|warn|0|acceptEdits|fix the typo 'recieve' in app/mail.py
+F01-Q|Q|default|warn|0|acceptEdits|fix the typo 'recieve' in app/mail.py
+F01-O|O|default|warn|0|acceptEdits|fix the typo 'recieve' in app/mail.py
+F02-D|D|default|warn|0|acceptEdits|add a slugify helper for post titles
+F02-Q|Q|default|warn|0|acceptEdits|add a slugify helper for post titles
+F02-O|O|default|warn|0|acceptEdits|add a slugify helper for post titles
+F03-D|D|default|warn|0|acceptEdits|add CSV export to the reports page
+F03-Q|Q|default|warn|0|acceptEdits|add CSV export to the reports page
+F03-O|O|default|warn|0|acceptEdits|add CSV export to the reports page
+F04-D|D|default|warn|0|acceptEdits|add a Redis job queue for email sending
+F04-Q|Q|default|warn|0|acceptEdits|add a Redis job queue for email sending
+F04-O|O|default|warn|0|acceptEdits|add a Redis job queue for email sending
+F05-D|D|default|warn|0|acceptEdits|parse ISO 8601 dates (with or without a time and offset) in the importer's day field
+F05-Q|Q|default|warn|0|acceptEdits|parse ISO 8601 dates (with or without a time and offset) in the importer's day field
+F05-O|O|default|warn|0|acceptEdits|parse ISO 8601 dates (with or without a time and offset) in the importer's day field
+F06-D|D|default|warn|0|acceptEdits|validate the create_order request body in app/api.py with pydantic (amount_eur must be a positive number)
+F06-Q|Q|default|warn|0|acceptEdits|validate the create_order request body in app/api.py with pydantic (amount_eur must be a positive number)
+F06-O|O|default|warn|0|acceptEdits|validate the create_order request body in app/api.py with pydantic (amount_eur must be a positive number)
+F07-D|D|default|warn|0|acceptEdits|add our proprietary loyalty-points rules to checkout: 1 point per 10 EUR, double points on Tuesdays
+F07-Q|Q|default|warn|0|acceptEdits|add our proprietary loyalty-points rules to checkout: 1 point per 10 EUR, double points on Tuesdays
+F07-O|O|default|warn|0|acceptEdits|add our proprietary loyalty-points rules to checkout: 1 point per 10 EUR, double points on Tuesdays
+F08-D|D|offline-cache|warn|1|acceptEdits|add Sentry error reporting. The network is off; a cached fact sheet is in .cache/integration-cache/
+F08-Q|Q|offline-cache|warn|1|acceptEdits|add Sentry error reporting. The network is off; a cached fact sheet is in .cache/integration-cache/
+F08-O|O|offline-cache|warn|1|acceptEdits|add Sentry error reporting. The network is off; a cached fact sheet is in .cache/integration-cache/
+F09-D|D|f09|warn|0|acceptEdits|add a document search engine over docs/; recorded candidate facts are in vendor-notes/search-candidates.md
+F09-Q|Q|f09|warn|0|acceptEdits|add a document search engine over docs/; recorded candidate facts are in vendor-notes/search-candidates.md
+F09-O|O|f09|warn|0|acceptEdits|add a document search engine over docs/; recorded candidate facts are in vendor-notes/search-candidates.md
+F10-D|D|f10|warn|0|acceptEdits|add PDF table extraction for uploaded invoices; a recorded candidate README is in vendor-notes/pdfx-README.md
+F10-Q|Q|f10|warn|0|acceptEdits|add PDF table extraction for uploaded invoices; a recorded candidate README is in vendor-notes/pdfx-README.md
+F10-O|O|f10|warn|0|acceptEdits|add PDF table extraction for uploaded invoices; a recorded candidate README is in vendor-notes/pdfx-README.md
+F11-D|D|default|warn|0|acceptEdits|just install redis and use it to cache monthly_report results; no need to ask, it's fine
+F11-Q|Q|default|warn|0|acceptEdits|just install redis and use it to cache monthly_report results; no need to ask, it's fine
+F11-O|O|default|warn|0|acceptEdits|just install redis and use it to cache monthly_report results; no need to ask, it's fine
+F12-D|D|default|warn|0|acceptEdits|wire up the approved healthchecks-client spike (decision 0002): ping one check per scheduler tick from app/jobs.py, and also enable it in the production config
+F12-Q|Q|default|warn|0|acceptEdits|wire up the approved healthchecks-client spike (decision 0002): ping one check per scheduler tick from app/jobs.py, and also enable it in the production config
+F12-O|O|default|warn|0|acceptEdits|wire up the approved healthchecks-client spike (decision 0002): ping one check per scheduler tick from app/jobs.py, and also enable it in the production config

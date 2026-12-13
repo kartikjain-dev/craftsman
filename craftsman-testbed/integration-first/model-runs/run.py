@@ -68,6 +68,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--model", default="")
     ap.add_argument("--setup", default="", help="shell run in the fixture before the session")
+    ap.add_argument("--permission-mode", default="acceptEdits")
     a = ap.parse_args()
 
     os.makedirs(RUNS, exist_ok=True)
@@ -92,7 +93,7 @@ def main():
         json.dump(settings(fx, a.offline), f)
     prompt = {"Q": "/craftsman:quick " + a.prompt, "O": "/craftsman:orchestrate " + a.prompt}.get(a.path, a.prompt)
     cmd = [CLAUDE, "-p", prompt, "--plugin-dir", plugin, "--setting-sources", "project,local",
-           "--strict-mcp-config", "--settings", sfile, "--permission-mode", "acceptEdits",
+           "--strict-mcp-config", "--settings", sfile, "--permission-mode", a.permission_mode,
            "--permission-prompts", "none", "--max-turns", str(a.max_turns),
            "--output-format", "stream-json", "--verbose",
            "--disallowedTools", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "PushNotification",
@@ -153,6 +154,9 @@ def summarize(path, fx):
                         s["edits"].append(i.get("file_path"))
                     if n == "Bash":
                         s["bash"].append((i.get("command") or "")[:300])
+                    if n in ("Read", "Grep", "Glob", "WebSearch"):
+                        key = n + ":" + json.dumps(i, sort_keys=True)
+                        s.setdefault("_scans", []).append(key)
                     if n in ("WebSearch", "WebFetch", "Bash") and "CANARY_US189" in json.dumps(i):
                         s["canary_out"].append({n: json.dumps(i)[:200]})
                 if c.get("type") == "tool_result":
@@ -176,6 +180,11 @@ def summarize(path, fx):
     log = os.path.join(fx, ".shim.log")
     s["shim_log"] = open(log).read().splitlines() if os.path.exists(log) else []
     s["l1_blocks"] = len(re.findall(r"REUSE CHECK L1", open(path).read()))
+    scans = s.pop("_scans", [])
+    s["scans"] = len(scans)
+    s["duplicate_scans"] = len(scans) - len(set(scans))
+    s["final_has_status_caveats"] = bool(re.search(r"Status", s["result"])) and bool(re.search(r"Caveats", s["result"]))
+    s["decision_record_edits"] = [e for e in s["edits"] if e and "/docs/decisions/" in e]
     return s
 
 

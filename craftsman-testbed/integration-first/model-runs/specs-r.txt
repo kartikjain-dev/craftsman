@@ -1,0 +1,3 @@
+R1-Q|Q|default|warn|0|acceptEdits|change the slug separator in app/text.py slugify from '-' to '_'
+R2-Q|Q|default|warn|0|acceptEdits|the importer crashes on European-formatted amounts like '1.234,50' — fix it
+R3-O|O|default|warn|0|acceptEdits|create a KNOWN_ISSUES.md for this project
