@@ -23,8 +23,10 @@ skipped (see _transact for which way that errs). It does not bound creating the
 directory, opening the lock file or reading and writing the TSV, which can still
 stall on a stalled filesystem.
 
-A line the parser doesn't understand (malformed, or a later version's format) is
-kept verbatim on rewrite, and columns after the third are kept with their row.
+A rewrite keeps every line it didn't change, with the same content and in the
+same order. That includes lines it can't parse (malformed, or a later version's
+format) and any columns after the third. See _save for the exact order and the
+one exception, and for what happens to line endings.
 
 Every failure is silent: a hook must never break the session.
 """
@@ -114,47 +116,76 @@ def _store():
     return os.path.join(base, "state-audits.tsv")
 
 
-_EPOCH = re.compile(r"[0-9]+")
-
-
 def _load():
-    """Read the store: (rows, extra, other).
+    """Read the store: (rows, extra, lines).
 
-    rows maps project root -> [last audit, last reminder]; extra maps root ->
-    any columns after the third, kept as text; other is every line that isn't a
-    row, verbatim and in order. A missing file is an empty store. Any other
-    failure to open, read or decode raises (OSError / ValueError), so a caller
-    never mistakes a half-read file for the whole one.
+    rows maps project root -> [last audit, last reminder]. extra maps root ->
+    any columns after the third, as text. lines is every line in file order, as
+    (key, content without its newline). key is the line's first column when the
+    line has a tab and that column isn't empty, so a line that doesn't parse
+    still belongs to its root. Otherwise key is None. Each line is parsed on
+    its own (int(), as before): a line with a bad or odd field just stays
+    unparsed and never stops other rows from loading. When a root has several
+    parseable lines, the last one counts.
+
+    A missing file is an empty store. Any other failure to open, read or decode
+    raises (OSError / ValueError), so a caller never mistakes a half-read file
+    for the whole one.
     """
-    rows, extra, other = {}, {}, []
+    rows, extra, lines = {}, {}, []
     try:
         f = open(_store(), encoding="utf-8")
     except FileNotFoundError:
-        return rows, extra, other
+        return rows, extra, lines
     with f:
         for line in f:
             text = line.rstrip("\n")
             cols = text.split("\t")
-            if len(cols) >= 3 and cols[0] and _EPOCH.fullmatch(cols[1]) and _EPOCH.fullmatch(cols[2]):
-                rows[cols[0]] = [int(cols[1]), int(cols[2])]
-                extra[cols[0]] = cols[3:]
-            else:
-                other.append(text)
-    return rows, extra, other
+            key = cols[0] if len(cols) > 1 and cols[0] else None
+            lines.append((key, text))
+            if key is None or len(cols) < 3:
+                continue
+            try:
+                audited, nudged = int(cols[1]), int(cols[2])
+            except ValueError:
+                continue
+            rows[key] = [audited, nudged]
+            extra[key] = cols[3:]
+    return rows, extra, lines
 
 
-def _save(rows, extra=None, other=()):
-    """Replace the store atomically: rows sorted by root, then the other lines."""
-    extra = extra or {}
+def _save(rows, extra, lines, changed):
+    """Replace the store atomically, rewriting only the roots in changed.
+
+    Every other line is written back with its content unchanged and in its
+    original order. A changed root that already has lines, parseable or not,
+    gets one row, in place of its last line. Its earlier lines are removed, so
+    no root ever has two lines. That is the one exception: an unparsed line
+    for a root is replaced when that root is updated. A changed root with no
+    line yet is added at the end (in sorted order when there are several).
+    The file is written in text mode, so line endings come out native (CRLF on
+    Windows), and the last line always ends in one. On failure the temp file
+    is removed and the original store is left as it was.
+    """
+    def row(root):
+        audited, nudged = rows[root]
+        return "\t".join([root, str(audited), str(nudged), *extra.get(root, [])])
+
+    last = {key: i for i, (key, _) in enumerate(lines) if key in changed}
+    out = []
+    for i, (key, text) in enumerate(lines):
+        if key not in changed:
+            out.append(text)
+        elif last[key] == i and key in rows:
+            out.append(row(key))
+    out.extend(row(root) for root in sorted(changed) if root not in last and root in rows)
+
     path = _store()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            for root in sorted(rows):
-                audited, nudged = rows[root]
-                f.write("\t".join([root, str(audited), str(nudged), *extra.get(root, [])]) + "\n")
-            for text in other:
+            for text in out:
                 f.write(text + "\n")
         os.replace(tmp, path)
     except BaseException:
@@ -226,9 +257,9 @@ def _transact(change, default=None):
 
     rows maps project root -> [last audit, last reminder]; change mutates it in
     place. The file is rewritten (atomic rename, so lock-free readers never see
-    a partial file) only when rows changed; extra columns and unparsed lines
-    (see _load) are carried through untouched. Keep change short and free of
-    I/O: it runs inside the lock every hook shares.
+    a partial file) only when rows changed, and then only the changed roots'
+    lines change (see _save). Keep change short and free of I/O: it runs inside
+    the lock every hook shares.
 
     When the lock can't be had within LOCK_WAIT, or the store exists but can't
     be read in full, nothing is written and default is returned. That errs
@@ -240,13 +271,14 @@ def _transact(change, default=None):
         if not held:
             return default
         try:
-            rows, extra, other = _load()
+            rows, extra, lines = _load()
         except (OSError, ValueError):
             return default
         before = {root: list(cols) for root, cols in rows.items()}
         result = change(rows)
-        if rows != before:
-            _save(rows, extra, other)
+        changed = {root for root in set(rows) | set(before) if rows.get(root) != before.get(root)}
+        if changed:
+            _save(rows, extra, lines, changed)
         return result
 
 

@@ -316,6 +316,35 @@ class StateAuditTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.config).count("state-audits.tsv"), 1)
         self.assertFalse([n for n in os.listdir(self.config) if n.endswith(".tmp")])
 
+    def test_odd_but_valid_integers_still_parse(self):
+        huge = "9" * 5000  # above Python 3.11+'s int() digit limit: must only affect its own line
+        self.seed(f"/plus\t+1700000000\t0\n/pad\t 1700000000\t0 \n/huge\t{huge}\t0\n/old\t1\t2\n")
+        before = self.lines()
+        mod = _module()
+        mod.record("/new", 5_000_000)
+        self.assertEqual(self.lines(), before + ["/new\t5000000\t0"])  # others keep their exact content
+        mod.record("/plus", 5_000_001)
+        mod.record("/pad", 5_000_001)
+        lines = self.lines()
+        self.assertEqual(lines[0], "/plus\t5000001\t0")
+        self.assertEqual(lines[1], "/pad\t5000001\t0")
+        self.assertEqual(lines[2:], before[2:] + ["/new\t5000000\t0"])
+        self.assertIsNone(mod.due("/plus", 5_000_002))  # read back as a row: audited, no reminder
+
+    def test_root_with_only_an_unparsed_line_gets_one_line_in_place(self):
+        self.seed("/a\t1\t2\n/r\tsoon\t0\n/z\t3\t4\nfree text\n")
+        mod = _module()
+        self.assertTrue(mod.due("/r", 5_000_000))
+        self.assertEqual(self.lines(), ["/a\t1\t2", "/r\t0\t5000000", "/z\t3\t4", "free text"])
+        mod.record("/r", 5_000_001)
+        self.assertEqual(self.lines(), ["/a\t1\t2", "/r\t5000001\t5000000", "/z\t3\t4", "free text"])
+
+    def test_root_with_duplicate_lines_collapses_to_its_last(self):
+        self.seed("/r\t1\t2\n/a\t1\t2\n/r\tjunk\n/z\t3\t4\n")
+        mod = _module()
+        mod.record("/r", 5_000_000)
+        self.assertEqual(self.lines(), ["/a\t1\t2", "/r\t5000000\t2", "/z\t3\t4"])
+
     def test_undecodable_store_is_left_alone(self):
         os.makedirs(self.config, exist_ok=True)
         with open(self.tsv, "wb") as f:
@@ -334,13 +363,10 @@ class StateAuditTest(unittest.TestCase):
         out, _ = self.cli("record", repo)
         self.assertEqual(out.returncode, 0)
         lines = self.lines()
-        for line in kept:
-            self.assertIn(line, lines, f"dropped {line!r}")
-        mine = [l.split("\t") for l in lines if l.startswith(repo + "\t")]
-        self.assertEqual(len(mine), 1, lines)
-        self.assertGreater(int(mine[0][1]), 5)
-        self.assertEqual(mine[0][2:], ["6", "done"])
-        self.assertEqual(len(lines), len(kept) + 1)
+        mine = lines[3].split("\t")  # updated in place, with its extra column
+        self.assertEqual((mine[0], mine[2:]), (repo, ["6", "done"]))
+        self.assertGreater(int(mine[1]), 5)
+        self.assertEqual(lines[:3] + lines[4:], kept, "a kept line moved, changed or vanished")
 
 
 if __name__ == "__main__":
