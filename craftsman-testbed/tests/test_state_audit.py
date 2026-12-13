@@ -308,13 +308,30 @@ class StateAuditTest(unittest.TestCase):
         for fault in (flaky_open, denied_open):
             mod.open = fault  # module global shadows the builtin inside _load
             for op in ("record", "due"):
-                try:
-                    _call(mod, op, "/proj/new", 5_000_000)
-                except OSError:
-                    pass  # older versions let an open error escape (main() then exits 0)
+                result = _call(mod, op, "/proj/new", 5_000_000)  # must return, not raise
+                self.assertIsNone(result, f"{op} after {fault.__name__}")
                 self.assertEqual(self.tsv_bytes(), before, f"{op} rewrote the store after {fault.__name__}")
         self.assertEqual(os.listdir(self.config).count("state-audits.tsv"), 1)
         self.assertFalse([n for n in os.listdir(self.config) if n.endswith(".tmp")])
+
+    def test_failed_replace_keeps_original_and_cleans_tmp(self):
+        self.seed("/a\t1\t2\n/b\t3\t4\n")
+        before = self.tsv_bytes()
+        mod = _module()
+
+        class FailingReplaceOs:
+            def __getattr__(self, name):
+                return getattr(os, name)
+
+            @staticmethod
+            def replace(src, dst):
+                raise OSError(errno.EIO, "injected replace error")
+
+        mod.os = FailingReplaceOs()
+        for op in ("record", "due"):
+            self.assertIsNone(_call(mod, op, "/proj/new", 5_000_000), op)  # returns, no reminder
+            self.assertEqual(self.tsv_bytes(), before, op)
+            self.assertEqual(sorted(os.listdir(self.config)), ["state-audits.tsv", "state-audits.tsv.lock"], op)
 
     def test_odd_but_valid_integers_still_parse(self):
         huge = "9" * 5000  # above Python 3.11+'s int() digit limit: must only affect its own line

@@ -261,8 +261,9 @@ def _transact(change, default=None):
     lines change (see _save). Keep change short and free of I/O: it runs inside
     the lock every hook shares.
 
-    When the lock can't be had within LOCK_WAIT, or the store exists but can't
-    be read in full, nothing is written and default is returned. That errs
+    When the lock can't be had within LOCK_WAIT, the store exists but can't be
+    read in full, or the rewrite fails, the store is left as it was and default
+    is returned. That errs
     toward losing this one update, never another project's row: a skipped
     record means a reminder may come again later, a skipped due means no
     reminder this session.
@@ -278,7 +279,10 @@ def _transact(change, default=None):
         result = change(rows)
         changed = {root for root in set(rows) | set(before) if rows.get(root) != before.get(root)}
         if changed:
-            _save(rows, extra, lines, changed)
+            try:
+                _save(rows, extra, lines, changed)
+            except OSError:
+                return default
         return result
 
 
