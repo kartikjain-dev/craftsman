@@ -20,8 +20,16 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   Regression tests in `craftsman-testbed/tests/` run from `run-checks.sh`.
 - A file that existed but couldn't be read in full (an I/O error, a permission error, invalid
   UTF-8) was treated as empty or partial and then saved, dropping other projects' rows. The update
-  is now skipped and the file left as it is. Lines the parser doesn't recognise, and columns after
-  the third, are now kept verbatim instead of being dropped on the next write.
+  is now skipped and the file left as it is. The same goes for a rewrite that fails: the
+  original file stays and the temp file is removed.
+- A rewrite used to re-sort the file, normalise every row and drop any line that wasn't exactly
+  three columns. Now it changes only the updated project's line, in place. Every other line keeps
+  its content and order, including lines it can't parse and columns after the third. An updated
+  project always ends up with exactly one line, at the position of its last line. Its earlier
+  duplicates are removed, and that includes a line for it that didn't parse. A new project goes
+  at the end. Line endings are rewritten as the platform's native ones. Each
+  row is still parsed with `int()`, so `+1700000000` or a space-padded number reads as before,
+  and one odd field affects only its own line.
 
 ### Upgrade note
 - The lock only protects writers that take it. Versions up to and including 0.14.0 rewrite
