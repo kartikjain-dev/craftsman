@@ -8,3 +8,8 @@ Thumbs.db
 
 # IDE
 .idea/
+
+# Private workspace overlays (skills/workspace-overlays) never belong in this repo.
+# Other .craftsman/ files, such as a committed project policy, are not ignored.
+.craftsman/overlay.*
+.craftsman/repos/
