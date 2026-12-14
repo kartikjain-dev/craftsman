@@ -79,7 +79,8 @@ Examples: `feat/search-filters`, `fix/quiz-empty-wordlist`, `chore/pin-actions-s
 - **Small and focused** beats large and sweeping — easier to review, safer to revert.
 - **Title:** same imperative style as a commit subject.
 - **Body:** what changed and *why*, how it was tested/verified, and links to any issue it closes
-  (`Closes #123`). End the PR body with:
+  (`Closes #123`). Write it to the prose rules in the `docs-writer` agent's "Do not" section:
+  point first, concrete detail, no padding. End the PR body with:
 
   ```
   🤖 Generated with [Claude Code](https://claude.com/claude-code)
