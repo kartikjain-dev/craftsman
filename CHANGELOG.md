@@ -10,12 +10,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
-- Nine isolated worker profile templates with task-specific tool and skill allowlists,
-  a dry-run renderer, and fail-closed validation checks (US-199).
 - Generate a versioned Codex distribution from canonical Craftsman skills and agents,
   and check installed skill drift without modifying the target.
-- Report cross-profile Craftsman versions and Herder idle sessions and resources
-  with read-only local commands.
+- Report installed Craftsman versions and skill drift with a read-only local command.
 
 ### Changed
 - Prompts tuned for Claude 5-generation models. The reviewer reports every finding with a
@@ -198,7 +195,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   cmd.exe misread it, left echo on and printed the batch lines ahead of the hook's JSON. It is
   CRLF again, and its bash half ends each line with `#` so the CR does no harm on macOS/Linux.
 - `ui-craft` and `ui-designer` gave web measurement advice that did not work against the bundled
-  `chrome-devtools` server. Found while measuring a Flutter web app: `lighthouse_audit` does not
+  `chrome-devtools` server. The `lighthouse_audit` tool does not
   score performance, a trace of a canvas app reports no LCP, a cache-bypassing reload was still
   served from cache, and a tab stopped answering after a trace. The skill now has a "Measuring
   web startup" procedure: time to first Flutter frame, a fresh isolated context per cold run,
@@ -252,9 +249,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   notes on each (Figma OAuth scope; Chrome profile isolation).
 
 ### Changed
-- `ui-craft` gained four sections covering failure modes that pass visual review and still ship
-  broken. All four came out of an interaction audit of a real Flutter app, where every one of
-  them was live in production code:
+- `ui-craft` gained four sections covering interaction and layout failures that can pass
+  visual review.
   - **Every control is keyboard-operable.** The skill previously said only "keyboard/focus order
     follows visual order" — which assumes the control is focusable at all. A tap handler on a
     plain container (`GestureDetector`, `onClick` on a `<div>`) is invisible to Tab traversal, so

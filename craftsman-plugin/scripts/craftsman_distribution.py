@@ -128,10 +128,17 @@ def read_distribution_version(manifest):
 
 def guard_output(target, root):
     home = Path.home()
-    protected = [home / ".agents", home / ".agents/skills", home / ".codex", home / ".claude",
-                 home / ".config/herder", root,
+    home_paths = {home.absolute(), home.resolve()}
+    if any(path.parent in home_paths and path.name.startswith(".claude")
+           for path in (target, *target.parents)):
+        raise ValueError("output overlaps a protected directory")
+
+    protected = [home / ".agents", home / ".agents/skills", home / ".codex", root,
                  Path(os.environ.get("CODEX_HOME") or home / ".codex")]
     protected.extend(home.glob(".claude*"))
+    protected.extend(Path(os.path.expanduser(path))
+                     for path in os.environ.get("CRAFTSMAN_PROTECTED_DIRS", "").split(os.pathsep)
+                     if path)
     for path in protected:
         resolved = path.resolve()
         for forbidden in (path.absolute(), resolved):

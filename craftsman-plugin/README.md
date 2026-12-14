@@ -375,6 +375,16 @@ skills and agents that are no longer shipped, and checks every target first, so 
 write stops it before anything changes (`--force` overwrites). `--dry-run` previews, including
 conflicts and removals; `--uninstall` removes exactly what the export wrote.
 
+On macOS and Linux, `scripts/craftsman-export codex --out DIR` builds a portable
+distribution in a new or empty directory. To protect additional paths from
+distribution writes, set `CRAFTSMAN_PROTECTED_DIRS` to a colon-separated list
+of directories.
+
+On macOS and Linux, `scripts/craftsman-version-report` uses Python 3.11 or newer
+to report installed versions and skill drift for Claude Code and Codex. It
+discovers `~/.claude*` directories containing `plugins/installed_plugins.json`.
+Use `--config-dir DIR` for each additional Claude configuration directory.
+
 ### `/craftsman:models [list | show | set <preset> | reset | env | export codex]`
 
 Picks which models the agents run on and, for gateway presets, which settings Claude Code needs.
@@ -501,7 +511,7 @@ Building a graph is never triggered automatically — run `graphify .` yourself 
 `/craftsman:init` will surface graphify (and offer to install the `graphifyy` package if it's
 missing, on confirmation), but graph *builds* always remain user-triggered.
 
-## Persistent memory, Obsidian, Notion
+## Persistent memory and Obsidian
 
 - **`~/.claude/craftsman-memory/environment-quirks.md`** — flat, append-only, one line per quirk:
   `<symptom> → <fix> (discovered: <date>, context: <where>)`. Lives outside the plugin install
@@ -512,8 +522,8 @@ missing, on confirmation), but graph *builds* always remain user-triggered.
   your accumulated quirks — plus a real editor instead of scrolling one flat file — while Claude Code
   keeps writing the same files live underneath. (Unrelated to graphify's own `--obsidian`
   codebase-graph export, which is a separate feature.)
-- **Notion**: mirroring is **opt-in only** — an entry goes to Notion only when you explicitly ask,
-  or when closing out an entry you flagged as important. Nothing syncs automatically.
+- **Remote mirroring** is opt-in. Craftsman mirrors an entry to your configured destination
+  only when you ask or when closing out an entry you flagged as important.
 
 ## Troubleshooting
 
