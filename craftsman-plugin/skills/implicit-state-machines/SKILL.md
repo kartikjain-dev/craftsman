@@ -25,7 +25,7 @@ Sweep every layer; each hides a different kind of machine.
 
 | Layer | Look for |
 |---|---|
-| Database | `CHECK (col IN (...))` / `= ANY (ARRAY[...])` constraints, Postgres enum types, columns named `status`, `state`, `stage`, `phase`, `step`; nullable `*_at` columns that mark a transition (`completed_at`, `revoked_at`, `claimed_at`, `lease_expires_at`); a row's **existence** used as the state (one brief per date, "skip if it exists") and nullable columns filled by a later step (`notion_page_id`, `archived_url`) |
+| Database | `CHECK (col IN (...))` / `= ANY (ARRAY[...])` constraints, Postgres enum types, columns named `status`, `state`, `stage`, `phase`, `step`; nullable `*_at` columns that mark a transition (`completed_at`, `revoked_at`, `claimed_at`, `lease_expires_at`); a row's **existence** used as the state (one report per date, "skip if it exists") and nullable columns filled by a later step (`published_page_id`, `archived_url`) |
 | Domain types | `enum`s, sealed classes / tagged unions, string-literal unions (`'queued' \| 'running'`), constants lists like `['ordered', 'shipped', ...]` |
 | Server/back end | Job tables and workers (queued → running → done), retry/attempt counters, leases and heartbeats, webhooks, cron paths |
 | Client/UI | Busy flags (`_saving`, `_busy`, `_syncing`, `inFlight`), static or module-level guards, optimistic-update layers (pending → confirmed / rolled back), debounced autosave, permission flows, async-value loading/data/error |

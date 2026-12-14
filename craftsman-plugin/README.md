@@ -511,7 +511,7 @@ Building a graph is never triggered automatically — run `graphify .` yourself 
 `/craftsman:init` will surface graphify (and offer to install the `graphifyy` package if it's
 missing, on confirmation), but graph *builds* always remain user-triggered.
 
-## Persistent memory, Obsidian, Notion
+## Persistent memory and Obsidian
 
 - **`~/.claude/craftsman-memory/environment-quirks.md`** — flat, append-only, one line per quirk:
   `<symptom> → <fix> (discovered: <date>, context: <where>)`. Lives outside the plugin install
@@ -522,8 +522,8 @@ missing, on confirmation), but graph *builds* always remain user-triggered.
   your accumulated quirks — plus a real editor instead of scrolling one flat file — while Claude Code
   keeps writing the same files live underneath. (Unrelated to graphify's own `--obsidian`
   codebase-graph export, which is a separate feature.)
-- **Notion**: mirroring is **opt-in only** — an entry goes to Notion only when you explicitly ask,
-  or when closing out an entry you flagged as important. Nothing syncs automatically.
+- **Remote mirroring** is opt-in. Craftsman mirrors an entry to your configured destination
+  only when you ask or when closing out an entry you flagged as important.
 
 ## Troubleshooting
 
