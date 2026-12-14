@@ -54,7 +54,7 @@ craftsman-plugin/
 ├── .claude-plugin/plugin.json    Plugin manifest
 ├── .mcp.json                     Bundled MCP servers (see MCP servers)
 ├── agents/                       Fifteen agents (see Agents reference)
-├── skills/                       Thirteen skills (see Skills reference)
+├── skills/                       Fourteen skills (see Skills reference)
 ├── commands/
 │   ├── init.md                   /craftsman:init — project scaffolder
 │   ├── orchestrate.md            /craftsman:orchestrate — full pipeline, end to end
@@ -443,7 +443,8 @@ directly.
 | `logging-tradeoffs` | When taking a deliberate shortcut, investigating a possibly-logged bug, or resolving an entry. Defines the `KNOWN_ISSUES.md` format: what changed / ceiling / upgrade trigger / status. |
 | `environment-memory` | Before retrying anything that failed once; after discovering an OS/shell/tool quirk. Reads/appends `~/.claude/craftsman-memory/environment-quirks.md`. |
 | `caveats-and-status` | When reporting any nontrivial task complete. Fixed closing block: Verified / Assumed / Not covered. |
-| `ui-craft` | Before writing or changing any UI, in any framework. Design-token discipline (design-system/MASTER.md → theme layer → conventions), accessibility (contrast, touch targets, semantics), responsive layout, state-driven UI. Target rules for desktop web, mobile web and native apps. Motion tokens, a transition per navigation relationship, reduced motion. Rendering and startup performance per stack. An audit-first path for modernizing an existing UI. Referenced by `ui-designer`. |
+| `ui-craft` | Before writing or changing any UI, in any framework. Design-token discipline (design-system/MASTER.md → theme layer → conventions), accessibility (contrast, touch targets, semantics), responsive layout, state-driven UI. Target rules for desktop web, mobile web and native apps. Motion tokens, a transition per navigation relationship, reduced motion. Rendering and startup performance per stack. An audit-first path for modernizing an existing UI. A versioned responsive standard (`responsive/STANDARD.md`: page purpose decides full width versus a capped measure; 14 widths from 320 to 5120px, zoom 50–400%, themes, text scaling, states) and a Playwright harness (`responsive/harness.mjs`) with smoke and extended suites, axe-core, keyboard checks, screenshots and visual diffs. The harness is advisory by default. Referenced by `ui-designer` and `reviewer`. |
+| `workspace-overlays` | At the start of work in any repository, and when setting up personal, team or per-repository instructions. Resolves layered private configuration (framework defaults → personal → workspace/group → repository) from `.craftsman/overlay.{md,json}` files outside the framework; worktrees resolve to their main checkout; sibling repositories stay isolated. Safety and approval settings can only be tightened, and layers containing credentials are excluded. The SessionStart hook lists the applicable files for Claude; `resolve.py codex` wires the same list into Codex. |
 | `graphify-recurring-bugs` | During bug investigation **only when** `graphify-out/graph.json` exists; complete no-op otherwise. See next section. |
 | `github-repo-scout` | When asked for the GitHub repo of the day/week/month, trending or top-starred repos, "is there a repo for X", or whether a repo is maintained. Bundled `scripts/scout.py` (stdlib Python, read-only): reads GitHub Trending, searches by relevance or stars, and vets candidates (not archived/fork, licensed, pushed within a year, adoption, verified org, star-spike flags). Heuristic, not a security audit. |
 | `instagram-research` | When asked to summarize an Instagram Reel link or a named Saved collection. Uses OpenCLI for signed-in collections and yt-dlp with local Whisper for Reel audio. Reports whether each summary comes from the caption, speech, or visuals. |
@@ -578,6 +579,11 @@ Some parts talk to other services, and only when you use them:
 - **`youtube-research`** fetches requested metadata and captions from YouTube. When audio
   transcription is needed, it uses local tools by default.
 - `/craftsman:models` with a non-Claude preset sends agent traffic to the gateway you configure.
+- **`workspace-overlays`** reads overlay files in `~/.config/craftsman/` and `.craftsman/` folders
+  above your repository, and writes nothing except the marked block in `~/.codex/AGENTS.md` when you
+  run `resolve.py codex`. Sessions receive the overlay file paths, not their contents.
+- **The responsive harness** (`ui-craft`) loads the URLs in your harness config in a local browser
+  and writes its report where you point it.
 
 ## License
 

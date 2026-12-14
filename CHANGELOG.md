@@ -17,6 +17,25 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   directories outside `~/.claude*`.
 - `CRAFTSMAN_PROTECTED_DIRS` lists extra directories that `craftsman-export codex --out`
   refuses to write into, separated by the platform path separator.
+- `workspace-overlays` skill: layered private configuration (framework defaults → personal →
+  workspace/group → repository) in `.craftsman/overlay.{md,json}` files outside the framework.
+  Worktrees resolve to their main checkout and sibling repositories stay isolated. Safety and
+  approval settings can only be tightened, and layers that contain credentials are excluded. The
+  SessionStart hook lists the applicable files for Claude Code; `resolve.py codex` wires the same
+  list into Codex.
+- `ui-craft` responsive standard v1.0.0 (`responsive/STANDARD.md`): page purpose decides
+  between full width and a capped measure, with region rules, zoom and text-scaling rules, and a
+  14-width, 8-zoom test matrix.
+- Responsive layout harness (`ui-craft/responsive/harness.mjs`): smoke and extended suites over
+  widths, simulated zoom, themes, text scale, orientation, states and views. It measures
+  overflow, sideways-scrolling panels, clipping, overlap, touch targets, line length, unused
+  width and keyboard focus, runs optional axe-core and visual diffs, and labels the zoom method.
+  Playwright is resolved from the project and not bundled. Advisory by default.
+- `ui-designer` runs the harness smoke suite for layout changes; `reviewer` flags a layout
+  diff without a responsive report as a MEDIUM, non-blocking finding.
+- `craftsman-testbed/privacy_scan.py` checks tracked files and export output for home paths,
+  e-mail addresses, credentials, tracked overlay files and an optional private denylist.
+- Docs: configuration layers and discovery, capability inventory, standalone example.
 
 ### Fixed
 - On macOS and Windows, `craftsman-export codex --out` compared protected paths

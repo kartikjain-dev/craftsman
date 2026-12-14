@@ -152,6 +152,50 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# skills/workspace-overlays + privacy scan
+# Proves: layered config precedence, isolation, malformed/secret handling,
+# Claude hook and Codex bootstrap discovery; no private data in tracked files
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  overlay_bash="$BASH"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) overlay_bash="$(cygpath -aw "$BASH")" ;;
+  esac
+  if overlay_out=$(CRAFTSMAN_TEST_BASH="$overlay_bash" "$pybin" -B "$TESTBED/tests/test_workspace_overlays.py" 2>&1); then
+    ok "workspace-overlays: precedence, isolation, privacy and discovery tests"
+  else
+    printf '%s\n' "$overlay_out"
+    fail "workspace-overlays: precedence, isolation, privacy and discovery tests"
+  fi
+  if privacy_out=$("$pybin" -B "$TESTBED/privacy_scan.py" --self-test 2>&1) && privacy_out=$("$pybin" -B "$TESTBED/privacy_scan.py" 2>&1); then
+    ok "privacy scan: self-test and tracked files clean"
+  else
+    printf '%s\n' "$privacy_out"
+    fail "privacy scan"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+# skills/ui-craft/responsive harness
+# Proves: matrix coverage, config validation, exceptions; with Playwright
+# available, positive and negative controls in a real browser
+# ---------------------------------------------------------------------------
+if command -v node >/dev/null 2>&1; then
+  if harness_out=$(node --test "$TESTBED/responsive/harness.test.mjs" 2>&1); then
+    if printf '%s' "$harness_out" | grep -q '^# skipped 0'; then
+      ok "responsive harness: unit and browser integration tests"
+    else
+      ok "responsive harness: unit tests (browser integration skipped: Playwright not installed)"
+    fi
+  else
+    printf '%s\n' "$harness_out" | tail -40
+    fail "responsive harness tests"
+  fi
+else
+  echo "SKIP: responsive harness tests (node not found)"
+fi
+
+# ---------------------------------------------------------------------------
 # The version report uses the standard-library TOML parser in Python 3.11+.
 report_python=""
 for candidate in python3 python3.11 python; do
