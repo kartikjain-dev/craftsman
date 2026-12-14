@@ -19,21 +19,46 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   example policy (`.craftsman/integration-policy.yaml`: sources, approved tools, prohibited
   licences, timebox, freshness, owner-only overrides).
 - `pretooluse-dependency-guard` hook: flags a package install or a dependency added to a manifest
-  that no approved decision covers. `warn` by default (context only, so nothing that works today
-  changes); `ask`, `deny` or `off` by policy or `CRAFTSMAN_DEPENDENCY_GUARD`, the strictest set
-  wins. In `ask`/`deny` an approval counts only on the base branch (`origin/HEAD`), policy-file
-  edits are flagged, an unknown mode denies, and a missing Python fails closed. Also covers
-  package runners (`npx`, `uvx`, `pnpm dlx` …) and manifests written through Bash.
-- `craftsman-testbed/integration-first/`: 12 documented scenarios with expected outcomes, and 75
-  deterministic hook checks run from `run-checks.sh`.
+  that no approved decision covers. Dependency notifications are `warn` by default (context
+  only); `ask`, `deny` or `off` by policy or `CRAFTSMAN_DEPENDENCY_GUARD`, the strictest of the
+  env var, user file, project file and the project file on the base branch wins. Approvals count
+  only when the record is on the base branch (`origin/HEAD`), in every mode, and bind to
+  `versions` (an exact pinned install inside them; `@latest` and other mutable refs are never
+  covered). **Mandatory boundaries apply in every mode, `warn` and `off` included:** it denies
+  implicit package runners (`npx`, `uvx`, `pnpm dlx`, `@latest` …), installs that would run
+  lifecycle/build scripts without an explicit `lifecycle_scripts: approved`, policy downgrades,
+  unknown modes, rewriting remote-tracking refs, and protected actions when Python or the helper
+  is missing or the guard crashes. It asks (denies under `deny`) on other policy edits,
+  self-approval in a decision record, changes to `origin`, lookalike package names, private names
+  from a public index, non-default registries, direct URL installs, new `package.json` lifecycle
+  scripts and outbound uploads of local data. `bash -c` and `eval` strings are unwrapped.
+- `dependency_guard.py preflight`: read-only supply-chain check before an approved install
+  (new transitive packages, install scripts, off-registry sources, missing integrity, mutable refs,
+  approved digest and versions). `validate-l1`, `validate-report` and `validate-decision` check
+  the skill's structured outputs.
+- `integration-first/security.md`: the owner-approved security rules (untrusted content as data,
+  output validation, read-only least-privilege discovery with sanitized queries, supply-chain
+  preflight, sandbox-only execution, approval bound to version/digest/scope on a protected base
+  branch, the hook's blind spots, incident and rollback steps).
+- `craftsman-testbed/integration-first/`: 12 documented scenarios, 131 deterministic hook checks
+  (synthetic-canary adversarial fixtures included) and `negative-controls.sh`, which requires eight
+  deliberately broken guards to be caught; all run from `run-checks.sh`. `model-runs/` holds the
+  sandboxed harness for headless scenario runs.
 
 ### Changed
 - `smallest-change-first` step 5 hands a missing capability to `integration-first` instead of
   straight to `github-repo-scout`, which is now one L2 evidence source.
-- `coder` records the L1 block and returns `STATUS: BLOCKED` on `ESCALATE` unless its prompt cites
-  an approved decision; it never runs discovery itself (it has no web tools). `ui-designer` does
-  the same for a new UI library or service.
-- `/craftsman:quick` prints the L1 block and stops on `ESCALATE`; it never installs anything.
+- Every genuinely new capability needs L2, including one the standard library alone can build
+  (owner decision D1): the L1 `Introduces:` line gains `new-capability`, and a `y` forces
+  `ESCALATE`. Small fixes and trivial edits stay at a recorded L1; adopted dependencies and
+  approved decisions are reused within their scope.
+- `coder` and `ui-designer` load `integration-first` with the Skill tool (newly granted), record
+  the L1 block and return `STATUS: BLOCKED` on `ESCALATE` unless their prompt cites an approved
+  decision or owner exception; they never run discovery themselves.
+- `/craftsman:quick` loads the skill, prints the L1 block and stops on `ESCALATE`; it never
+  installs anything.
+- L2 requires dated, verified external research where it is relevant, with sanitized queries;
+  offline it marks gaps `unknown` / `BLOCKED` instead of inventing candidates.
 - The orchestrator's new-dependency stop now includes a discovery gate with its own gate-table row
   and a `Discovery` line on the report; `/craftsman:orchestrate` runs L2 in the main thread and
   records the owner's decision before dispatching. A BLOCKED on an L2 escalation is not a repair
