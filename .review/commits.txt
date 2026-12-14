@@ -1,0 +1,7 @@
+423a9e2 kartikjain-dev
+Add isolated workforce profile templates
+
+Define task-specific worker grants and validate profiles before rendering them for owner review. Keep connector provisioning and account routing behind their existing authorization boundaries.
+
+Herder-Session: 01M9RXFZ59SXHSM6XB2MMRWT0G
+---
