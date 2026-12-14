@@ -1,6 +1,7 @@
 // Tests for the responsive harness: pure functions always run; the browser
 // integration (positive and negative controls) runs when Playwright resolves
-// from CRAFTSMAN_PLAYWRIGHT_DIR or this repository, and is skipped otherwise.
+// from CRAFTSMAN_PLAYWRIGHT_DIR, the default tool directory or this repository,
+// and is skipped otherwise.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,6 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_TOOL_DIR,
   ALL_WIDTHS, ALL_ZOOMS, SUITES, matchesException, parseArgs, planMatrix, runId, validateConfig,
 } from '../../craftsman-plugin/skills/ui-craft/responsive/harness.mjs';
 
@@ -86,7 +88,7 @@ test('malformed or missing config exits 2 without launching a browser', () => {
 });
 
 function playwrightDir() {
-  for (const dir of [process.env.CRAFTSMAN_PLAYWRIGHT_DIR, path.resolve(here, '../..')].filter(Boolean)) {
+  for (const dir of [process.env.CRAFTSMAN_PLAYWRIGHT_DIR, DEFAULT_TOOL_DIR, path.resolve(here, '../..')].filter(Boolean)) {
     for (const name of ['playwright', 'playwright-core']) {
       try { createRequire(path.join(dir, 'x.js')).resolve(name); return dir; } catch { /* next */ }
     }
