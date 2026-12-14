@@ -19,7 +19,7 @@ with the deviations noted above. The operational spine:
    command and constraints. Restate the request in one sentence — the literal ask. If you catch
    yourself writing "and also…", that belongs under **Out of scope** on the report, not in the
    pipeline. Pick one task type: `quick`, `feature`, `bugfix`, `refactor`, `testing`,
-   `documentation`, `security`, `release`, `dependency`, `cicd`, `research`. Mark the task
+   `documentation`, `security`, `release`, `dependency`, `cicd`, `research`, `launch`. For launch-specific requests follow the open-source-launch skill in read-only mode by default; keep normal security, CI and release gates intact. Mark the task
    UI-flavored if it centers on user-facing interface work, which swaps `coder` → `ui-designer`.
 
 2. **New-dependency stop.** If the task appears to need a library, plugin, or file the project's
