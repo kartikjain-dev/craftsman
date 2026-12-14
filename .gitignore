@@ -8,3 +8,6 @@ Thumbs.db
 
 # IDE
 .idea/
+
+# Bytecode the dependency-guard hook caches next to its helper
+__pycache__/

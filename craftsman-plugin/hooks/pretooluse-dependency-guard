@@ -1,34 +1,66 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Bash and Edit|Write|MultiEdit matchers) — the enforceable part
-# of craftsman:integration-first. scripts/dependency_guard.py does the work:
-# installs and manifest edits no approved decision covers get the policy's
-# response (off, warn — the default —, ask or deny), and the mandatory security
-# boundaries (implicit package runners, unapproved lifecycle scripts, policy
-# downgrade, self-approval, approval-ref tampering) fail closed in every mode.
-# Without python, or without the helper, a call that looks like a protected
-# action is denied whatever the mode; anything else passes with a stderr note.
+# of craftsman:integration-first. scripts/dependency_guard.py does the work: it
+# parses the hook JSON and the shell syntax itself, so there is no raw-text
+# prefilter to slip past with quotes, escapes or Windows paths. Installs and
+# manifest edits no approved decision covers get the policy's response (off,
+# warn — the default —, ask or deny); the mandatory boundaries (implicit package
+# runners, lifecycle scripts, remote or decoded execution, policy tamper or
+# downgrade, self-approval, approval-ref tampering, guard failure) fail closed in
+# every mode.
+#
+# Guard failure: a helper that crashes, is killed, exits non-zero or prints
+# anything but hook JSON denies a call that looks mandatory-class and asks for
+# everything else; it never answers with silence. Without any working python, or
+# without the helper, a call that looks like a protected action is denied and
+# the rest pass with a stderr note (nothing can be parsed without python).
 
 set -uo pipefail
 
 input="$(cat)"
-
-# Cheap prefilter so ordinary commands and edits don't start Python: go on only
-# when the call could be an install, a runner, a remote script, a ref or policy
-# change, or touches a manifest or decision record.
-printf '%s' "$input" | grep -qiE 'install|[[:space:]]i[[:space:]]|[[:space:]]add[[:space:]]|[[:space:]]get[[:space:]]|require|npx|bunx|pnpx|dlx|uvx|pipx|uv tool|npm exec|curl|wget|base64|eval|-c[[:space:]]|update-ref|symbolic-ref|set-head|refs/remotes|remote|integration-policy|docs/decisions|package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^"/]*\.ya?ml' || exit 0
-
 helper="$(cd "$(dirname "$0")/../scripts" 2>/dev/null && pwd)/dependency_guard.py"
-for pybin in python3 python; do
-  if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1 && [ -f "$helper" ]; then
-    printf '%s' "$input" | "$pybin" -I "$helper" 2>/dev/null
-    exit 0
+
+MANDATORY_RE='(npm|pnpm|yarn|bun)[[:space:]]+(install|i|add|ci|it|rebuild|exec|x)([[:space:]]|"|$)|(pip3?|uv|poetry|pipx|pipenv|pdm|cargo|gem|composer|brew|bundle)[[:space:]]+(install|add|require|sync|run)|-m[[:space:]]+pip|go[[:space:]]+(get|install)[[:space:]]|pub[[:space:]]+add|mcp[[:space:]]+add|dotnet[[:space:]]+add|npx|bunx|pnpx|dlx|uvx|uv[[:space:]]+(tool|run|sync)|(curl|wget|base64|iwr|irm)[^|]*\||<\(|eval|source|update-ref|symbolic-ref|set-head|refs/remotes|integration-policy|\.craftsman|docs/decisions|"file_path"[[:space:]]*:[[:space:]]*"[^"]*(package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|[Cc]argo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|Gemfile|compose[^"/]*\.ya?ml)"'
+
+decide() { # <deny|ask> <reason>
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' "$1" "$2"
+}
+
+ran=""
+if [ -f "$helper" ]; then
+  for pybin in python3 python; do
+    command -v "$pybin" >/dev/null 2>&1 || continue
+    # Imported, not run as a script, so Python reuses its cached bytecode. The
+    # scripts dir is appended to sys.path: the standard library still wins.
+    out="$(printf '%s' "$input" | "$pybin" -I -S -c 'import sys; sys.path.append(sys.argv[1]); import dependency_guard; dependency_guard.entry([])' "${helper%/*}" 2>/dev/null)"; rc=$?
+    if [ "$rc" -eq 0 ]; then
+      case "$out" in
+        "") exit 0 ;;
+        '{"hookSpecificOutput": {"hookEventName": "PreToolUse", '*'}}') printf '%s\n' "$out"; exit 0 ;;
+      esac
+    fi
+    # Failed or printed something else. A python that can't run at all (a
+    # Windows Store stub) is not a guard failure: try the next one.
+    "$pybin" -c "import sys" >/dev/null 2>&1 || continue
+    ran="exit $rc"
+    break
+  done
+fi
+
+if [ -n "$ran" ]; then
+  echo "craftsman dependency guard: the helper failed ($ran) or printed no valid hook JSON; failing closed." >&2
+  if printf '%s' "$input" | grep -qiE "$MANDATORY_RE"; then
+    decide deny "craftsman integration-first: the dependency guard failed ($ran), so this call could not be checked. It looks like an install, package runner, download, policy, ref or decision-record change, so it is denied in every mode. Report this to the owner; do not work around it."
+  else
+    decide ask "craftsman integration-first: the dependency guard failed ($ran), so this call could not be checked. Confirm it only if you know what it does, and report the failure to the owner."
   fi
-done
+  exit 0
+fi
 
 # No working python, or the helper is missing: nothing can be parsed. A call
 # that looks like a protected action fails closed in every mode; the rest pass.
 echo "craftsman dependency guard: no working python3/python (or scripts/dependency_guard.py is missing), so installs, runners and manifest/policy/decision changes are denied unchecked." >&2
-if printf '%s' "$input" | grep -qiE '(npm|pnpm|yarn|bun)[[:space:]]+(install|i|add)[[:space:]]+[^-[:space:]]|(pip3?|uv|poetry|pipx|cargo|gem|composer|brew)[[:space:]]+(install|add|require)|go[[:space:]]+(get|install)[[:space:]]|pub[[:space:]]+add|mcp[[:space:]]+add|dotnet[[:space:]]+add|npx|bunx|pnpx|dlx|uvx|pipx[[:space:]]+run|uv[[:space:]]+tool|npm[[:space:]]+exec|update-ref|symbolic-ref|set-head|refs/remotes|integration-policy|docs/decisions|"file_path"[[:space:]]*:[[:space:]]*"[^"]*(package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|[Cc]argo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|Gemfile|compose[^"/]*\.ya?ml)"'; then
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"craftsman integration-first: the dependency guard needs python3 or python and its helper script, and none works here, so this call (a possible install, package runner, manifest, policy or decision-record change) cannot be checked. It fails closed in every mode. Report this to the owner; do not work around it."}}\n'
+if printf '%s' "$input" | grep -qiE "$MANDATORY_RE"; then
+  decide deny "craftsman integration-first: the dependency guard needs python3 or python and its helper script, and none works here, so this call (a possible install, package runner, download, manifest, policy or decision-record change) cannot be checked. It fails closed in every mode. Report this to the owner; do not work around it."
 fi
 exit 0

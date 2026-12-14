@@ -43,33 +43,87 @@ d="$WORK/noop"; mkdir -p "$d/hooks" "$d/scripts"; cp "$PLUGIN/scripts/dependency
 printf '#!/usr/bin/env bash\ncat >/dev/null\nexit 0\n' > "$d/hooks/pretooluse-dependency-guard"
 expect_caught "no-op guard (always silent)" "$d" "guard"
 
-d="$(mutant no-floors "$(printf "$edit" '"    def floor(self, decision, msg):\n", "    def floor(self, decision, msg):\n        return\n"')")" && \
-  expect_caught "mandatory boundaries removed" "$d" "MANDATORY|ADV"
+# py_mutant <name> <family> <old> <new> — replace one exact snippet in the guard
+# and require the checks tagged <family> to fail.
+py_mutant() {
+  local d
+  d="$(mutant "$1" "$(printf "$edit" "$3, $4")")" && expect_caught "$1" "$d" "$2"
+}
 
-d="$(mutant self-approval "$(printf "$edit" '"on_base = approvals_from(records_at(root, ref), today) if ref else {}", "on_base = approvals_from(records_local(root), today)"')")" && \
-  expect_caught "approvals read from the working tree (self-approval)" "$d" "H1|fake owner"
+py_mutant "mandatory boundaries removed" "MANDATORY|ADV" \
+  '"    def floor(self, decision, msg):\n"' '"    def floor(self, decision, msg):\n        return\n"'
+py_mutant "approvals read from the working tree (self-approval)" "H1|fake owner" \
+  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root), today)"'
+py_mutant "policy mode ignored (always warn)" "policy" \
+  '"            self.mode = max((v for _, v in sources), key=RANK.get) if sources else \"warn\""' '"            self.mode = \"warn\""'
+py_mutant "approval not bound to versions" "F06" \
+  '"    elif fm.get(\"versions\") and satisfies(v, str(fm[\"versions\"])) is not True:"' '"    elif False:"'
+py_mutant "preflight that finds nothing" "preflight" \
+  '"    return findings\n\n\n# ----"' '"    return []\n\n\n# ----"'
+py_mutant "L1 validator that accepts anything" "validate" \
+  '"    errs = []\n    m = re.search(r\"REUSE CHECK L1"' '"    return []\n    errs = []\n    m = re.search(r\"REUSE CHECK L1"'
+# Round 2 (Codex review of da2a1d3): one mutant per new boundary, each caught
+# by the checks that target that boundary by tag.
+py_mutant "env ref trusted again (finding 1)" "TRUSTED-REF" \
+  '"    if env and (not sha or _rev(root, env) != sha):"' '"    if env and _rev(root, env):\n        sha, ref = _rev(root, env), env\n    if False:"'
+py_mutant "lifecycle exception before the binding (finding 2)" "LIFECYCLE-BINDING" \
+  '"            lifecycle_ok = (fm and not problems and fm[\"_state\"] in LIFECYCLE_LEVELS"' '"            lifecycle_ok = (fm"'
+py_mutant "substring script suppression (finding 3)" "SCRIPT-FLAG" \
+  '"        if any(t in (\"--ignore-scripts\", \"--ignore-scripts=true\") for t in rest):"' '"        if \"--ignore-scripts\" in \" \".join(rest) or \"--ignore-scripts\" in \" \".join(assigns):"'
+py_mutant "unnamed installs allowed (finding 3)" "UNNAMED" \
+  '"    if scan.project_installs and not pol.trusted_flag(\"project_install_scripts\"):"' '"    if False:"'
+py_mutant "remote or decoded execution only notified (finding 3)" "REMOTE-EXEC" \
+  '"            if kind == \"code-from-stdin\" and any(k in (\"fetch\", \"decode\") for k in kinds):"' '"            if False:"'
+py_mutant "a manifest declaration counts as an installed binary (finding 4)" "RUNNER-LOCAL" \
+  '"        if not local:\n            scan.floor(\"deny\", \"implicit package runner"' '"        local = local or norm(name) in {n for _, n in declared(root)}\n        if not local:\n            scan.floor(\"deny\", \"implicit package runner"'
+py_mutant "only the first runner package parsed (finding 4)" "RUNNER-MULTI" \
+  '"            selected += [x for x in v.split(\",\") if x]"' '"            selected += [x for x in v.split(\",\") if x][:1] if not selected else []"'
+py_mutant "name-only manifest diff (finding 5)" "SPEC-CHANGE" \
+  '"        if re.sub(r\"\\s+\", \"\", prev[1]) == re.sub(r\"\\s+\", \"\", v):\n            continue"' '"        continue"'
+py_mutant "unreadable policy read as empty (finding 7)" "POLICY-UNREADABLE" \
+  '"            if status == \"unreadable\":"' '"            if False:"'
+py_mutant "policy deletion only asks (finding 7)" "POLICY-DELETE" \
+  '"        new_eff = \"warn\" if new_mode is None else new_mode"' '"        new_eff = \"deny\" if new_mode is None else new_mode"'
+py_mutant "policy written by an unrecognised Bash command (finding 7)" "POLICY-BASH" \
+  '"    if refs_policy and not read_only:"' '"    if False:"'
+py_mutant "approval without integrity or preflight (finding 8)" "INTEGRITY" \
+  '"    if v is not None:\n        dig = integrity_for(fm, name, v)"' '"    if False:\n        dig = integrity_for(fm, name, v)"'
+py_mutant "duplicate L1 fields accepted (finding 11)" "L1-DUP" \
+  '"            if k.group(1) in fields:"' '"            if False:"'
+py_mutant "report-wide unknown marker accepted (finding 11)" "L2-CANDIDATE" \
+  '"        if not DATED_URL.search(body) and not UNKNOWN_MARK.search(body):"' '"        if False:"'
+py_mutant "uncalibrated lookalikes (finding 12)" "LOOKALIKE-PAIR" \
+  '"    if frozenset((a, b)) in NEAR_NAME_PAIRS:\n        return False\n"' '""'
+py_mutant "lookalike check removed (finding 12)" "LOOKALIKE a" \
+  '"            if twin:\n"' '"            if False:\n"'
 
-d="$(mutant mode-ignored "$(printf "$edit" '"    sources, texts = [], []\n", "    return \"warn\", None, []\n    sources, texts = [], []\n"')")" && \
-  expect_caught "policy mode ignored (always warn)" "$d" "policy"
-
-d="$(mutant no-version-binding "$(printf "$edit" '"        if fm.get(\"versions\"):\n", "        if False:\n"')")" && \
-  expect_caught "approval not bound to versions" "$d" "F06"
-
+# Hook-script mutants: a guard that answers a failed helper with silence, and
+# the old raw-text prefilter (findings 6 and 12).
+d="$(mutant helper-fail-silent "$(printf "$edit" '"x", "x"')")" && {
+  "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
+import sys
+p=sys.argv[1]; s=open(p).read()
+s=s.replace('if [ -n "$ran" ]; then', 'if [ -n "$ran" ]; then\n  exit 0', 1)
+open(p,"w").write(s)
+EOF
+  expect_caught "helper failure answered with silence (finding 6)" "$d" "HELPER-FAIL"; }
+d="$(mutant raw-prefilter "$(printf "$edit" '"x", "x"')")" && {
+  "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
+import sys
+p=sys.argv[1]; s=open(p).read()
+s=s.replace('ran=""\n', 'ran=""\nprintf \'%s\' "$input" | grep -qiE \'npx|npm|pip|curl|integration-policy|package\\.json\' || exit 0\n', 1)
+open(p,"w").write(s)
+EOF
+  expect_caught "raw-text prefilter in front of the parser (finding 6)" "$d" "QUOTED"; }
 d="$(mutant no-python-fails-open "$(printf "$edit" '"x", "x"')")" && {
   "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
 import sys
 p=sys.argv[1]; s=open(p).read()
-i=s.index("if printf '%s' \"$input\" | grep -qiE '(npm")
+i=s.rindex('if printf \'%s\' "$input" | grep -qiE "$MANDATORY_RE"; then')
 s=s[:i]+"exit 0\n"+s[i:]
 open(p,"w").write(s)
 EOF
   expect_caught "fail-open without python" "$d" "no python"; }
-
-d="$(mutant no-preflight "$(printf "$edit" '"    ref = ref or base_ref(root)\n    findings = []\n", "    return []\n    ref = ref or base_ref(root)\n    findings = []\n"')")" && \
-  expect_caught "preflight that finds nothing" "$d" "preflight"
-
-d="$(mutant no-l1-validation "$(printf "$edit" '"    errs = []\n    m = re.search(r\"REUSE CHECK L1", "    return []\n    errs = []\n    m = re.search(r\"REUSE CHECK L1"')")" && \
-  expect_caught "L1 validator that accepts anything" "$d" "validate"
 
 echo ""
 echo "negative controls: $PASS caught, $FAIL not caught."
