@@ -1,0 +1,40 @@
+name: pages-check
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'craftsman-testbed/pages-smoke.cjs'
+      - '.github/workflows/pages-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'craftsman-testbed/pages-smoke.cjs'
+      - '.github/workflows/pages-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697
+        with:
+          source: ./docs
+          destination: ./_site
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - name: Install existing project browser-test tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/pages-pw"
+          cd "$RUNNER_TEMP/pages-pw"
+          npm init -y >/dev/null
+          npm i --no-audit --no-fund playwright@1.66.0 axe-core@4.14.1
+          npx playwright install --with-deps chromium
+          echo "PAGES_TEST_DEPS=$RUNNER_TEMP/pages-pw" >> "$GITHUB_ENV"
+      - name: Verify generated pages, navigation, responsive layout and accessibility
+        run: node craftsman-testbed/pages-smoke.cjs
