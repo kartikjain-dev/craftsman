@@ -1,0 +1,28 @@
+c309f75 Kartik Jain
+Keep Craftsman generic across installations (#33)
+
+Remove installation-specific guidance and preserve portable reporting and output safeguards.---
+004586f kartikjain-dev
+Use generic examples in skills and changelog
+
+Keep shared guidance applicable across projects and configured tools.
+---
+925ad7d kartikjain-dev
+Generalize distribution output protections
+
+Protect standard configuration paths and allow additional configured
+directories wherever an installation keeps local state.
+---
+459be25 kartikjain-dev
+Discover Claude profiles for version reporting
+
+Find registered profiles independently of local account names. Allow
+explicit directories for configurations stored elsewhere and retain
+the existing Codex inventory.
+---
+56f81ca kartikjain-dev
+Remove local operations tooling from the plugin
+
+Keep machine-specific profiles, rollout instructions, and session
+reporting outside the shared plugin and its test suite.
+---
