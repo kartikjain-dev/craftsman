@@ -75,8 +75,16 @@ def distribution_checks(root, home, env):
     (foreign / "keep").write_text("sentinel")
     alias = root / "protected-alias"
     alias.symlink_to(skills.parent, target_is_directory=True)
-    herder_config = home / ".config/herder"
-    herder_config.mkdir(parents=True)
+    claude_target = root / "account-config"
+    claude_target.mkdir()
+    (home / ".claude-linked").symlink_to(claude_target, target_is_directory=True)
+    custom_codex = root / "codex-config"
+    custom_codex.mkdir()
+    additional = root / "workspace-settings"
+    additional.mkdir()
+    other = home / "other-config"
+    guard_env = {**env, "CODEX_HOME": str(custom_codex),
+                 "CRAFTSMAN_PROTECTED_DIRS": os.pathsep.join((str(additional), "", "~/other-config"))}
     missing_parent = subprocess.run(
         [export, "codex", "--out", root / "missing-parent/leaf"], env=env,
         text=True, capture_output=True, timeout=20,
@@ -87,11 +95,15 @@ def distribution_checks(root, home, env):
     before = fingerprint(root)
 
     def verify_guards(exporter):
-        for output in (skills, alias / "skills", herder_config / "dist", foreign):
-            result = subprocess.run([exporter, "codex", "--out", output], env=env,
+        protected = (skills, alias / "skills", home / ".claude-new", claude_target / "dist",
+                     home / ".codex", custom_codex / "dist", additional / "dist", other)
+        for output in (*protected, foreign):
+            result = subprocess.run([exporter, "codex", "--out", output], env=guard_env,
                                     capture_output=True, timeout=20)
             assert result.returncode != 0, "protected output was accepted"
-            assert b"output" in result.stderr
+            expected = (b"output directory must be empty" if output == foreign
+                        else b"output overlaps a protected directory")
+            assert expected in result.stderr, result.stderr
 
     verify_guards(export)
     assert fingerprint(root) == before
