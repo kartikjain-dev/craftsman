@@ -136,9 +136,9 @@ def guard_output(target, root):
     protected = [home / ".agents", home / ".agents/skills", home / ".codex", root,
                  Path(os.environ.get("CODEX_HOME") or home / ".codex")]
     protected.extend(home.glob(".claude*"))
-    protected.extend(Path(os.path.expanduser(path))
-                     for path in os.environ.get("CRAFTSMAN_PROTECTED_DIRS", "").split(os.pathsep)
-                     if path)
+    entries = (entry.strip()
+               for entry in os.environ.get("CRAFTSMAN_PROTECTED_DIRS", "").split(os.pathsep))
+    protected.extend(Path(os.path.expanduser(entry)) for entry in entries if entry)
     for path in protected:
         resolved = path.resolve()
         for forbidden in (path.absolute(), resolved):

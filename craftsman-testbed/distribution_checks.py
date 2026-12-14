@@ -84,7 +84,7 @@ def distribution_checks(root, home, env):
     additional.mkdir()
     other = home / "other-config"
     guard_env = {**env, "CODEX_HOME": str(custom_codex),
-                 "CRAFTSMAN_PROTECTED_DIRS": os.pathsep.join((str(additional), "", "~/other-config"))}
+                 "CRAFTSMAN_PROTECTED_DIRS": os.pathsep.join((str(additional), "", " ~/other-config "))}
     missing_parent = subprocess.run(
         [export, "codex", "--out", root / "missing-parent/leaf"], env=env,
         text=True, capture_output=True, timeout=20,
