@@ -172,7 +172,7 @@ rm -f "$NC_LOG"
 # ---------------------------------------------------------------------------
 # scripts/state_audit.py
 # Proves: concurrent hooks keep every project's audit row, claim a reminder
-# once, and give up on a held lock within the bound (temp dirs only)
+# once, and only refresh audit freshness after full completion (temp dirs only)
 # ---------------------------------------------------------------------------
 if pybin=$(pick_python); then
   if audit_out=$("$pybin" "$TESTBED/tests/test_state_audit.py" 2>&1); then
@@ -180,6 +180,17 @@ if pybin=$(pick_python); then
   else
     printf '%s\n' "$audit_out"
     fail "state_audit: concurrency and compatibility tests"
+  fi
+  # Native Windows Python can resolve System32's WSL launcher ahead of Git Bash.
+  audit_bash="$BASH"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) audit_bash="$(cygpath -aw "$BASH")" ;;
+  esac
+  if audit_out=$(CRAFTSMAN_TEST_BASH="$audit_bash" "$pybin" "$TESTBED/tests/test_state_audit_completion.py" 2>&1); then
+    ok "state_audit: completion and reminder tests"
+  else
+    printf '%s\n' "$audit_out"
+    fail "state_audit: completion and reminder tests"
   fi
 else
   fail "state_audit: no working python3/python found"

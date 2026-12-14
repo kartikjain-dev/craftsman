@@ -235,8 +235,9 @@ Hooks keep this checked without being asked:
   writers, a way out of every error or running state, guards, a crash between writes).
 - **At the end.** The Stop close-out then lists those files and asks for each machine to be reported
   as checked, or named under Caveats.
-- **On a schedule.** Each run is recorded per project in `~/.claude/craftsman/state-audits.tsv`. When
-  a git project's last audit is older than `CRAFTSMAN_STATE_AUDIT_DAYS` (default 30), the session
+- **On a schedule.** Successful whole-project audits are recorded per project in
+  `~/.claude/craftsman/state-audits.tsv`. When a git project's last completed audit reaches
+  `CRAFTSMAN_STATE_AUDIT_DAYS` (default 30), the session
   start adds a line asking Claude to offer `/craftsman:state-machines`. It never runs the audit unasked,
   and the reminder comes at most once a week per project. Set `CRAFTSMAN_STATE_AUDIT_DAYS=0` to turn it
   off. Concurrent sessions take turns through `state-audits.tsv.lock` beside it; a hook waits at most
@@ -247,6 +248,32 @@ Hooks keep this checked without being asked:
   every other line keeps its content and position, including lines it doesn't recognise. A project
   with a line it doesn't recognise gets no reminder and is never rewritten until that line is fixed or
   removed.
+
+The audit workflow explicitly runs `state_audit.py complete` after a successful whole-project
+audit. The latest event per project goes in `state-audit-attempts.json` beside the TSV,
+including completion. The reminder reads only the TSV. An abrupt cancellation may leave a
+start event. Older versions ignore the JSON file, but their skill hooks still stamp the shared
+TSV on load. The TSV cannot distinguish an old premature stamp from a completed audit.
+
+Completion requires the latest event for the project to be a start within 24 hours and newer
+than the last completion. A recorded partial, failed, or cancelled outcome requires a new
+start. The Skill hook records `partial` when the tool receives a non-empty focus in `args`.
+Scope and outcome still depend on Claude forwarding the focus and following the skill.
+Sessions in the same checkout share one attempt entry. One session can invalidate another's
+start, in which case completion is refused and a reminder may recur.
+If the outcome step could not run, the reminder can recur. After verifying a successful
+whole-project audit, use a working Python 3 interpreter (`python3` or `python`) in a terminal:
+
+```sh
+python3 "/path/to/craftsman-plugin/scripts/state_audit.py" started "/path/to/project"
+python3 "/path/to/craftsman-plugin/scripts/state_audit.py" complete "/path/to/project"
+```
+
+Use the same `CRAFTSMAN_CONFIG_DIR` as the audit if set. Start in a later second than any
+prior completion. The helper confirms storage with `Whole-project audit recorded.`
+
+To roll back, revert the audit hook, helper, and workflow changes together. Keep the existing
+three-column TSV, lock, and JSON sidecar. Rollback requires no audit record deletion or migration.
 
 ### `/craftsman:discover <vague idea>`
 
@@ -432,7 +459,7 @@ plugin) and fires only when a real signal matches, so quiet turns stay quiet.
 | `pretooluse-dependency-guard` (PreToolUse: Bash, Edit/Write/MultiEdit) | A package install (npm/pnpm/yarn/bun, pip/uv/poetry, pub, cargo, go, gem, brew, composer, dotnet, `claude mcp add`) or a dependency added to a manifest, with no approved decision on the base branch covering it; a policy or decision-record change; a package runner; a ref or `origin` change; an outbound upload | `integration-first`. The **only blocking-capable** craftsman hook besides the Stop close-out. Dependency notifications follow the policy `mode` — `warn` by default (context only), or `ask`/`deny`/`off`, strictest source wins — and approvals count only on the base branch (`origin/HEAD`), bound to `versions`. **Mandatory boundaries fail closed in every mode**: implicit runners (`npx`/`uvx`/`dlx`/`@latest`), unapproved lifecycle scripts, policy downgrades, unknown modes, remote-ref rewrites and missing Python are denied; self-approval, other policy edits, lookalikes, untrusted registries and uploads ask. Defense in depth over command text and manifests, not a sandbox (see `skills/integration-first/security.md`) |
 | `pretooluse-git-guard` (PreToolUse: Bash) | A `git commit`/`push`/`tag` or `gh pr` command is about to run | `commit-craft` conventions |
 | `pretooluse-edit-guard` (PreToolUse: Edit/Write/MultiEdit) | Editing a special file — `KNOWN_ISSUES.md`, a test file, or a CI workflow; or an edit that writes a status value, status constraint, lifecycle enum or busy flag (first one per session) | `logging-tradeoffs` / tester discipline / cicd-debugger / `implicit-state-machines`. Also drops the session markers the Stop hook reads |
-| `pretooluse-skill-state-audit` (PreToolUse: Skill) | `implicit-state-machines` is loaded | Nothing shown; records the project's audit date |
+| `pretooluse-skill-state-audit` (PreToolUse: Skill) | `implicit-state-machines` is requested | Records a start event silently |
 | `stop-closeout` (Stop) | The session actually changed code (marker present) and hasn't been reminded yet | `caveats-and-status` close-out, exactly once; when state was written, also a check of those machines |
 | `session-start` (SessionStart) | New/cleared/compacted session | The whole skill set + proactive environment-quirks / graphify check; offering `/craftsman:state-machines` when the project's last audit is overdue |
 
