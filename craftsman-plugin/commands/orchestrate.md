@@ -57,7 +57,10 @@ with the deviations noted above. The operational spine:
    reconstructed-from-memory block is a gate failure — an agent that cannot show what it ran did
    not verify anything. Never infer a passing build from an agent's confidence. On a `bugfix`, the
    regression test must be shown to fail before the fix and pass after; one that passes both ways
-   proves nothing.
+   proves nothing. The block carries no severity or confidence, so gate `reviewer` on its findings
+   and `BLOCKING:` line: any CRITICAL or HIGH finding at high or medium confidence, or a missing
+   `BLOCKING:` line, fails the gate even when `STATUS` is `PASS`. Carry low-confidence
+   **Possible issues** into the report's Caveats.
 
 7. **Repair at most twice per gate, escalating.** Attempt 1: same agent, more information (previous
    output verbatim, plus the suspected cause named explicitly). Attempt 2: change the agent —

@@ -236,7 +236,9 @@ Gates are only as good as what comes back. End every dispatch prompt with:
 
 Check gates against this block, not against the agent's prose summary. A missing, vague, or
 reconstructed-from-memory block is a **gate failure**, not a pass — an agent that cannot show what it
-ran did not verify anything. Never infer a passing build from an agent's confidence.
+ran did not verify anything. Never infer a passing build from an agent's confidence. The block has
+no severity or confidence fields, so the `reviewer` gate also reads the reviewer's structured
+findings (see the gate table).
 
 ### Quality gates
 
@@ -247,7 +249,7 @@ ran did not verify anything. Never infer a passing build from an agent's confide
 | `debugger` | Root cause is stated in one sentence, the failure was reproduced (fresh output shown), and the hand-off names a fix location + failing-test spec. Read-only — it does not apply the fix. |
 | `coder` / `ui-designer` | Build passes — the project's declared build/verify command succeeds, AND the report shows fresh command output, not just a claim (verification-before-completion — no completion claim without evidence run in this session). |
 | `tester` | Test suite passes with 0 new failures against the pre-change baseline, with fresh output shown. On a `bugfix` pipeline, additionally: the regression test was shown to **fail before** the fix and **pass after**. A test that passes both ways proves nothing — send it back. |
-| `reviewer` | Zero CRITICAL or HIGH findings at high or medium confidence (or each has a documented exception reason). Low-confidence **Possible issues** don't block; list them under Caveats in the report. |
+| `reviewer` | Read the reviewer's findings and its `BLOCKING:` line, not only the handoff `STATUS`. The gate fails on any CRITICAL or HIGH finding at high or medium confidence (unless each has a documented exception reason), on `BLOCKING:` above 0, or when the `BLOCKING:` line is missing, even if the block says `PASS`. Low-confidence **Possible issues** don't block; carry each one into the report's Caveats. |
 | `security` | Verdict is PASS or CONDITIONAL PASS. |
 | `release-prep` | Reports "Ready to ship: YES". |
 | `researcher` | Answer is sourced and does not contradict the project's declared versions. |

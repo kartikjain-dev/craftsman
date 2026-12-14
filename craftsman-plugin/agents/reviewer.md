@@ -46,10 +46,19 @@ Detail: what is wrong and why it matters.
 Fix: concrete description of the correction (do not write the fixed code — describe it).
 ```
 
-Group findings by severity (CRITICAL first), then by file. Put low-confidence findings in a
-separate **Possible issues** list after the main findings, using the same format.
+Group findings by severity (CRITICAL first), then by file. Every finding carries exactly one
+severity and one confidence. High- and medium-confidence findings go in **Findings**;
+low-confidence findings of any severity go in a separate **Possible issues** list after them,
+using the same format.
 
-End with a one-line **Summary**: `X CRITICAL, Y HIGH, Z MEDIUM, W LOW findings; P possible issues.`
+End with these two lines, in this order:
+```
+Summary: X CRITICAL, Y HIGH, Z MEDIUM, W LOW findings; P possible issues.
+BLOCKING: N
+```
+`Summary` counts **Findings** only; the possible issues are counted in `P`. `N` is the number of
+CRITICAL or HIGH findings at high or medium confidence. If a handoff block is requested, its
+`STATUS` is `FAIL` whenever `N` is above 0.
 
 If a section is clean, include: `[PASS] No issues found in <area>.`
 
