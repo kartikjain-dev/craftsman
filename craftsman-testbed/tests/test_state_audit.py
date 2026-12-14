@@ -362,16 +362,18 @@ class StateAuditTest(unittest.TestCase):
             before = self.tsv_bytes()
             mod.record("/r", 5_000_000)
             self.assertEqual(self.tsv_bytes(), before, f"record rewrote an ambiguous root: {text!r}")
-            mod.due("/r", 9_000_000)  # may remind (errs toward an extra reminder), never writes
+            self.assertIsNone(mod.due("/r", 9_000_000), f"due reminded an ambiguous root: {text!r}")
             self.assertEqual(self.tsv_bytes(), before, f"due rewrote an ambiguous root: {text!r}")
             mod.record("/new", 5_000_000)  # other projects still update
             self.assertEqual(self.lines(), before.decode().splitlines() + ["/new\t5000000\t0"], text)
 
-    def test_ambiguous_root_errs_toward_an_extra_reminder(self):
+    def test_ambiguous_root_gets_no_reminder(self):
         self.seed("/r\tunknown\t0\tcomplete\n")
+        before = self.tsv_bytes()
         mod = _module()
-        self.assertTrue(mod.due("/r", 5_000_000))
-        self.assertTrue(mod.due("/r", 5_000_001))  # the claim can't be stored, so it reminds again
+        for now in (5_000_000, 5_000_001, 9_000_000):  # never a reminder that can't be stored
+            self.assertIsNone(mod.due("/r", now))
+            self.assertEqual(self.tsv_bytes(), before)
 
     def test_root_with_duplicate_parsed_lines_collapses_to_its_last(self):
         self.seed("/r\t1\t2\told\n/a\t1\t2\n/r\t3\t4\tnew\n/z\t3\t4\n")

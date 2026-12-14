@@ -27,8 +27,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   its content and order, including lines it can't parse and columns after the third. An updated
   project always ends up with exactly one line, at the position of its last line, and its earlier
   duplicates are removed. A project with any line that doesn't parse (malformed, or a later
-  version's format) is never rewritten. Its reminder can repeat every session and its audit date
-  isn't recorded until the line is fixed, but a later version's data for it is never overwritten.
+  version's format) is never rewritten. It gets no reminder and its audit date isn't recorded
+  until the line is fixed or removed, and a later version's data for it is never overwritten.
   A new project goes at the end. Line endings are rewritten as the platform's native ones. Each
   row is still parsed with `int()`, so `+1700000000` or a space-padded number reads as before,
   and one odd field affects only its own line.

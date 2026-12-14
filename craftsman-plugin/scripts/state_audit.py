@@ -165,8 +165,8 @@ def _save(rows, extra, lines, changed):
     original order. A changed root that already has lines gets one row, in
     place of its last line, keeping that line's columns after the third. Its
     earlier duplicate lines are removed, so no updated root has two lines.
-    changed never holds a root with a line that doesn't parse (see
-    _transact), so only parsed lines are ever replaced. A changed root with no
+    changed never holds a root with a line that doesn't parse (_transact
+    skips those transactions), so only parsed lines are ever replaced. A changed root with no
     line yet is added at the end (in sorted order when there are several).
     The file is written in text mode, so line endings come out native (CRLF on
     Windows), and the last line always ends in one. On failure the temp file
@@ -273,11 +273,12 @@ def _transact(change, default=None):
     skipped due means no reminder this session.
 
     A root with any line that doesn't parse (malformed, or a format this
-    version doesn't know) is ambiguous. Its lines are never rewritten: change
-    still runs and its result is returned, but the root's update is dropped.
-    That errs toward an extra reminder. A due for such a root can remind every
-    session, and its record never lands, until the line is fixed or a version
-    that understands it takes over.
+    version doesn't know) is ambiguous. When change touches an ambiguous root,
+    the whole transaction is skipped like a lock timeout: nothing is written
+    and default is returned, so due gives no reminder and record doesn't land.
+    That holds until the line is fixed or removed, or a version that
+    understands it takes over. Its data is never overwritten, and no unstored
+    reminder can repeat.
     """
     with _locked() as held:
         if not held:
@@ -289,7 +290,8 @@ def _transact(change, default=None):
         before = {root: list(cols) for root, cols in rows.items()}
         result = change(rows)
         changed = {root for root in set(rows) | set(before) if rows.get(root) != before.get(root)}
-        changed -= ambiguous
+        if changed & ambiguous:
+            return default
         if changed:
             try:
                 _save(rows, extra, lines, changed)
