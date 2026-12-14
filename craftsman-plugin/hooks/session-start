@@ -31,7 +31,7 @@ if [ -n "$models_note" ]; then
 fi
 
 # Regular state-machine audits: when this project's last
-# craftsman:implicit-state-machines run is older than CRAFTSMAN_STATE_AUDIT_DAYS
+# completed whole-project audit is older than CRAFTSMAN_STATE_AUDIT_DAYS
 # (default 30), add a one-line reminder to offer one. At most once a week per
 # project; scripts/state_audit.py keeps the dates.
 input=""

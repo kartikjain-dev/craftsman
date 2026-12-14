@@ -17,7 +17,7 @@ ever sets, a write that skips the guard every other path respects.
 **writers**. List the states from the schema or type, then find every line that assigns them —
 the transitions you can prove from code are the real machine, whatever the docs say.
 
-This skill is read-only. It reports; it never edits code or data.
+Keep project code and data read-only. The outcome step only updates the plugin's audit metadata.
 
 ## 1. Find candidates
 
@@ -132,6 +132,30 @@ could not confirm from code, say "possible" and what would confirm it.
 Lead with the findings if the user asked about bugs; lead with the catalogue if they asked for a
 map. Mermaid `stateDiagram-v2` blocks are welcome for the two or three machines that matter most —
 not for every enum.
+
+## Record the audit outcome
+
+After preparing the report and checking coverage, use Bash to run the bundled helper against
+the audited repository. For a successful whole-project audit, run:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state_audit.py" complete "${CLAUDE_PROJECT_DIR}"
+```
+
+Use the actual audited repository path if it differs from the session's project directory.
+Run `complete` once, only when the user requested whole-project coverage, all applicable layers
+were inspected, and the audit report is ready. Findings can still be open. Any command focus,
+task-specific review, or unfinished coverage is scoped or partial. Use the same command with
+`partial` for that outcome, `failed` for a run that could not finish, or `cancelled` when the
+user stops the audit and you can still record its outcome. An interruption may leave only the
+hook's start event. These outcomes leave the whole-project reminder schedule alone.
+
+The helper prints `Whole-project audit recorded.` when completion is stored. If Bash or the
+helper is unavailable, or the acknowledgement is missing, report that completion was not
+confirmed. After a successful whole-project audit, the user can record it manually by running
+`python3 "/path/to/craftsman-plugin/scripts/state_audit.py" complete "/path/to/project"` in
+a terminal, using the same Craftsman config directory. A missing completion signal can
+produce another reminder.
 
 ## Hand-offs
 
