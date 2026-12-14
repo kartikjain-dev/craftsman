@@ -17,6 +17,18 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - Report cross-profile Craftsman versions and Herder idle sessions and resources
   with read-only local commands.
 
+### Changed
+- Prompts tuned for Claude 5-generation models. The reviewer reports every finding with a
+  high/medium/low confidence and lists low ones as possible issues; the orchestrator's review gate
+  blocks on CRITICAL/HIGH at high or medium confidence. The orchestrator keeps subagent counts
+  low and doesn't dispatch agents only to re-check verified work. All-caps emphasis is now plain
+  wording, and the coder's redundant read-before-edit reminder is gone.
+- The docs-writer agent has concrete prose rules (lead with the point, no contrast framing,
+  colon reveals, puffery, weasel attribution or recap endings); PR bodies and Status/Caveats
+  reports point to them.
+- The session-start context drops the per-skill and per-command descriptions the skill listing
+  already carries, from about 3.6 KB to 1.3 KB. Every rule it stated is kept.
+
 ### Fixed
 - Loading the state-machine audit skill no longer refreshes whole-project audit freshness.
   The explicit `complete` action updates the existing three-column TSV. Claude follows the
