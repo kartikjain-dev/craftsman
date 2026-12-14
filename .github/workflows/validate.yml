@@ -292,6 +292,10 @@ jobs:
           done
           echo "OK: hook scripts are syntactically valid bash (Windows Git Bash)."
 
+      - name: Run testbed fixture checks (Windows Git Bash)
+        shell: bash
+        run: bash craftsman-testbed/run-checks.sh
+
       - name: Invoke run-hook.cmd via CMD (behavior test)
         shell: cmd
         run: |

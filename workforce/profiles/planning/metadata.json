@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "first_request_context_budget": 30000,
+  "machine": "mac-or-asus",
+  "escalation": "general-for-writes",
+  "on_demand_tools": [
+    "notion-read"
+  ]
+}
