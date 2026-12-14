@@ -125,7 +125,7 @@ debugger → coder → tester → reviewer
 UI-flavored bugfix: `debugger → ui-designer → tester → reviewer`.
 
 The read-only `debugger` establishes root cause and hands off a fix location + reproduction recipe;
-`coder` applies the minimal fix. The `debugger`'s dispatch prompt MUST include: "Do not name a fix
+`coder` applies the minimal fix. The `debugger`'s dispatch prompt includes: "Do not name a fix
 until root cause is established — reproduce, gather evidence, isolate the cause first (use the
 superpowers systematic-debugging skill where that plugin is installed). Check
 `~/.claude/craftsman-memory/environment-quirks.md` and the project's `KNOWN_ISSUES.md` first for a
