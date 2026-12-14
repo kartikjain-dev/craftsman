@@ -318,6 +318,21 @@ def plugin_version():
     return json.loads((PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text()).get("version")
 
 
+def harness_error_record(args, task, arm, cli_version, harness_sha, error):
+    """A failed-run record for a run the harness itself could not complete."""
+    return {
+        "run_id": f"{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}-{task['id']}-{arm}-{uuid.uuid4().hex[:6]}",
+        "task_id": task["id"], "arm": arm, "base_sha": None,
+        "plugin_version": plugin_version() if arm == "craftsman" else None,
+        "model": args.model, "effort": args.effort or "cli-default", "cli_version": cli_version,
+        "permissions": PERMISSIONS, "exit_status": "harness_error", "tests_pass": False, "regressions": 0,
+        "added_lines": 0, "deleted_lines": 0, "changed_files": [], "unrelated_files": [], "evidence_score": None,
+        "input_tokens": None, "output_tokens": None, "cache_tokens": None, "duration_seconds": None,
+        "cost_currency": "USD", "cost": None, "artifact_link": None,
+        "details": {"dry_run": args.dry_run, "harness_sha": harness_sha, "error": error},
+    }
+
+
 def self_test(args):
     """Dry-runs every task: noop must fail at least one scored check, oracle must pass all."""
     failures = 0
@@ -377,7 +392,10 @@ def main():
             order = arms if i % 2 == 0 else arms[::-1]  # alternate arm order between rounds
             for task in tasks:
                 for arm in order:
-                    rec = one_run(args, task, arm, out_dir, redact, cli_version, harness_sha)
+                    try:
+                        rec = one_run(args, task, arm, out_dir, redact, cli_version, harness_sha)
+                    except Exception as e:  # count the run as a failure instead of losing it
+                        rec = harness_error_record(args, task, arm, cli_version, harness_sha, redact(repr(e)))
                     sink.write(json.dumps(rec) + "\n")
                     sink.flush()
                     print(f"{rec['run_id']}: exit={rec['exit_status']} tests_pass={rec['tests_pass']} "
