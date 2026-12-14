@@ -4,7 +4,9 @@
     state_audit.py scan            hook JSON on stdin (Edit/Write/MultiEdit);
                                    prints what kinds of state write the edit makes,
                                    one per line, or nothing
-    state_audit.py record <dir>    note that <dir>'s project was just audited
+    state_audit.py complete <dir>  note a successful whole-project audit
+    state_audit.py started|partial|failed|cancelled <dir>
+                                   note a non-completion outcome
     state_audit.py due <dir>       print a reminder line when <dir>'s project is
                                    overdue for an audit (at most once a week)
 
@@ -12,6 +14,11 @@ Audit dates live in $CRAFTSMAN_CONFIG_DIR/state-audits.tsv (default
 ~/.claude/craftsman), one line per project root: path, last audit, last reminder
 (epoch seconds; 0 = never). CRAFTSMAN_STATE_AUDIT_DAYS sets how old an audit may
 get (default 30); 0 turns the reminder off.
+
+The latest audit event per project goes in state-audit-attempts.json
+under the same lock. Reminders use only the TSV. Older versions only rewrite
+the TSV, so they cannot erase those events, but their hooks can still stamp an
+audit date prematurely.
 
 Every change to the file is one read-modify-write under an exclusive lock on the
 sidecar file state-audits.tsv.lock (see _transact), so concurrent sessions can't
@@ -30,7 +37,7 @@ parse is never updated, so a later version's data for it can't be overwritten
 (see _transact). See _save for the exact order and for what happens to line
 endings.
 
-Every failure is silent: a hook must never break the session.
+Hooks fail silently. The explicit complete command reports success or refusal.
 """
 
 import contextlib
@@ -43,6 +50,7 @@ import time
 
 DAY = 86400
 NUDGE_EVERY = 7 * DAY
+ATTEMPT_WINDOW = DAY
 LOCK_WAIT = 1.0     # seconds a hook may wait for the store lock
 LOCK_POLL = 0.02    # seconds between lock attempts
 
@@ -185,13 +193,15 @@ def _save(rows, extra, lines, changed):
             out.append(row(key))
     out.extend(row(root) for root in sorted(changed) if root not in last and root in rows)
 
-    path = _store()
+    _replace_text(_store(), "".join(text + "\n" for text in out))
+
+
+def _replace_text(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            for text in out:
-                f.write(text + "\n")
+            f.write(text)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -300,15 +310,78 @@ def _transact(change, default=None):
         return result
 
 
-def record(directory, now):
+def complete(directory, now):
     root = project_root(directory)
     if not root:
         return
 
-    def change(rows):
-        rows[root] = [now, rows.get(root, [0, 0])[1]]
+    with _locked() as held:
+        if not held:
+            return
+        try:
+            rows, extra, lines, ambiguous = _load()
+            path = _attempts_path()
+            attempts = _load_attempts(path)
+            attempt = attempts.get(root)
+            audited, nudged = rows.get(root, [0, 0])
+            if not isinstance(attempt, dict) or attempt.get("status") != "started":
+                return False
+            started = attempt.get("at")
+            if type(started) is not int or started <= audited or not 0 <= now - started <= ATTEMPT_WINDOW:
+                return False
+            if root in ambiguous:
+                return
+            rows[root] = [now, nudged]
+            _save(rows, extra, lines, {root})
+        except (OSError, ValueError):
+            return
 
-    _transact(change)
+        # If the second write fails, the new TSV date already consumes this start.
+        try:
+            _save_attempt(path, attempts, root, now, "completed")
+        except OSError:
+            print("Audit recorded, but the completed event could not be saved.", file=sys.stderr)
+        return True
+
+
+def _attempts_path():
+    return os.path.join(os.path.dirname(_store()), "state-audit-attempts.json")
+
+
+def _load_attempts(path):
+    """Read under the store lock, keeping the last corrupt file for recovery."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            attempts = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (ValueError, RecursionError):
+        attempts = None
+    if isinstance(attempts, dict):
+        return attempts
+    os.replace(path, path + ".corrupt")
+    return {}
+
+
+def _save_attempt(path, attempts, root, now, status):
+    attempts[root] = {"status": status, "at": now}
+    _replace_text(path, json.dumps(attempts) + "\n")
+
+
+def note_attempt(directory, now, status):
+    root = project_root(directory)
+    if not root:
+        return
+
+    path = _attempts_path()
+    with _locked() as held:
+        if not held:
+            return
+        try:
+            attempts = _load_attempts(path)
+            _save_attempt(path, attempts, root, now, status)
+        except (OSError, ValueError):
+            pass
 
 
 def due(directory, now):
@@ -355,8 +428,16 @@ def main(argv):
             return 0
         for kind in scan(data if isinstance(data, dict) else {}):
             print(kind)
-    elif cmd == "record" and len(argv) > 2:
-        record(argv[2], now)
+    elif cmd == "complete" and len(argv) == 3:
+        result = complete(argv[2], now)
+        if result:
+            print("Whole-project audit recorded.")
+        elif result is False:
+            print("Audit completion refused: a fresh start for this project is required.", file=sys.stderr)
+        else:
+            print("Audit completion could not be recorded.", file=sys.stderr)
+    elif cmd in ("started", "partial", "failed", "cancelled") and len(argv) == 3:
+        note_attempt(argv[2], now, cmd)
     elif cmd == "due" and len(argv) > 2:
         line = due(argv[2], now)
         if line:

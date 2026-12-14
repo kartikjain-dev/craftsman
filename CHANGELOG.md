@@ -18,6 +18,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   with read-only local commands.
 
 ### Fixed
+- Loading the state-machine audit skill no longer refreshes whole-project audit freshness.
+  The explicit `complete` action updates the existing three-column TSV. Claude follows the
+  skill to establish scope and success before calling it. The Skill hook records a partial
+  attempt when the tool receives a focus in its arguments. Audit events go in a separate
+  file under the same lock. Older plugin hooks can still stamp the shared TSV on skill load.
+  The legacy `record` command is now a no-op. `complete` requires a fresh start for the same
+  project and records a completed event alongside the TSV update.
 - Concurrent sessions could lose each other's state-machine audit dates or both show the same
   weekly reminder: `scripts/state_audit.py` now does each read-modify-write of `state-audits.tsv`
   under an OS file lock (`flock` on macOS/Linux, `msvcrt.locking` on Windows) on a sidecar

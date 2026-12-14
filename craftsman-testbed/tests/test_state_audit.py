@@ -43,9 +43,8 @@ def _module():
 
 
 def _call(mod, op, key, now):
-    if op == "record":
-        mod.record(key, now)
-        return None
+    if op == "complete":
+        return mod.complete(key, now)
     return mod.due(key, now)
 
 
@@ -85,7 +84,7 @@ def _stress(idx, op, iters, barrier, out):
     mod = _module()
     for i in range(iters):
         barrier.wait(HANG)
-        key = f"/stress/{i}/{idx}" if op == "record" else f"/stress/{i}"
+        key = f"/stress/{i}/{idx}" if op == "complete" else f"/stress/{i}"
         out.put((i, idx, _call(mod, op, key, 1_000_000 + i)))
 
 
@@ -175,13 +174,20 @@ class StateAuditTest(unittest.TestCase):
     # different projects
 
     def test_interleaved_records_keep_both_projects(self):
-        self.interleave("record", "/proj/a", "/proj/b", 1000)
+        mod = _module()
+        mod.note_attempt("/proj/a", 999, "started")
+        mod.note_attempt("/proj/b", 999, "started")
+        self.interleave("complete", "/proj/a", "/proj/b", 1000)
         self.assertEqual(self.rows(), {"/proj/a": (1000, 0), "/proj/b": (1000, 0)})
 
     def test_concurrent_records_many_iterations_keep_every_row(self):
         workers, iters = 6, 25
         barrier, out = CTX.Barrier(workers), CTX.Queue()
-        procs = [CTX.Process(target=_stress, args=(i, "record", iters, barrier, out)) for i in range(workers)]
+        mod = _module()
+        for iteration in range(iters):
+            for worker in range(workers):
+                mod.note_attempt(f"/stress/{iteration}/{worker}", 999_999, "started")
+        procs = [CTX.Process(target=_stress, args=(i, "complete", iters, barrier, out)) for i in range(workers)]
         for p in procs:
             p.start()
         for _ in range(workers * iters):
@@ -193,6 +199,13 @@ class StateAuditTest(unittest.TestCase):
         self.assertFalse(missing, f"{len(missing)} rows lost under contention")
 
     # same project
+
+    def test_interleaved_completions_consume_start_once(self):
+        root = "/proj/same"
+        _module().note_attempt(root, 999, "started")
+        results = self.interleave("complete", root, root, 1000)
+        self.assertEqual(results, {"A": True, "B": False})
+        self.assertEqual(self.rows(), {root: (1000, 0)})
 
     def test_interleaved_due_claims_once(self):
         results = self.interleave("due", "/proj/same", "/proj/same", 5_000_000)
@@ -222,15 +235,18 @@ class StateAuditTest(unittest.TestCase):
         before = self.tsv_bytes()
         holder, release = self.start_holder()
         try:
-            for cmd in ("record", "due"):
+            for cmd in ("complete", "due", "started"):
                 out, took = self.cli(cmd, repo)
-                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""), cmd)
+                error = "Audit completion could not be recorded.\n" if cmd == "complete" else ""
+                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", error), cmd)
                 self.assertLess(took, 2.5, f"{cmd} blocked {took:.2f}s")
                 self.assertEqual(self.tsv_bytes(), before, f"{cmd} wrote while the lock was held")
+                self.assertFalse(os.path.exists(os.path.join(self.config, "state-audit-attempts.json")))
         finally:
             release.set()
             holder.join(HANG)
-        out, _ = self.cli("record", repo)  # lock free again: the update lands
+        self.cli("started", repo)
+        out, _ = self.cli("complete", repo)  # lock free again: the update lands
         self.assertEqual(out.returncode, 0)
         self.assertEqual(self.rows()["/other"], (111, 222))
         self.assertGreater(self.rows()[repo][0], 0)
@@ -241,7 +257,8 @@ class StateAuditTest(unittest.TestCase):
         holder.kill()
         holder.join(HANG)
         self.assertTrue(os.path.exists(self.tsv + ".lock"))
-        out, _ = self.cli("record", repo)
+        self.cli("started", repo)
+        out, _ = self.cli("complete", repo)
         self.assertEqual(out.returncode, 0)
         self.assertIn(repo, self.rows(), "record skipped: the dead holder's lock was still in force")
 
@@ -265,7 +282,8 @@ class StateAuditTest(unittest.TestCase):
         out, _ = self.cli("due", repo)  # audited yesterday: nothing to claim, nothing written
         self.assertEqual((out.returncode, out.stdout), (0, ""))
         self.assertEqual(self.tsv_bytes(), before)
-        out, _ = self.cli("record", repo)  # load + rewrite: only this row's audit date moves
+        self.cli("started", repo)
+        out, _ = self.cli("complete", repo)  # load + rewrite: only this row's audit date moves
         self.assertEqual(out.returncode, 0)
         old, new = before.split(b"\n"), self.tsv_bytes().split(b"\n")
         self.assertEqual(len(new), len(old))
@@ -307,7 +325,7 @@ class StateAuditTest(unittest.TestCase):
 
         for fault in (flaky_open, denied_open):
             mod.open = fault  # module global shadows the builtin inside _load
-            for op in ("record", "due"):
+            for op in ("complete", "due"):
                 result = _call(mod, op, "/proj/new", 5_000_000)  # must return, not raise
                 self.assertIsNone(result, f"{op} after {fault.__name__}")
                 self.assertEqual(self.tsv_bytes(), before, f"{op} rewrote the store after {fault.__name__}")
@@ -319,6 +337,8 @@ class StateAuditTest(unittest.TestCase):
         before = self.tsv_bytes()
         mod = _module()
 
+        mod.note_attempt("/proj/new", 4_999_999, "started")
+
         class FailingReplaceOs:
             def __getattr__(self, name):
                 return getattr(os, name)
@@ -328,23 +348,25 @@ class StateAuditTest(unittest.TestCase):
                 raise OSError(errno.EIO, "injected replace error")
 
         mod.os = FailingReplaceOs()
-        for op in ("record", "due"):
+        for op in ("complete", "due"):
             self.assertIsNone(_call(mod, op, "/proj/new", 5_000_000), op)  # returns, no reminder
             self.assertEqual(self.tsv_bytes(), before, op)
-            self.assertEqual(sorted(os.listdir(self.config)), ["state-audits.tsv", "state-audits.tsv.lock"], op)
+            self.assertEqual(sorted(os.listdir(self.config)), ["state-audit-attempts.json", "state-audits.tsv", "state-audits.tsv.lock"], op)
 
     def test_odd_but_valid_integers_still_parse(self):
         huge = "9" * 5000  # above Python 3.11+'s int() digit limit: must only affect its own line
         self.seed(f"/plus\t+1700000000\t0\n/pad\t 1700000000\t0 \n/huge\t{huge}\t0\n/old\t1\t2\n")
         before = self.lines()
         mod = _module()
-        mod.record("/new", 5_000_000)
+        mod.note_attempt("/new", 4_999_999, "started")
+        mod.complete("/new", 5_000_000)
         self.assertEqual(self.lines(), before + ["/new\t5000000\t0"])  # others keep their exact content
-        mod.record("/plus", 5_000_001)
-        mod.record("/pad", 5_000_001)
+        for root in ("/plus", "/pad"):
+            mod.note_attempt(root, 1_700_000_001, "started")
+            mod.complete(root, 1_700_000_002)
         lines = self.lines()
-        self.assertEqual(lines[0], "/plus\t5000001\t0")
-        self.assertEqual(lines[1], "/pad\t5000001\t0")
+        self.assertEqual(lines[0], "/plus\t1700000002\t0")
+        self.assertEqual(lines[1], "/pad\t1700000002\t0")
         self.assertEqual(lines[2:], before[2:] + ["/new\t5000000\t0"])
         self.assertIsNone(mod.due("/plus", 5_000_002))  # read back as a row: audited, no reminder
 
@@ -360,11 +382,13 @@ class StateAuditTest(unittest.TestCase):
         for text in cases:
             self.seed(text)
             before = self.tsv_bytes()
-            mod.record("/r", 5_000_000)
+            mod.note_attempt("/r", 4_999_999, "started")
+            mod.complete("/r", 5_000_000)
             self.assertEqual(self.tsv_bytes(), before, f"record rewrote an ambiguous root: {text!r}")
             self.assertIsNone(mod.due("/r", 9_000_000), f"due reminded an ambiguous root: {text!r}")
             self.assertEqual(self.tsv_bytes(), before, f"due rewrote an ambiguous root: {text!r}")
-            mod.record("/new", 5_000_000)  # other projects still update
+            mod.note_attempt("/new", 4_999_999, "started")
+            mod.complete("/new", 5_000_000)  # other projects still update
             self.assertEqual(self.lines(), before.decode().splitlines() + ["/new\t5000000\t0"], text)
 
     def test_ambiguous_root_gets_no_reminder(self):
@@ -378,7 +402,8 @@ class StateAuditTest(unittest.TestCase):
     def test_root_with_duplicate_parsed_lines_collapses_to_its_last(self):
         self.seed("/r\t1\t2\told\n/a\t1\t2\n/r\t3\t4\tnew\n/z\t3\t4\n")
         mod = _module()
-        mod.record("/r", 5_000_000)
+        mod.note_attempt("/r", 4_999_999, "started")
+        mod.complete("/r", 5_000_000)
         self.assertEqual(self.lines(), ["/a\t1\t2", "/r\t5000000\t4\tnew", "/z\t3\t4"])
 
     def test_undecodable_store_is_left_alone(self):
@@ -387,16 +412,18 @@ class StateAuditTest(unittest.TestCase):
             f.write(b"/a\t1\t2\n/\xff\xfe\t3\t4\n")
         before = self.tsv_bytes()
         repo = self.git_repo("repo")
-        for cmd in ("record", "due"):
+        for cmd in ("complete", "due"):
             out, _ = self.cli(cmd, repo)
-            self.assertEqual((out.returncode, out.stdout), (0, ""), cmd)
+            error = "Audit completion could not be recorded.\n" if cmd == "complete" else ""
+            self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", error), cmd)
             self.assertEqual(self.tsv_bytes(), before, cmd)
 
     def test_unparsed_and_future_lines_survive_record(self):
         repo = self.git_repo("repo")
         kept = ["/a\t1\t2", "/future\t3\t4\tcomplete\tv2", "not a row", "/bad\tsoon\t0", "/short\t7", ""]
         self.seed("\n".join(kept[:3]) + f"\n{repo}\t5\t6\tdone\n" + "\n".join(kept[3:]) + "\n")
-        out, _ = self.cli("record", repo)
+        self.cli("started", repo)
+        out, _ = self.cli("complete", repo)
         self.assertEqual(out.returncode, 0)
         lines = self.lines()
         mine = lines[3].split("\t")  # updated in place, with its extra column
