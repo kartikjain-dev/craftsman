@@ -12,7 +12,7 @@
 </p>
 
 A Claude Code plugin that makes engineering discipline the default: the smallest correct change,
-no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, thirteen
+no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, fifteen
 skills, nine slash commands, and a cross-platform hook system. Agents run on Claude by default,
 with opt-in Fable, other providers behind a gateway, or an export to Codex CLI (see *Models and providers*).
 
@@ -54,7 +54,7 @@ craftsman-plugin/
 ├── .claude-plugin/plugin.json    Plugin manifest
 ├── .mcp.json                     Bundled MCP servers (see MCP servers)
 ├── agents/                       Fifteen agents (see Agents reference)
-├── skills/                       Fourteen skills (see Skills reference)
+├── skills/                       Fifteen skills (see Skills reference)
 ├── commands/
 │   ├── init.md                   /craftsman:init — project scaffolder
 │   ├── orchestrate.md            /craftsman:orchestrate — full pipeline, end to end
@@ -146,7 +146,7 @@ Or from inside a session: `/plugin marketplace add kartikjain-dev/craftsman` the
 `/plugin install craftsman@craftsman`.
 
 Restart Claude Code (or start a new session) after installing. Verify with `claude plugin list`
-and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 13 skill files + 9 command files = 22 under the skills heading, and 4 hook events
+and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 15 skill files + 9 command files = 24 under the skills heading, and 4 hook events
 (SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (roughly 1.2k tokens per session); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
 
 ### Option C — install from a local marketplace checkout
@@ -447,6 +447,7 @@ directly.
 | `workspace-overlays` | At the start of work in any repository, and when setting up personal, team or per-repository instructions. Resolves layered private configuration (framework defaults → personal → workspace/group → repository) from `.craftsman/overlay.{md,json}` files outside the framework; worktrees resolve to their main checkout; sibling repositories stay isolated. Safety and approval settings can only be tightened, and layers containing credentials are excluded. The SessionStart hook lists the applicable files for Claude; `resolve.py codex` wires the same list into Codex. |
 | `graphify-recurring-bugs` | During bug investigation **only when** `graphify-out/graph.json` exists; complete no-op otherwise. See next section. |
 | `github-repo-scout` | When asked for the GitHub repo of the day/week/month, trending or top-starred repos, "is there a repo for X", or whether a repo is maintained. Bundled `scripts/scout.py` (stdlib Python, read-only): reads GitHub Trending, searches by relevance or stars, and vets candidates (not archived/fork, licensed, pushed within a year, adoption, verified org, star-spike flags). Heuristic, not a security audit. |
+| `open-source-launch` | Launch and adoption audits, GitHub Pages and documentation readiness, reproducible evidence, directory submissions and genuine community growth. Public settings, deployment and posting require scoped owner approval. |
 | `instagram-research` | When asked to summarize an Instagram Reel link or a named Saved collection. Uses OpenCLI for signed-in collections and yt-dlp with local Whisper for Reel audio. Reports whether each summary comes from the caption, speech, or visuals. |
 | `youtube-research` | When asked to summarize a YouTube video, Short, or playlist. Reads available captions, falls back to local Whisper when needed, and includes timestamps when available. |
 | `implicit-state-machines` | When asked to find or audit state machines or lifecycles, and when a review or bug touches a status/state column, lifecycle enum or busy flag. Sweeps database constraints, domain enums, back-end jobs, client busy/optimistic flags, on-device storage and leftover files (with a `busy_flags.py` helper); traces every writer to `file:line`; flags **stuck**, **dead**, **unguarded**, **stale** and **racy** states. Read-only. Run it with `/craftsman:state-machines [area]`. |
