@@ -1,0 +1,10 @@
+543b036 kartikjain-dev
+Generate Codex skills and report local drift
+
+Keep Craftsman skills canonical and make cross-profile drift and idle
+resource use observable before the owner approves any rollout.
+
+US-199 slice B.
+
+Herder-Session: 01M9RXFZDR3DGMA06FV6TX6WXG
+---
