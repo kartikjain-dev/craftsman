@@ -784,8 +784,18 @@ def revoked_locally(records, today):
     return out
 
 
-def user_policy_path():
-    return os.path.join(os.path.expanduser("~"), ".claude", "craftsman-memory", "integration-policy.yaml")
+def user_policy_paths():
+    """The user-level policy file under $HOME and under Python's home (they
+    differ on Windows, where expanduser reads USERPROFILE but the bash
+    fallback reads $HOME). Both are read, so the strictest still wins."""
+    homes = [os.environ.get("HOME", ""), os.path.expanduser("~")]
+    out = []
+    for h in homes:
+        if h:
+            p = os.path.join(h, ".claude", "craftsman-memory", "integration-policy.yaml")
+            if os.path.normcase(os.path.abspath(p)) not in [os.path.normcase(os.path.abspath(x)) for x in out]:
+                out.append(p)
+    return out
 
 
 def mode_in(text):
@@ -825,7 +835,7 @@ def policy_mode(root, ref=None):
     if env:
         sources.append(("CRAFTSMAN_DEPENDENCY_GUARD", env))
     rel = os.path.join(".craftsman", "integration-policy.yaml")
-    candidates = [(user_policy_path(), _read(user_policy_path())), (os.path.join(root, rel), _read(os.path.join(root, rel)))]
+    candidates = [(u, _read(u)) for u in user_policy_paths()] + [(os.path.join(root, rel), _read(os.path.join(root, rel)))]
     if ref:
         candidates.append(("%s:%s" % (ref, rel), show_at(root, ref, ".craftsman/integration-policy.yaml")))
     for src, text in candidates:

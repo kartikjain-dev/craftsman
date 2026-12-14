@@ -6,6 +6,7 @@
 # No network, no installs; mutants live in a temp dir and are deleted after.
 
 set -uo pipefail
+export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN="$(cd "$HERE/../../craftsman-plugin" && pwd)"
 PASS=0; FAIL=0

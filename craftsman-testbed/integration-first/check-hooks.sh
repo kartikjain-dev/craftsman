@@ -6,6 +6,9 @@
 # Exit 0 = all pass, 1 = any fail. Prints PASS:/FAIL: lines like run-checks.sh.
 
 set -uo pipefail
+# The helpers below print reasons with non-ASCII text; a Windows console code
+# page would make Python fail to print them.
+export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 HOOKS="$(cd "$HERE/../../craftsman-plugin/hooks" && pwd)"
@@ -244,14 +247,16 @@ case "$(printf '%s' "$out" | field reason)" in *"No base branch"*) ok "policy: d
 rm -rf "$NOREMOTE"
 
 # ===== Fail closed when the guard itself can't run ============================
-NOPY="$(mktemp -d)"; for t in bash sh grep sed head cat dirname printf; do p="$(command -v "$t")" && ln -s "$p" "$NOPY/$t"; done
+# Simulated by python3/python stubs that fail, first on PATH (like a broken
+# Windows Store alias); the real shell tools stay reachable on every platform.
+NOPY="$(mktemp -d)"; for t in python3 python; do printf '#!/bin/sh\nexit 1\n' > "$NOPY/$t"; chmod +x "$NOPY/$t"; done
 err="$(mktemp)"
-out="$(cd "$PROJ" && json_bash 'npm i express' | env -i PATH="$NOPY" HOME="$HOME" "$NOPY/bash" "$GUARD" 2>"$err")"
+out="$(cd "$PROJ" && json_bash 'npm i express' | PATH="$NOPY:$PATH" bash "$GUARD" 2>"$err")"
 case "$out" in *'"permissionDecision":"deny"'*python3*) ok "MANDATORY no python: an install fails closed in the default warn mode" ;; *) fail "no python: install — got: $out" ;; esac
 grep -q "no working python" "$err" && ok "no python: says so on stderr" || fail "no python: stderr — got: $(cat "$err")"
-out="$(cd "$PROJ" && json_write package.json '{}' | env -i PATH="$NOPY" HOME="$HOME" "$NOPY/bash" "$GUARD" 2>/dev/null)"
+out="$(cd "$PROJ" && json_write package.json '{}' | PATH="$NOPY:$PATH" bash "$GUARD" 2>/dev/null)"
 case "$out" in *'"permissionDecision":"deny"'*) ok "MANDATORY no python: a manifest write fails closed" ;; *) fail "no python: manifest — got: $out" ;; esac
-out="$(cd "$PROJ" && json_bash 'git add -A' | env -i PATH="$NOPY" HOME="$HOME" "$NOPY/bash" "$GUARD" 2>/dev/null)"
+out="$(cd "$PROJ" && json_bash 'git add -A' | PATH="$NOPY:$PATH" bash "$GUARD" 2>/dev/null)"
 [ -z "$out" ] && ok "no python: an ordinary command still runs" || fail "no python: git add — got: $out"
 rm -rf "$NOPY" "$err"
 NOHELPER="$(mktemp -d)"; mkdir -p "$NOHELPER/hooks"; cp "$GUARD" "$NOHELPER/hooks/"
