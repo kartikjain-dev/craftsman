@@ -10,7 +10,12 @@ import sys
 MANIFEST = "manifest.json"
 SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]{1,60})?")
-DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+UNSUPPORTED_FILESYSTEM = "requires POSIX filesystem safeguards (macOS or Linux)"
+
+
+def require_safe_filesystem():
+    if os.name != "posix":
+        raise ValueError(UNSUPPORTED_FILESYSTEM)
 
 
 def version(value):
@@ -137,16 +142,17 @@ def guard_output(target, root):
 def open_output(target):
     # Walk from the filesystem root using directory descriptors. Never follow a
     # symlink a concurrent writer introduces, and never create parent directories.
-    fd = os.open(target.anchor, DIR_FLAGS)
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(target.anchor, dir_flags)
     try:
         for index, name in enumerate(target.parts[1:], 2):
             try:
-                child = os.open(name, DIR_FLAGS, dir_fd=fd)
+                child = os.open(name, dir_flags, dir_fd=fd)
             except FileNotFoundError:
                 if index != len(target.parts):
                     raise ValueError("output parent directory must exist") from None
                 os.mkdir(name, dir_fd=fd)
-                child = os.open(name, DIR_FLAGS, dir_fd=fd)
+                child = os.open(name, dir_flags, dir_fd=fd)
             os.close(fd)
             fd = child
         return fd
@@ -160,7 +166,8 @@ def write_payload(fd, parts, contents, directories, mode=0o644):
         key = parts[:index]
         if key not in directories:
             os.mkdir(name, dir_fd=fd)
-            directories[key] = os.open(name, DIR_FLAGS, dir_fd=fd)
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            directories[key] = os.open(name, flags, dir_fd=fd)
         fd = directories[key]
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     with os.fdopen(os.open(parts[-1], flags, mode, dir_fd=fd), "wb") as stream:
@@ -214,6 +221,7 @@ def build(root, output):
 
 if __name__ == "__main__":
     try:
+        require_safe_filesystem()
         mode, root, target = sys.argv[1:]
         root, target = Path(root), Path(target)
         if mode == "check":

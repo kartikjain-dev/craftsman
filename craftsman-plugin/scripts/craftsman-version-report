@@ -12,8 +12,9 @@ except ModuleNotFoundError:
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from craftsman_distribution import (drift, file_bytes, plugin_version,
-                                     read_distribution_version, skill_files, version)
+from craftsman_distribution import (UNSUPPORTED_FILESYSTEM, drift, file_bytes,
+                                     plugin_version, read_distribution_version,
+                                     skill_files, version)
 
 PLUGIN = Path(__file__).resolve().parents[1]
 KEY = "craftsman@craftsman"
@@ -136,6 +137,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if os.name != "posix":
+        sys.exit(f"craftsman-version-report: {UNSUPPORTED_FILESYSTEM}")
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, TypeError):

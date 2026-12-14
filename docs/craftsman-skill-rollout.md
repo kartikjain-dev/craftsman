@@ -9,7 +9,9 @@ directory if copying a portable payload to another machine.
 Run these commands from the repository root. The version report uses Python
 3.11 or newer for TOML parsing. The live resource report uses macOS
 `sandbox-exec` to constrain the Herder CLI to loopback and deny its file writes.
-Both reports use local inputs. An offline idle fixture can supply
+Both reports use local inputs. Distribution builds, drift checks and the version
+report require POSIX filesystem safeguards. On Windows they report the missing
+safeguards and exit before inspecting or writing the target. An offline idle fixture can supply
 `sessions.json`, `ps.txt`, and optionally `herder.db` through `--snapshot`.
 
 ## Stages and approval
