@@ -136,7 +136,12 @@ if pybin=$(pick_python); then
     printf '%s\n' "$audit_out"
     fail "state_audit: concurrency and compatibility tests"
   fi
-  if audit_out=$("$pybin" "$TESTBED/tests/test_state_audit_completion.py" 2>&1); then
+  # Native Windows Python can resolve System32's WSL launcher ahead of Git Bash.
+  audit_bash="$BASH"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) audit_bash="$(cygpath -aw "$BASH")" ;;
+  esac
+  if audit_out=$(CRAFTSMAN_TEST_BASH="$audit_bash" "$pybin" "$TESTBED/tests/test_state_audit_completion.py" 2>&1); then
     ok "state_audit: completion and reminder tests"
   else
     printf '%s\n' "$audit_out"

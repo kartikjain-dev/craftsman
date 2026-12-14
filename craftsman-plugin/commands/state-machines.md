@@ -7,7 +7,8 @@ The user wants the implicit state machines in this codebase mapped and audited.
 
 Focus: $ARGUMENTS (if empty, cover the whole project).
 
-Apply the `implicit-state-machines` skill (load it with the Skill tool) and follow it end to end:
+Load the `implicit-state-machines` skill with the Skill tool. For a focused audit, pass the
+focus in the tool's `args` field so the hook records it as partial. Follow the skill end to end:
 
 1. Find candidates across every layer — database, domain types, server/back end, client/UI,
    on-device storage and the filesystem.
@@ -17,8 +18,10 @@ Apply the `implicit-state-machines` skill (load it with the Skill tool) and foll
    recovery on every path, monotonicity, unguarded writes, crash mid-transition, concurrency and
    lifetime.
 4. Report in the skill's output format: the catalogue, then the findings, each traced to code.
-5. Follow the skill's audit outcome step once. Any non-empty focus makes this a scoped run.
-   Record `complete` only after a successful whole-project audit with an empty focus.
+5. Follow the skill's audit outcome step once, using its Python fallback and the absolute Git
+   root you audited. Any non-empty focus makes this a scoped run. Record `complete` only after
+   a successful whole-project audit with an empty focus. If Bash is unavailable, skip the
+   outcome step and use the skill's manual fallback instructions.
 
 Keep project code, migrations and data read-only. If a finding needs fixing, say so and offer to
 hand it to the `debugger` or `coder` agent. Close with Status and Caveats (`caveats-and-status`),
