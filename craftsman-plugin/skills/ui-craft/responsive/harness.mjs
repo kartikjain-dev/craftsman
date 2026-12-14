@@ -7,8 +7,9 @@
 // results and optional visual-regression diffs.
 //
 // Playwright and axe-core are NOT bundled. They are resolved from the project
-// under test (its node_modules), then from CRAFTSMAN_PLAYWRIGHT_DIR. See
-// README.md next to this file.
+// under test (its node_modules), then from CRAFTSMAN_PLAYWRIGHT_DIR, then from
+// the default tool directory ~/.cache/craftsman-responsive-tools. See README.md
+// next to this file.
 //
 // Advisory by default: findings never change the exit status unless --strict
 // is passed. Exit codes: 0 ok/advisory, 1 strict failure, 2 usage/config error.
@@ -29,6 +30,9 @@ const HEIGHT_FOR_WIDTH = {
 };
 const WIDE_PURPOSES = new Set(['dashboard', 'catalog', 'workspace', 'data']);
 const MEASURE_PURPOSES = new Set(['reading', 'form', 'landing']);
+
+// Shared tool directory used when neither the project nor CRAFTSMAN_PLAYWRIGHT_DIR provides Playwright.
+export const DEFAULT_TOOL_DIR = path.join(os.homedir(), '.cache', 'craftsman-responsive-tools');
 
 export const SUITES = {
   smoke: {
@@ -546,10 +550,10 @@ async function main() {
     return 0;
   }
 
-  const searchDirs = [opts.project, configDir, process.cwd(), process.env.CRAFTSMAN_PLAYWRIGHT_DIR];
+  const searchDirs = [opts.project, configDir, process.cwd(), process.env.CRAFTSMAN_PLAYWRIGHT_DIR, DEFAULT_TOOL_DIR];
   const pw = resolveModule('playwright', searchDirs) ?? resolveModule('playwright-core', searchDirs);
   if (!pw) {
-    process.stderr.write('Playwright not found. Install it in the project under test (npm i -D playwright) or set CRAFTSMAN_PLAYWRIGHT_DIR to a directory whose node_modules has playwright or playwright-core.\n');
+    process.stderr.write(`Playwright not found. Install it in the project under test (npm i -D playwright), install playwright-core in ${DEFAULT_TOOL_DIR}, or set CRAFTSMAN_PLAYWRIGHT_DIR to a directory whose node_modules has playwright or playwright-core.\n`);
     return 2;
   }
   const axe = resolveModule('axe-core', searchDirs);
