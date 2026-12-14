@@ -10,12 +10,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
-- Nine isolated worker profile templates with task-specific tool and skill allowlists,
-  a dry-run renderer, and fail-closed validation checks (US-199).
 - Generate a versioned Codex distribution from canonical Craftsman skills and agents,
   and check installed skill drift without modifying the target.
-- Report cross-profile Craftsman versions and Herder idle sessions and resources
-  with read-only local commands.
+- Report installed Craftsman versions and skill drift with a read-only local command.
 
 ### Fixed
 - Loading the state-machine audit skill no longer refreshes whole-project audit freshness.
