@@ -9,6 +9,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Added
+- Nine isolated worker profile templates with task-specific tool and skill allowlists,
+  a dry-run renderer, and fail-closed validation checks (US-199).
+
 ## [0.14.0] - 2026-12-08
 
 ### Added

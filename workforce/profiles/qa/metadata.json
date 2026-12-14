@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "model": "claude-sonnet-5-5",
+  "effort": "medium",
+  "first_request_context_budget": 28000,
+  "machine": "mac-for-flutter-web",
+  "escalation": "infra-for-flakes",
+  "on_demand_tools": [
+    "playwright"
+  ]
+}

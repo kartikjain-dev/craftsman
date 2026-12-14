@@ -125,6 +125,18 @@ done
 [[ $EMPTY_FAIL -eq 0 ]] && ok "new-empty: no stack markers present (correct for empty project)"
 
 # ---------------------------------------------------------------------------
+# Worker profile schema, renderer and fail-closed regression checks.
+if pybin=$(pick_python); then
+  if "$pybin" -B "$TESTBED/../workforce/test_render_profile.py"; then
+    ok "workforce: profile and adversarial checks"
+  else
+    fail "workforce: profile and adversarial checks"
+  fi
+else
+  fail "workforce: Python is required to verify profiles"
+fi
+
+# ---------------------------------------------------------------------------
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed."
 [[ $FAIL -eq 0 ]]

@@ -1,0 +1,10 @@
+{
+  "allowlist": {
+    "brew": {
+      "scope": "board-read"
+    },
+    "herder": {
+      "scope": "session-scoped"
+    }
+  }
+}

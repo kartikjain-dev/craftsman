@@ -1,0 +1,10 @@
+{
+  "allowlist": {
+    "brew": {
+      "scope": "worker-scoped"
+    },
+    "herder": {
+      "scope": "session-scoped"
+    }
+  }
+}
