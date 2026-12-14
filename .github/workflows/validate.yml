@@ -197,6 +197,18 @@ jobs:
           done
           echo "OK: hook scripts are syntactically valid bash."
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install Playwright and axe-core for the responsive harness tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null
+          npm i --no-audit --no-fund playwright@1.66.0 axe-core@4.14.1
+          npx playwright install --with-deps chromium
+          echo "CRAFTSMAN_PLAYWRIGHT_DIR=$RUNNER_TEMP/pw" >> "$GITHUB_ENV"
+
       - name: Run testbed fixture checks
         run: bash craftsman-testbed/run-checks.sh
 

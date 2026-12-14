@@ -109,9 +109,21 @@ variants (ghost/text buttons) have no fill to darken, so they need their own hov
 rather than inheriting the filled variant's.
 
 ### Responsive and adaptive layout
-- No hardcoded screen dimensions.
+
+The full rules are in [responsive/STANDARD.md](responsive/STANDARD.md) (versioned). Read it
+before any layout work. The parts that cause most defects:
+
+- **Decide the page's purpose first.** Reading pages and focused forms keep a capped measure
+  (45–75 characters) and turn extra width into margin. Catalogs, dashboards and workspaces use
+  the available width: more columns, panes or rails, never a fixed desktop box centred on a 4K
+  screen. Full width is a decision per page, not a default.
+- No hardcoded screen dimensions, and no fixed `width`/`max-width` in px on a wide page's main
+  container. Use fluid gutters (`clamp()`), `minmax(min(100%, …), 1fr)` grids, and a min/max
+  size for every component.
 - Use the framework's adaptive primitive: `WindowSizeClass` (Compose), `LayoutBuilder`/
-  `MediaQuery` (Flutter), CSS grid/flexbox with breakpoints (web), size classes (SwiftUI).
+  `MediaQuery` (Flutter), CSS grid/flexbox with container queries (web), size classes (SwiftUI).
+- Zooming a browser out behaves like a wider screen. "Huge empty margins at 67% zoom" is the
+  same bug as "wasted space on an ultrawide monitor".
 
 **Measure the slot, not the window.** Breakpoint logic must be fed the width of the container
 the component actually occupies, never the viewport's. The two diverge as soon as anything caps
@@ -286,6 +298,12 @@ included:
 
 - Load the page at a desktop width and again under mobile emulation with CPU throttling.
 - Take a screenshot at each, and check hover, focus and pressed states on what you changed.
+- For layout changes, run the responsive harness ([responsive/README.md](responsive/README.md)):
+  the smoke suite for every change, the extended suite before a release. It covers 14 widths
+  from 320 to 5120px, zoom from 50 to 400%, light and dark themes, 200% text, landscape, empty,
+  loading and error states, keyboard focus and axe-core. Results are advisory unless the owner
+  has approved a blocking gate. Name the zoom method in any claim about zoom, because the harness
+  simulates browser zoom and cannot drive the real thing.
 - Measure startup when the change touches loading (see below).
 - Read the console for errors and layout overflow warnings.
 

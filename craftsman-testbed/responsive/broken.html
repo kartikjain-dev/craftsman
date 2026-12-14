@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Broken layout</title>
+<style>body{margin:0;font:16px/1.5 system-ui,sans-serif}.toolbar{width:900px;display:flex;gap:4px}
+.tiny{width:16px;height:16px;padding:0;border:0;background:#ccc}button:focus{outline:none}
+.wide{white-space:nowrap}.stack{position:relative;height:40px}.panel{width:120px;overflow:auto;white-space:nowrap}.stack a{position:absolute;left:0;top:0;padding:8px}</style></head>
+<body><main><div class="toolbar"><button class="tiny" aria-label="one">1</button><button class="tiny" aria-label="two">2</button><button>Save changes</button></div>
+<p class="wide">This paragraph refuses to wrap and is long enough that it runs past the right edge of any phone-sized viewport in the matrix.</p>
+<div class="stack"><a href="#a">First link</a><a href="#b">Second link</a></div><nav class="panel"><a href="#c">A navigation label far too long for its panel</a></nav></main></body></html>

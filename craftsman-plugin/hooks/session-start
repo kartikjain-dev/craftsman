@@ -43,6 +43,13 @@ for pybin in python3 python; do
         if [ -n "$audit_note" ]; then
             reminder="${reminder}"$'\n\n'"${audit_note}"
         fi
+        # Private layered workspace configuration (skills/workspace-overlays):
+        # only the list of overlay files is injected, never their contents, and
+        # nothing at all when no overlay applies to this repository.
+        overlay_note="$("$pybin" -B "${PLUGIN_ROOT}/skills/workspace-overlays/scripts/resolve.py" index "${cwd:-$PWD}" 2>/dev/null || true)"
+        if [ -n "$overlay_note" ]; then
+            reminder="${reminder}"$'\n\n'"${overlay_note}"
+        fi
         break
     fi
 done
