@@ -67,3 +67,8 @@ sandbox unless it can edit files) and each skill is copied to `~/.agents/skills/
 
 The model names in the presets are a snapshot. If the user names newer models, pass them with
 `--deep` / `--balanced` / `--fast` rather than arguing for the preset.
+
+
+For an isolated build, run `craftsman-export codex --out <empty-directory>`.
+Run `craftsman-export codex --check <directory>` to inspect skill drift and
+the distribution version. Both modes are separate from the install procedure above.
