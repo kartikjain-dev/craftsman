@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/kartikjain-dev/craftsman/main/craftsman-logo.png" alt="craftsman" width="240">
+  <img src="https://raw.githubusercontent.com/kartikjain-dev/craftsman/main/craftsman-icon.svg" alt="craftsman" width="240">
 </p>
 
 # craftsman
