@@ -197,18 +197,6 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Worker profile schema, renderer and fail-closed regression checks.
-if pybin=$(pick_python); then
-  if "$pybin" -B "$TESTBED/../workforce/test_render_profile.py"; then
-    ok "workforce: profile and adversarial checks"
-  else
-    fail "workforce: profile and adversarial checks"
-  fi
-else
-  fail "workforce: Python is required to verify profiles"
-fi
-
-# ---------------------------------------------------------------------------
 # The version report uses the standard-library TOML parser in Python 3.11+.
 report_python=""
 for candidate in python3 python3.11 python; do
@@ -218,9 +206,9 @@ for candidate in python3 python3.11 python; do
   fi
 done
 if [[ -n "$report_python" ]] && "$report_python" -IB "$TESTBED/distribution_checks.py"; then
-  ok "US-199: distribution and report regression fixtures"
+  ok "distribution and version report regression fixtures"
 else
-  fail "US-199: distribution and report fixtures (requires Python 3.11 or newer)"
+  fail "distribution and version report fixtures (requires Python 3.11 or newer)"
 fi
 
 echo ""

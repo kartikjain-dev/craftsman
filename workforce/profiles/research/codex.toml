@@ -1,8 +1,0 @@
-[profiles.research]
-model_reasoning_effort = "medium"
-sandbox_mode = "read-only"
-approval_policy = "never"
-web_search = "disabled"
-
-[profiles.research.shell_environment_policy]
-inherit = "none"

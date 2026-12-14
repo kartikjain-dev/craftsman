@@ -1,7 +1,0 @@
-{
-  "allowlist": {
-    "herder": {
-      "scope": "session-scoped"
-    }
-  }
-}

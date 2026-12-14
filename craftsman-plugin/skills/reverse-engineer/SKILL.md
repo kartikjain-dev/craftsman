@@ -22,8 +22,9 @@ credentials, and never enter credentials to get further — ask the user to sign
 
 ## Process
 
-1. **State the question.** One sentence: what must be known, and for what ("which endpoint returns
-   portfolio positions, so WealthBrew can call it"). Stop collecting once it is answered.
+1. **State the question.** Specify what you need to know and why in one sentence, such as
+   "Which endpoint returns in-stock items for the catalog view?" Stop collecting once you have
+   the answer.
 2. **Take the cheapest source first**, in this order, and stop at the first one that answers it:
    1. Code and docs already here: the repo, vendored SDKs, generated clients, `graphify` if
       `graphify-out/graph.json` exists, KNOWN_ISSUES.md.
@@ -92,7 +93,7 @@ Question: <one sentence>
 Findings
 | # | Claim | Grade | Evidence |
 |---|-------|-------|----------|
-| 1 | GET /api/v2/positions returns open positions, paged by `cursor` | observed | captured request #3, response 200 |
+| 1 | GET /api/v2/inventory returns in-stock items, paged by `cursor` | observed | captured request #3, response 200 |
 | 2 | `cursor` expires after ~15 min | inferred | 401 on a 20-min-old cursor (#7); fresh one works |
 | 3 | Rate limit is per account | guessed | check: two accounts in parallel |
 
