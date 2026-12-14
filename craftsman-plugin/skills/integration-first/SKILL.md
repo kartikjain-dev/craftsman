@@ -250,7 +250,7 @@ them — protect the branch. **Before any approved execution, confirm the sandbo
 (`/craftsman:doctor`); if it isn't verified, stop and report BLOCKED.** Never work around the guard
 — if it blocks, report it.
 
-## Optional: Nook / issue tracker
+## Optional: issue tracker
 
 If the project uses a board or tracker with a connector, an L2 report may be proposed as a
 **Backlog** evaluation story with the report linked. Never promote it, never create duplicates,
