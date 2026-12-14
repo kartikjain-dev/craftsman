@@ -44,6 +44,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   (synthetic-canary adversarial fixtures included) and `negative-controls.sh`, which requires eight
   deliberately broken guards to be caught; all run from `run-checks.sh`. `model-runs/` holds the
   sandboxed harness for headless scenario runs.
+- Nine isolated worker profile templates with task-specific tool and skill allowlists,
+  a dry-run renderer, and fail-closed validation checks (US-199).
+- Generate a versioned Codex distribution from canonical Craftsman skills and agents,
+  and check installed skill drift without modifying the target.
+- Report cross-profile Craftsman versions and Herder idle sessions and resources
+  with read-only local commands.
 
 ### Changed
 - `smallest-change-first` step 5 hands a missing capability to `integration-first` instead of
@@ -69,6 +75,35 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - The prompt router lost the feature nudge whenever an earlier shape matched first ("implement X
   with tests" got only the testing nudge). The discovery line now rides along with any match on a
   build, add or integrate request.
+- Concurrent sessions could lose each other's state-machine audit dates or both show the same
+  weekly reminder: `scripts/state_audit.py` now does each read-modify-write of `state-audits.tsv`
+  under an OS file lock (`flock` on macOS/Linux, `msvcrt.locking` on Windows) on a sidecar
+  `state-audits.tsv.lock`. A hook waits at most about a second for the lock; if it can't get it,
+  it skips that one update (an audit date or a reminder) instead of blocking the session. The
+  second bounds only the lock wait, not creating the directory, opening the lock file or reading
+  and writing the TSV on a stalled filesystem. The TSV format and location are unchanged.
+  Regression tests in `craftsman-testbed/tests/` run from `run-checks.sh`.
+- A file that existed but couldn't be read in full (an I/O error, a permission error, invalid
+  UTF-8) was treated as empty or partial and then saved, dropping other projects' rows. The update
+  is now skipped and the file left as it is. The same goes for a rewrite that fails: the
+  original file stays and the temp file is removed.
+- A rewrite used to re-sort the file, normalise every row and drop any line that wasn't exactly
+  three columns. Now it changes only the updated project's line, in place. Every other line keeps
+  its content and order, including lines it can't parse and columns after the third. An updated
+  project always ends up with exactly one line, at the position of its last line, and its earlier
+  duplicates are removed. A project with any line that doesn't parse (malformed, or a later
+  version's format) is never rewritten. It gets no reminder and its audit date isn't recorded
+  until the line is fixed or removed, and a later version's data for it is never overwritten.
+  A new project goes at the end. Line endings are rewritten as the platform's native ones. Each
+  row is still parsed with `int()`, so `+1700000000` or a space-padded number reads as before,
+  and one odd field affects only its own line.
+
+### Upgrade note
+- The lock only protects writers that take it. Versions up to and including 0.14.0 rewrite
+  `state-audits.tsv` without it, so the no-lost-rows guarantee holds only once every account or
+  install sharing one `~/.claude/craftsman` (or `CRAFTSMAN_CONFIG_DIR`) runs this version. Upgrade
+  them together; until then an older version can still overwrite a newer one's rows, and it still
+  drops lines it doesn't recognise.
 
 ## [0.14.0] - 2026-12-08
 

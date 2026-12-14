@@ -239,7 +239,14 @@ Hooks keep this checked without being asked:
   a git project's last audit is older than `CRAFTSMAN_STATE_AUDIT_DAYS` (default 30), the session
   start adds a line asking Claude to offer `/craftsman:state-machines`. It never runs the audit unasked,
   and the reminder comes at most once a week per project. Set `CRAFTSMAN_STATE_AUDIT_DAYS=0` to turn it
-  off.
+  off. Concurrent sessions take turns through `state-audits.tsv.lock` beside it; a hook waits at most
+  about a second for its turn and otherwise skips that one update. That second bounds only the wait for
+  the lock, not reading or writing the file on a stalled disk. Only versions after 0.14.0 take the lock:
+  if several accounts or installs share one `~/.claude/craftsman`, upgrade them all together, or an older
+  one can still overwrite a newer one's rows. An update rewrites only that project's line, in place;
+  every other line keeps its content and position, including lines it doesn't recognise. A project
+  with a line it doesn't recognise gets no reminder and is never rewritten until that line is fixed or
+  removed.
 
 ### `/craftsman:discover <vague idea>`
 

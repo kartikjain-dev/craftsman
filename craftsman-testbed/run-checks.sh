@@ -170,6 +170,48 @@ fi
 rm -f "$NC_LOG"
 
 # ---------------------------------------------------------------------------
+# scripts/state_audit.py
+# Proves: concurrent hooks keep every project's audit row, claim a reminder
+# once, and give up on a held lock within the bound (temp dirs only)
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if audit_out=$("$pybin" "$TESTBED/tests/test_state_audit.py" 2>&1); then
+    ok "state_audit: concurrency and compatibility tests"
+  else
+    printf '%s\n' "$audit_out"
+    fail "state_audit: concurrency and compatibility tests"
+  fi
+else
+  fail "state_audit: no working python3/python found"
+fi
+
+# ---------------------------------------------------------------------------
+# Worker profile schema, renderer and fail-closed regression checks.
+if pybin=$(pick_python); then
+  if "$pybin" -B "$TESTBED/../workforce/test_render_profile.py"; then
+    ok "workforce: profile and adversarial checks"
+  else
+    fail "workforce: profile and adversarial checks"
+  fi
+else
+  fail "workforce: Python is required to verify profiles"
+fi
+
+# ---------------------------------------------------------------------------
+# The version report uses the standard-library TOML parser in Python 3.11+.
+report_python=""
+for candidate in python3 python3.11 python; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -IB -c 'import tomllib' 2>/dev/null; then
+    report_python="$candidate"
+    break
+  fi
+done
+if [[ -n "$report_python" ]] && "$report_python" -IB "$TESTBED/distribution_checks.py"; then
+  ok "US-199: distribution and report regression fixtures"
+else
+  fail "US-199: distribution and report fixtures (requires Python 3.11 or newer)"
+fi
+
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed."
 [[ $FAIL -eq 0 ]]

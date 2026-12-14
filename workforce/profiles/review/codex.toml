@@ -1,0 +1,8 @@
+[profiles.review]
+model_reasoning_effort = "high"
+sandbox_mode = "read-only"
+approval_policy = "never"
+web_search = "disabled"
+
+[profiles.review.shell_environment_policy]
+inherit = "none"

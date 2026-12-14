@@ -1,0 +1,14 @@
+{
+  "allowlist": {
+    "brew": {
+      "scope": "worker-scoped"
+    },
+    "herder": {
+      "scope": "session-scoped"
+    },
+    "chrome-devtools": {
+      "scope": "isolated-browser",
+      "version": "1.16.0"
+    }
+  }
+}
