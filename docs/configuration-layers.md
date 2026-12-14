@@ -1,3 +1,7 @@
+---
+title: Configuration layers
+---
+
 # Configuration layers, discovery and precedence
 
 craftsman is a generic framework. It must work for a developer who has never configured

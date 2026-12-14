@@ -1,3 +1,7 @@
+---
+title: Capability inventory
+---
+
 # Capability inventory
 
 Where each generic engineering capability lives in craftsman, and what is still missing.

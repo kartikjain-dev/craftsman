@@ -50,4 +50,4 @@ Claims about recurring-bug recall or pipeline gating are described in
 [the use cases](./use-cases.html) as intended behavior, not as measured results, until there's a
 real example to point to.
 
-For controlled comparisons, see the [benchmark protocol](./benchmark-protocol.md).
+For controlled comparisons, see the [benchmark protocol](./benchmark-protocol.html).
