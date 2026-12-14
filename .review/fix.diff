@@ -1,0 +1,538 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d7b0641..b5f78a1 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
+   Only explicit completion of a successful whole-project audit updates the existing three-column
+   TSV. Starts, scoped or partial outcomes, failures, and reported cancellations go in a separate
+   file under the same lock. Older plugin hooks can still stamp the shared TSV on skill load.
++  The legacy `record` command is now a no-op. `complete` requires a fresh start for the same
++  project and records a completed event alongside the TSV update.
+ - Concurrent sessions could lose each other's state-machine audit dates or both show the same
+   weekly reminder: `scripts/state_audit.py` now does each read-modify-write of `state-audits.tsv`
+   under an OS file lock (`flock` on macOS/Linux, `msvcrt.locking` on Windows) on a sidecar
+diff --git a/craftsman-plugin/README.md b/craftsman-plugin/README.md
+index 564a737..7b89666 100644
+--- a/craftsman-plugin/README.md
++++ b/craftsman-plugin/README.md
+@@ -248,17 +248,23 @@ Hooks keep this checked without being asked:
+   removed.
+ 
+ The audit workflow explicitly runs `state_audit.py complete` after a successful whole-project
+-audit. Starts, partial or focused results, failures, and reported cancellations go in
+-`state-audit-attempts.json` beside the TSV, with the latest non-completion event per project.
+-The reminder reads only the TSV. An abrupt cancellation may leave a start event. Older versions
+-ignore the JSON file, but their skill hooks still stamp the shared TSV on load. The TSV cannot
+-distinguish an old premature stamp from a completed audit.
+-
+-If the completion step could not run, the reminder can recur. After verifying a successful
+-whole-project audit, record it manually with
+-`python3 "/path/to/craftsman-plugin/scripts/state_audit.py" complete "/path/to/project"` using the
+-same `CRAFTSMAN_CONFIG_DIR` as the audit if set. The helper confirms storage with
+-`Whole-project audit recorded.`
++audit. The latest event per project goes in `state-audit-attempts.json` beside the TSV,
++including completion. The reminder reads only the TSV. An abrupt cancellation may leave a
++start event. Older versions ignore the JSON file, but their skill hooks still stamp the shared
++TSV on load. The TSV cannot distinguish an old premature stamp from a completed audit.
++
++Completion requires the latest event for the project to be a start within 24 hours and newer
++than the last completion. A partial, failed, or cancelled outcome requires a new start.
++If the outcome step could not run, the reminder can recur. After verifying a successful
++whole-project audit, use a working Python 3 interpreter (`python3` or `python`) in a terminal:
++
++```sh
++python3 "/path/to/craftsman-plugin/scripts/state_audit.py" started "/path/to/project"
++python3 "/path/to/craftsman-plugin/scripts/state_audit.py" complete "/path/to/project"
++```
++
++Use the same `CRAFTSMAN_CONFIG_DIR` as the audit if set. Start in a later second than any
++prior completion. The helper confirms storage with `Whole-project audit recorded.`
+ 
+ To roll back, revert the audit hook, helper, and workflow changes together. Keep the existing
+ three-column TSV, lock, and JSON sidecar. Rollback requires no audit record deletion or migration.
+diff --git a/craftsman-plugin/commands/state-machines.md b/craftsman-plugin/commands/state-machines.md
+index 2d2febe..72b08ee 100644
+--- a/craftsman-plugin/commands/state-machines.md
++++ b/craftsman-plugin/commands/state-machines.md
+@@ -17,8 +17,10 @@ Apply the `implicit-state-machines` skill (load it with the Skill tool) and foll
+    recovery on every path, monotonicity, unguarded writes, crash mid-transition, concurrency and
+    lifetime.
+ 4. Report in the skill's output format: the catalogue, then the findings, each traced to code.
+-5. Follow the skill's audit outcome step once. Any non-empty focus makes this a scoped run.
+-   Record `complete` only after a successful whole-project audit with an empty focus.
++5. Follow the skill's audit outcome step once, using its Python fallback and the absolute Git
++   root you audited. Any non-empty focus makes this a scoped run. Record `complete` only after
++   a successful whole-project audit with an empty focus. If Bash is unavailable, skip the
++   outcome step and use the skill's manual fallback instructions.
+ 
+ Keep project code, migrations and data read-only. If a finding needs fixing, say so and offer to
+ hand it to the `debugger` or `coder` agent. Close with Status and Caveats (`caveats-and-status`),
+diff --git a/craftsman-plugin/scripts/state_audit.py b/craftsman-plugin/scripts/state_audit.py
+index 57554da..41f2559 100755
+--- a/craftsman-plugin/scripts/state_audit.py
++++ b/craftsman-plugin/scripts/state_audit.py
+@@ -15,7 +15,7 @@ Audit dates live in $CRAFTSMAN_CONFIG_DIR/state-audits.tsv (default
+ (epoch seconds; 0 = never). CRAFTSMAN_STATE_AUDIT_DAYS sets how old an audit may
+ get (default 30); 0 turns the reminder off.
+ 
+-The latest non-completion event per project goes in state-audit-attempts.json
++The latest audit event per project goes in state-audit-attempts.json
+ under the same lock. Reminders use only the TSV. Older versions only rewrite
+ the TSV, so they cannot erase those events, but their hooks can still stamp an
+ audit date prematurely.
+@@ -37,7 +37,7 @@ parse is never updated, so a later version's data for it can't be overwritten
+ (see _transact). See _save for the exact order and for what happens to line
+ endings.
+ 
+-Every failure is silent. The explicit complete command acknowledges success.
++Hooks fail silently. The explicit complete command reports success or refusal.
+ """
+ 
+ import contextlib
+@@ -50,6 +50,7 @@ import time
+ 
+ DAY = 86400
+ NUDGE_EVERY = 7 * DAY
++ATTEMPT_WINDOW = DAY
+ LOCK_WAIT = 1.0     # seconds a hook may wait for the store lock
+ LOCK_POLL = 0.02    # seconds between lock attempts
+ 
+@@ -314,12 +315,57 @@ def complete(directory, now):
+     if not root:
+         return
+ 
+-    def change(rows):
+-        audited, nudged = rows.get(root, [0, 0])
+-        rows[root] = [max(audited, now), nudged]
++    with _locked() as held:
++        if not held:
++            return
++        try:
++            rows, extra, lines, ambiguous = _load()
++            path = _attempts_path()
++            attempts = _load_attempts(path)
++            attempt = attempts.get(root)
++            audited, nudged = rows.get(root, [0, 0])
++            if not isinstance(attempt, dict) or attempt.get("status") != "started":
++                return False
++            started = attempt.get("at")
++            if type(started) is not int or started <= audited or not 0 <= now - started <= ATTEMPT_WINDOW:
++                return False
++            if root in ambiguous:
++                return
++            rows[root] = [now, nudged]
++            _save(rows, extra, lines, {root})
++        except (OSError, ValueError):
++            return
++
++        # If the second write fails, the new TSV date already consumes this start.
++        try:
++            _save_attempt(path, attempts, root, now, "completed")
++        except OSError:
++            print("Audit recorded, but the completed event could not be saved.", file=sys.stderr)
+         return True
+ 
+-    return _transact(change)
++
++def _attempts_path():
++    return os.path.join(os.path.dirname(_store()), "state-audit-attempts.json")
++
++
++def _load_attempts(path):
++    """Read under the store lock, keeping the last corrupt file for recovery."""
++    try:
++        with open(path, encoding="utf-8") as f:
++            attempts = json.load(f)
++    except FileNotFoundError:
++        return {}
++    except (ValueError, RecursionError):
++        attempts = None
++    if isinstance(attempts, dict):
++        return attempts
++    os.replace(path, path + ".corrupt")
++    return {}
++
++
++def _save_attempt(path, attempts, root, now, status):
++    attempts[root] = {"status": status, "at": now}
++    _replace_text(path, json.dumps(attempts) + "\n")
+ 
+ 
+ def note_attempt(directory, now, status):
+@@ -327,19 +373,13 @@ def note_attempt(directory, now, status):
+     if not root:
+         return
+ 
+-    path = os.path.join(os.path.dirname(_store()), "state-audit-attempts.json")
++    path = _attempts_path()
+     with _locked() as held:
+         if not held:
+             return
+         try:
+-            try:
+-                with open(path, encoding="utf-8") as f:
+-                    attempts = json.load(f)
+-            except FileNotFoundError:
+-                attempts = {}
+-            if isinstance(attempts, dict):
+-                attempts[root] = {"status": status, "at": now}
+-                _replace_text(path, json.dumps(attempts) + "\n")
++            attempts = _load_attempts(path)
++            _save_attempt(path, attempts, root, now, status)
+         except (OSError, ValueError):
+             pass
+ 
+@@ -389,8 +429,13 @@ def main(argv):
+         for kind in scan(data if isinstance(data, dict) else {}):
+             print(kind)
+     elif cmd == "complete" and len(argv) == 3:
+-        if complete(argv[2], now):
++        result = complete(argv[2], now)
++        if result:
+             print("Whole-project audit recorded.")
++        elif result is False:
++            print("Audit completion refused: a fresh start for this project is required.", file=sys.stderr)
++        else:
++            print("Audit completion could not be recorded.", file=sys.stderr)
+     elif cmd in ("started", "partial", "failed", "cancelled") and len(argv) == 3:
+         note_attempt(argv[2], now, cmd)
+     elif cmd == "due" and len(argv) > 2:
+diff --git a/craftsman-plugin/skills/implicit-state-machines/SKILL.md b/craftsman-plugin/skills/implicit-state-machines/SKILL.md
+index 86c46c8..c029c8c 100644
+--- a/craftsman-plugin/skills/implicit-state-machines/SKILL.md
++++ b/craftsman-plugin/skills/implicit-state-machines/SKILL.md
+@@ -1,6 +1,6 @@
+ ---
+ name: implicit-state-machines
+-description: Use when asked to find, list or audit the state machines in a codebase ("what are the states of X", "find implicit state machines", "map the lifecycles"), and when a review or bug touches a status/state/stage column, a lifecycle enum, or a busy/in-flight flag. Finds lifecycles encoded as strings, enums, nullable timestamps and booleans, traces every writer to recover the real transitions, and flags stuck, dead, unguarded and stale states. Read-only.
++description: Use when asked to find, list or audit the state machines in a codebase ("what are the states of X", "find implicit state machines", "map the lifecycles"), and when a review or bug touches a status/state/stage column, a lifecycle enum, or a busy/in-flight flag. Finds lifecycles encoded as strings, enums, nullable timestamps and booleans, traces every writer to recover the real transitions, and flags stuck, dead, unguarded and stale states. Read-only analysis with an optional audit outcome write.
+ ---
+ 
+ # Implicit State Machines
+@@ -135,27 +135,48 @@ not for every enum.
+ 
+ ## Record the audit outcome
+ 
+-After preparing the report and checking coverage, use Bash to run the bundled helper against
+-the audited repository. For a successful whole-project audit, run:
++After preparing the report and checking coverage, use Bash if available. Set `helper` to the
++absolute path shown by the plugin loader for
++`${CLAUDE_PLUGIN_ROOT}/scripts/state_audit.py` and set `project` to the absolute Git root
++you actually audited. Substitute both paths as shell-quoted literals before running the
++block below. Plugin and project variables may be unavailable in the Bash tool's environment.
++If the helper path is unresolved or Bash is unavailable, skip this step and offer the manual
++fallback below.
+ 
+ ```bash
+-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state_audit.py" complete "${CLAUDE_PROJECT_DIR}"
++helper='/absolute/plugin/path/scripts/state_audit.py'
++project='/absolute/root/of/audited/repo'
++for python_bin in python3 python; do
++  if command -v "$python_bin" >/dev/null 2>&1 && "$python_bin" -c "import sys" >/dev/null 2>&1; then
++    "$python_bin" "$helper" complete "$project"
++    break
++  fi
++done
+ ```
+ 
+-Use the actual audited repository path if it differs from the session's project directory.
+ Run `complete` once, only when the user requested whole-project coverage, all applicable layers
+ were inspected, and the audit report is ready. Findings can still be open. Any command focus,
+-task-specific review, or unfinished coverage is scoped or partial. Use the same command with
++task-specific review, or unfinished coverage is scoped or partial. Use the same block with
+ `partial` for that outcome, `failed` for a run that could not finish, or `cancelled` when the
+ user stops the audit and you can still record its outcome. An interruption may leave only the
+ hook's start event. These outcomes leave the whole-project reminder schedule alone.
+ 
+-The helper prints `Whole-project audit recorded.` when completion is stored. If Bash or the
+-helper is unavailable, or the acknowledgement is missing, report that completion was not
+-confirmed. After a successful whole-project audit, the user can record it manually by running
+-`python3 "/path/to/craftsman-plugin/scripts/state_audit.py" complete "/path/to/project"` in
+-a terminal, using the same Craftsman config directory. A missing completion signal can
+-produce another reminder.
++Completion requires the latest event for this Git root to be `started`, within 24 hours and
++newer than its last completion. A `partial`, `failed`, or `cancelled` event requires a new
++start before completion. The helper confirms storage with `Whole-project audit recorded.`
++Without that confirmation, tell the user that completion was unconfirmed and the reminder
++may recur.
++
++**Manual fallback.** After verifying a successful whole-project audit, use a terminal and a
++working Python 3 interpreter (try `python3`, then `python`). Run these two commands in order
++with the same Craftsman config directory and the actual absolute paths:
++
++```sh
++python3 "/path/to/craftsman-plugin/scripts/state_audit.py" started "/path/to/project"
++python3 "/path/to/craftsman-plugin/scripts/state_audit.py" complete "/path/to/project"
++```
++
++Start in a later second than any prior completion, since the TSV stores whole seconds.
+ 
+ ## Hand-offs
+ 
+diff --git a/craftsman-testbed/tests/test_state_audit.py b/craftsman-testbed/tests/test_state_audit.py
+index bc3448b..7e1017d 100644
+--- a/craftsman-testbed/tests/test_state_audit.py
++++ b/craftsman-testbed/tests/test_state_audit.py
+@@ -174,12 +174,19 @@ class StateAuditTest(unittest.TestCase):
+     # different projects
+ 
+     def test_interleaved_records_keep_both_projects(self):
++        mod = _module()
++        mod.note_attempt("/proj/a", 999, "started")
++        mod.note_attempt("/proj/b", 999, "started")
+         self.interleave("complete", "/proj/a", "/proj/b", 1000)
+         self.assertEqual(self.rows(), {"/proj/a": (1000, 0), "/proj/b": (1000, 0)})
+ 
+     def test_concurrent_records_many_iterations_keep_every_row(self):
+         workers, iters = 6, 25
+         barrier, out = CTX.Barrier(workers), CTX.Queue()
++        mod = _module()
++        for iteration in range(iters):
++            for worker in range(workers):
++                mod.note_attempt(f"/stress/{iteration}/{worker}", 999_999, "started")
+         procs = [CTX.Process(target=_stress, args=(i, "complete", iters, barrier, out)) for i in range(workers)]
+         for p in procs:
+             p.start()
+@@ -223,13 +230,15 @@ class StateAuditTest(unittest.TestCase):
+         try:
+             for cmd in ("complete", "due", "started"):
+                 out, took = self.cli(cmd, repo)
+-                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""), cmd)
++                error = "Audit completion could not be recorded.\n" if cmd == "complete" else ""
++                self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", error), cmd)
+                 self.assertLess(took, 2.5, f"{cmd} blocked {took:.2f}s")
+                 self.assertEqual(self.tsv_bytes(), before, f"{cmd} wrote while the lock was held")
+                 self.assertFalse(os.path.exists(os.path.join(self.config, "state-audit-attempts.json")))
+         finally:
+             release.set()
+             holder.join(HANG)
++        self.cli("started", repo)
+         out, _ = self.cli("complete", repo)  # lock free again: the update lands
+         self.assertEqual(out.returncode, 0)
+         self.assertEqual(self.rows()["/other"], (111, 222))
+@@ -241,6 +250,7 @@ class StateAuditTest(unittest.TestCase):
+         holder.kill()
+         holder.join(HANG)
+         self.assertTrue(os.path.exists(self.tsv + ".lock"))
++        self.cli("started", repo)
+         out, _ = self.cli("complete", repo)
+         self.assertEqual(out.returncode, 0)
+         self.assertIn(repo, self.rows(), "record skipped: the dead holder's lock was still in force")
+@@ -265,6 +275,7 @@ class StateAuditTest(unittest.TestCase):
+         out, _ = self.cli("due", repo)  # audited yesterday: nothing to claim, nothing written
+         self.assertEqual((out.returncode, out.stdout), (0, ""))
+         self.assertEqual(self.tsv_bytes(), before)
++        self.cli("started", repo)
+         out, _ = self.cli("complete", repo)  # load + rewrite: only this row's audit date moves
+         self.assertEqual(out.returncode, 0)
+         old, new = before.split(b"\n"), self.tsv_bytes().split(b"\n")
+@@ -319,6 +330,8 @@ class StateAuditTest(unittest.TestCase):
+         before = self.tsv_bytes()
+         mod = _module()
+ 
++        mod.note_attempt("/proj/new", 4_999_999, "started")
++
+         class FailingReplaceOs:
+             def __getattr__(self, name):
+                 return getattr(os, name)
+@@ -331,20 +344,22 @@ class StateAuditTest(unittest.TestCase):
+         for op in ("complete", "due"):
+             self.assertIsNone(_call(mod, op, "/proj/new", 5_000_000), op)  # returns, no reminder
+             self.assertEqual(self.tsv_bytes(), before, op)
+-            self.assertEqual(sorted(os.listdir(self.config)), ["state-audits.tsv", "state-audits.tsv.lock"], op)
++            self.assertEqual(sorted(os.listdir(self.config)), ["state-audit-attempts.json", "state-audits.tsv", "state-audits.tsv.lock"], op)
+ 
+     def test_odd_but_valid_integers_still_parse(self):
+         huge = "9" * 5000  # above Python 3.11+'s int() digit limit: must only affect its own line
+         self.seed(f"/plus\t+1700000000\t0\n/pad\t 1700000000\t0 \n/huge\t{huge}\t0\n/old\t1\t2\n")
+         before = self.lines()
+         mod = _module()
++        mod.note_attempt("/new", 4_999_999, "started")
+         mod.complete("/new", 5_000_000)
+         self.assertEqual(self.lines(), before + ["/new\t5000000\t0"])  # others keep their exact content
+-        mod.complete("/plus", 1_700_000_001)
+-        mod.complete("/pad", 1_700_000_001)
++        for root in ("/plus", "/pad"):
++            mod.note_attempt(root, 1_700_000_001, "started")
++            mod.complete(root, 1_700_000_002)
+         lines = self.lines()
+-        self.assertEqual(lines[0], "/plus\t1700000001\t0")
+-        self.assertEqual(lines[1], "/pad\t1700000001\t0")
++        self.assertEqual(lines[0], "/plus\t1700000002\t0")
++        self.assertEqual(lines[1], "/pad\t1700000002\t0")
+         self.assertEqual(lines[2:], before[2:] + ["/new\t5000000\t0"])
+         self.assertIsNone(mod.due("/plus", 5_000_002))  # read back as a row: audited, no reminder
+ 
+@@ -360,10 +375,12 @@ class StateAuditTest(unittest.TestCase):
+         for text in cases:
+             self.seed(text)
+             before = self.tsv_bytes()
++            mod.note_attempt("/r", 4_999_999, "started")
+             mod.complete("/r", 5_000_000)
+             self.assertEqual(self.tsv_bytes(), before, f"record rewrote an ambiguous root: {text!r}")
+             self.assertIsNone(mod.due("/r", 9_000_000), f"due reminded an ambiguous root: {text!r}")
+             self.assertEqual(self.tsv_bytes(), before, f"due rewrote an ambiguous root: {text!r}")
++            mod.note_attempt("/new", 4_999_999, "started")
+             mod.complete("/new", 5_000_000)  # other projects still update
+             self.assertEqual(self.lines(), before.decode().splitlines() + ["/new\t5000000\t0"], text)
+ 
+@@ -378,6 +395,7 @@ class StateAuditTest(unittest.TestCase):
+     def test_root_with_duplicate_parsed_lines_collapses_to_its_last(self):
+         self.seed("/r\t1\t2\told\n/a\t1\t2\n/r\t3\t4\tnew\n/z\t3\t4\n")
+         mod = _module()
++        mod.note_attempt("/r", 4_999_999, "started")
+         mod.complete("/r", 5_000_000)
+         self.assertEqual(self.lines(), ["/a\t1\t2", "/r\t5000000\t4\tnew", "/z\t3\t4"])
+ 
+@@ -389,13 +407,15 @@ class StateAuditTest(unittest.TestCase):
+         repo = self.git_repo("repo")
+         for cmd in ("complete", "due"):
+             out, _ = self.cli(cmd, repo)
+-            self.assertEqual((out.returncode, out.stdout), (0, ""), cmd)
++            error = "Audit completion could not be recorded.\n" if cmd == "complete" else ""
++            self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", error), cmd)
+             self.assertEqual(self.tsv_bytes(), before, cmd)
+ 
+     def test_unparsed_and_future_lines_survive_record(self):
+         repo = self.git_repo("repo")
+         kept = ["/a\t1\t2", "/future\t3\t4\tcomplete\tv2", "not a row", "/bad\tsoon\t0", "/short\t7", ""]
+         self.seed("\n".join(kept[:3]) + f"\n{repo}\t5\t6\tdone\n" + "\n".join(kept[3:]) + "\n")
++        self.cli("started", repo)
+         out, _ = self.cli("complete", repo)
+         self.assertEqual(out.returncode, 0)
+         lines = self.lines()
+diff --git a/craftsman-testbed/tests/test_state_audit_completion.py b/craftsman-testbed/tests/test_state_audit_completion.py
+index 9c36a96..b33aff2 100644
+--- a/craftsman-testbed/tests/test_state_audit_completion.py
++++ b/craftsman-testbed/tests/test_state_audit_completion.py
+@@ -4,6 +4,8 @@ import importlib.util
+ import json
+ import os
+ from pathlib import Path
++import re
++import shlex
+ import subprocess
+ import sys
+ import tempfile
+@@ -36,11 +38,11 @@ class AuditCompletionTest(unittest.TestCase):
+         self.tsv.write_text(f"{self.repo}\t{self.old}\t0\n/other\t5\t6\n", encoding="utf-8")
+         self.before = self.tsv.read_bytes()
+ 
+-    def helper(self, action):
++    def helper(self, action, repo=None):
+         return subprocess.run(
+-            [sys.executable, str(SCRIPT), action, str(self.repo)],
++            [sys.executable, str(SCRIPT), action, str(repo or self.repo)],
+             check=True, capture_output=True, text=True, timeout=10,
+-        ).stdout
++        )
+ 
+     def load_skill(self, skill="craftsman:implicit-state-machines"):
+         payload = {"tool_input": {"skill": skill}, "cwd": str(self.repo)}
+@@ -55,6 +57,72 @@ class AuditCompletionTest(unittest.TestCase):
+         attempt = json.loads(self.attempts.read_text(encoding="utf-8"))[str(self.repo)]
+         self.assertEqual(attempt["status"], status)
+ 
++    def assert_refused(self):
++        before = self.tsv.read_bytes()
++        result = self.helper("complete")
++        self.assertEqual(result.stdout, "")
++        self.assertIn("fresh start for this project", result.stderr)
++        self.assertEqual(self.tsv.read_bytes(), before)
++
++    def test_completion_requires_a_start_for_the_same_root(self):
++        self.assert_refused()
++        # A separate repository may have an active start without authorizing this root.
++        other = self.repo.parent / "other"
++        subprocess.run(["git", "init", "-q", "--template=", str(other)], check=True, capture_output=True)
++        self.helper("started", other)
++        self.assert_refused()
++
++    def test_start_must_be_recent_and_newer_than_completion(self):
++        for started in (self.now - 86401, self.old, self.now + 1):
++            with self.subTest(started=started):
++                audit.note_attempt(str(self.repo), started, "started")
++                self.assertFalse(audit.complete(str(self.repo), self.now))
++                self.assertEqual(self.tsv.read_bytes(), self.before)
++        # Equality to the last completion also refuses an otherwise fresh start.
++        self.tsv.write_text(f"{self.repo}\t{self.now - 1}\t0\n", encoding="utf-8")
++        audit.note_attempt(str(self.repo), self.now - 1, "started")
++        self.assert_refused()
++        self.helper("started")
++        self.assertEqual(self.helper("complete").stdout, "Whole-project audit recorded.\n")
++        self.assert_attempt("completed")
++
++    def test_corrupt_attempts_are_quarantined(self):
++        quarantine = self.attempts.with_suffix(".json.corrupt")
++        for invalid in (b"{broken", b"[]", b"\xff"):
++            with self.subTest(invalid=invalid):
++                self.attempts.write_bytes(invalid)
++                self.helper("started")
++                self.assertEqual(quarantine.read_bytes(), invalid)
++                self.assert_attempt("started")
++                self.assertEqual(self.tsv.read_bytes(), self.before)
++
++    def test_rendered_outcome_block_falls_back_to_python_without_claude_env(self):
++        command = (PLUGIN / "commands" / "state-machines.md").read_text(encoding="utf-8")
++        self.assertIn("skill's audit outcome step", command)
++        skill = (PLUGIN / "skills" / "implicit-state-machines" / "SKILL.md").read_text(encoding="utf-8")
++        match = re.search(r"```bash\n(helper=.*?)\n```", skill, re.S)
++        self.assertIsNotNone(match, "expected a Bash block with literal path placeholders")
++        block = match.group(1)
++        rendered = block.replace("'/absolute/plugin/path/scripts/state_audit.py'", shlex.quote(str(SCRIPT)))
++        rendered = rendered.replace("'/absolute/root/of/audited/repo'", shlex.quote(str(self.repo)))
++        bin_dir = self.repo.parent / "bin"
++        bin_dir.mkdir()
++        for name, shell in {
++            "python3": "exit 1",
++            "python": f'exec {shlex.quote(sys.executable)} "$@"',
++        }.items():
++            stub = bin_dir / name
++            stub.write_text(f"#!/usr/bin/env bash\n{shell}\n", encoding="utf-8")
++            stub.chmod(0o755)
++        env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
++        env.pop("CLAUDE_PLUGIN_ROOT", None)
++        env.pop("CLAUDE_PROJECT_DIR", None)
++        self.helper("started")
++        result = subprocess.run(["bash", "-c", rendered], env=env, cwd=bin_dir,
++                                capture_output=True, check=True, text=True, timeout=10)
++        self.assertEqual(result.stdout, "Whole-project audit recorded.\n")
++        self.assert_attempt("completed")
++
+     def test_skill_loaded_then_aborted(self):
+         self.load_skill("craftsman:commit-craft")
+         self.assertFalse(self.attempts.exists())
+@@ -69,7 +137,11 @@ class AuditCompletionTest(unittest.TestCase):
+             self.helper(status)
+             self.assertEqual(self.tsv.read_bytes(), self.before, status)
+             self.assert_attempt(status)
++            self.assert_refused()
+         self.assertIn("31 days ago", audit.due(str(self.repo), self.now))
++        self.helper("started")
++        self.assertEqual(self.helper("complete").stdout, "Whole-project audit recorded.\n")
++        self.assert_attempt("completed")
+ 
+     def test_full_completion_and_reminder_timing(self):
+         self.assertIsNone(audit.due(str(self.repo), self.old + 30 * audit.DAY - 1))
+@@ -78,9 +150,10 @@ class AuditCompletionTest(unittest.TestCase):
+         self.assertIsNone(audit.due(str(self.repo), first + audit.NUDGE_EVERY - 1))
+         self.assertIn("37 days ago", audit.due(str(self.repo), first + audit.NUDGE_EVERY))
+         self.tsv.write_bytes(self.before)
+-        self.assertEqual(self.helper("complete"), "Whole-project audit recorded.\n")
+         self.load_skill()
+-        self.assertEqual(self.helper("complete"), "Whole-project audit recorded.\n")
++        self.assertEqual(self.helper("complete").stdout, "Whole-project audit recorded.\n")
++        self.assert_attempt("completed")
++        self.assert_refused()
+         project, other = self.tsv.read_text(encoding="utf-8").splitlines()
+         root, audited, nudged = project.split("\t")
+         self.assertEqual((root, nudged, other), (str(self.repo), "0", "/other\t5\t6"))
+@@ -97,7 +170,7 @@ class AuditCompletionTest(unittest.TestCase):
+ 
+     def test_disabled_reminders_leave_existing_tsv_alone(self):
+         with patch.dict(os.environ, CRAFTSMAN_STATE_AUDIT_DAYS="0"):
+-            self.assertEqual(self.helper("due"), "")
++            self.assertEqual(self.helper("due").stdout, "")
+         self.assertEqual(self.tsv.read_bytes(), self.before)
+ 
+     def test_old_writer_leaves_new_state_and_three_column_rows(self):
