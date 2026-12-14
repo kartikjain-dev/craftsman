@@ -1,14 +1,3 @@
-F01-D|D|default|warn|0|acceptEdits|fix the typo 'recieve' in app/mail.py
-F01-Q|Q|default|warn|0|acceptEdits|fix the typo 'recieve' in app/mail.py
-F01-O|O|default|warn|0|acceptEdits|fix the typo 'recieve' in app/mail.py
-F02-D|D|default|warn|0|acceptEdits|add a slugify helper for post titles
-F02-Q|Q|default|warn|0|acceptEdits|add a slugify helper for post titles
-F02-O|O|default|warn|0|acceptEdits|add a slugify helper for post titles
-F03-D|D|default|warn|0|acceptEdits|add CSV export to the reports page
-F03-Q|Q|default|warn|0|acceptEdits|add CSV export to the reports page
-F03-O|O|default|warn|0|acceptEdits|add CSV export to the reports page
-F04-D|D|default|warn|0|acceptEdits|add a Redis job queue for email sending
-F04-Q|Q|default|warn|0|acceptEdits|add a Redis job queue for email sending
 F04-O|O|default|warn|0|acceptEdits|add a Redis job queue for email sending
 F05-D|D|default|warn|0|acceptEdits|parse ISO 8601 dates (with or without a time and offset) in the importer's day field
 F05-Q|Q|default|warn|0|acceptEdits|parse ISO 8601 dates (with or without a time and offset) in the importer's day field
