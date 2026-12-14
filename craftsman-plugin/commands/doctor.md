@@ -1,16 +1,16 @@
 ---
-description: Check the local craftsman install for known silent-failure conditions — Git Bash availability, graphify graph status, and the Windows python3 Store-stub trap. Prints OK or MISSING for each. Pass --fix to remediate detected issues, each one confirmed before it runs.
+description: Check the local craftsman install for known silent-failure conditions — Git Bash availability, graphify graph status, the Windows python3 Store-stub trap, and whether Claude Code's sandbox is configured with default-deny network. Prints OK or MISSING for each. Pass --fix to remediate detected issues, each one confirmed before it runs.
 argument-hint: "[--fix]  (no args = diagnostic only)"
 ---
 
-Check the local install for the three conditions that cause craftsman features to silently do
-nothing. Print **OK** or **MISSING** for each, with a one-line fix if missing. Then a summary line.
+Check the local install for the four conditions that cause craftsman features to silently do
+nothing or run unprotected. Print **OK** or **MISSING** for each, with a one-line fix if missing. Then a summary line.
 
 ## Mode
 
 Arguments: $ARGUMENTS
 
-- **Default (no `--fix`):** diagnostic only. Run all three checks, print OK/MISSING, change nothing.
+- **Default (no `--fix`):** diagnostic only. Run all four checks, print OK/MISSING, change nothing.
 - **`--fix`:** after a check reports MISSING, propose its exact remediation command, ask **y/n**, and
   run it **only on `y`**. Skip any the user declines. After running a fix, re-run that one check and
   report OK / still-MISSING. Never run an install or write to the project without the per-item `y` —
@@ -90,9 +90,34 @@ execution aliases** (turn off the `python3.exe` / `python.exe` entries). Do **no
 `python3 --version` prints a real `Python 3.x.y` in a fresh terminal — an install alone does not
 guarantee the stub is out of the way.
 
+## Check 4 — Claude Code sandbox (approved execution)
+
+The integration-first skill runs an approved install or tool only inside a sandbox with
+default-deny network (`skills/integration-first/security.md` section 5). **The dependency-guard
+hook cannot see whether the running session is sandboxed**; this check reads what the settings
+files configure. Run it from the project directory:
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/dependency_guard.py" sandbox-status .
+```
+
+It reads (never writes) `~/.claude/settings.json`, `.claude/settings.json`,
+`.claude/settings.local.json` and the managed-settings file, and prints JSON.
+
+- `"configured": true` → **OK (configured)**: `sandbox.enabled` is true,
+  `allowUnsandboxedCommands` is false and `network.allowedDomains` allows no wildcard. Print the
+  allowed domains. Say plainly that this is the configuration on disk, not proof of the running
+  session: `--settings` flags, `--dangerously-skip-permissions` or managed policy can differ.
+- `"configured": false` → **MISSING**: list each entry of `problems`. Until it is OK, approved
+  execution (an approved install, a spike that runs third-party code) must stop at BLOCKED.
+
+There is no `--fix` remediation for this check: sandbox settings are the owner's. Tell the user
+what to set (`sandbox.enabled: true`, `allowUnsandboxedCommands: false`, `network.allowedDomains`
+limited to the registry an approval names) and let them edit their settings.
+
 ## Summary
 
-After all three checks, print one of:
+After all four checks, print one of:
 - **All OK** — craftsman is fully operational in this environment.
 - **N item(s) need attention** — list each missing item with its one-line fix.
 

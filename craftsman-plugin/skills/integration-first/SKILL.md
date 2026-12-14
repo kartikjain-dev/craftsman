@@ -173,19 +173,28 @@ title: Use Healthchecks.io for off-host job alerting
 state: APPROVED_SPIKE        # see Decision states
 scope: "ping one check per scheduler tick; no payload beyond the check UUID"
 packages: []                 # package names the dependency-guard hook should treat as approved
-versions: ">=5,<6"           # required in ask/deny; installs must pin an exact version inside it
-integrity: ""                # optional: the lockfile integrity / image digest / commit SHA approved
-lifecycle_scripts: blocked   # "approved" only by explicit owner exception; installs run with scripts off otherwise
-approved_by: owner           # a person, never an agent
+ecosystem: npm               # npm | pypi | cargo | go | gem | pub | composer | nuget | maven | mcp | image
+paths: ["**"]                # where in the tree the approval applies (globs from the repo root)
+versions: ">=5,<6"           # installs and manifests must pin an exact version inside it
+integrity: ["pkg@5.1.2 sha512-…"]  # the digest approved per exact version (from preflight / the lockfile)
+source: ""                   # only for a non-registry source: the exact git/URL/path spec approved
+preflight: passed 2026-12-11 # set by the owner after `dependency_guard.py preflight` passed
+lifecycle_scripts: blocked   # "approved" only by explicit owner exception, implementation/adoption level
+approved_by: owner           # a person, never an agent (one of the policy's owners: when listed)
 approved_on: 2026-12-11
 expires: 2027-06-11
 evidence_date: 2026-12-11
 ---
 ```
 
-**An approval binds to version, digest and scope, and counts only on the base branch** (every
-mode): the dependency guard reads `docs/decisions/` from `origin/HEAD` (else `origin/main` /
-`origin/master`), so a record an agent writes or commits on its own branch approves nothing.
+**An approval binds to version, digest and scope, and counts only at the base commit** (every
+mode): the dependency guard resolves the base once to a commit — `base_ref:` in the user-level
+policy, else `origin/HEAD` (else `origin/main` / `origin/master`) — and reads the policy floor and
+`docs/decisions/` from that one commit, so a record an agent writes or commits on its own branch
+approves nothing, and `$CRAFTSMAN_APPROVAL_REF` can't point it elsewhere. A record covers a
+package only when every field above binds: ecosystem, paths, an exact version inside `versions`,
+its digest in `integrity` (equal to `package-lock.json`'s when that has it), `preflight: passed`,
+and a person in `approved_by`; anything less is reported as not covered and the mode decides.
 `dependency_guard.py validate-decision --strict <file>` checks a record's fields.
 
 Records are read in file-name order, so keep ids zero-padded. The latest record naming a package
@@ -221,21 +230,25 @@ version in question changes, or when the scope of the question changes.
 | Rule | How |
 |---|---|
 | L1 block present (with `new-capability`), L2 before code on a full-gate task | Skill loaded via the Skill tool; orchestrator gate row; coder/ui-designer/quick handoff; router nudge (advisory: model behaviour). `validate-l1` / `validate-report` check the shape |
-| Install or manifest edit without an approved decision | `pretooluse-dependency-guard`, by policy mode: `warn` (default) notifies, `ask` asks, `deny` refuses. Approvals count **only on the base branch**, in every mode, and bind to `versions` (an exact pinned install inside them); a mutable spec (`@latest`, branch, non-SHA git ref) is never covered |
-| **Mandatory, every mode (deny):** implicit package runner (`npx`/`bunx`/`dlx`/`uvx`/`pipx run`/`uv tool`, or `@latest`) of anything but a locally installed binary; an install that would run lifecycle/build scripts without `--ignore-scripts` / `--only-binary=:all:` / `--no-build` and without the record's `lifecycle_scripts: approved`; a policy edit that lowers the mode or sets an unknown one; an unknown mode anywhere; rewriting remote-tracking refs (`update-ref`, `set-head`, fetch into `refs/remotes/`); missing Python or helper under a protected action; unreadable hook input or a guard crash | hook |
-| **Mandatory, every mode (ask; deny under `deny`):** any other policy change; writing an approved state into a decision record (self-approval); changing `origin`; a lookalike of a declared or approved package; a `private_packages` name without a named registry, or any non-default registry/index; a direct URL/git install; adding or changing a `package.json` lifecycle script; sending a local file or piped output to a network endpoint | hook |
+| Install or manifest edit (a new package, or a version/source change of an approved one) without a fully bound approval | `pretooluse-dependency-guard`, by policy mode (D5): `warn` (default) notifies, `ask` asks, `deny` refuses. Approvals count **only at the base commit**, in every mode, and only when fully bound (see Decision records); a mutable spec (`@latest`, branch, non-SHA git ref) is never covered. A manifest written through Bash notifies in `warn` and is denied in `ask`/`deny` |
+| **Mandatory, every mode (deny):** an implicit package runner — every package it selects (`-p`, `--package`, `--with`, `--from`) — unless it is a binary already in `node_modules/.bin`; an install, named or unnamed (`npm install`, `npm ci`, `pnpm i`, `yarn`, `pip install -r`/`-e .`, `uv sync`, `poetry install`), that would run lifecycle/build scripts, unless a real flag turns them off or a fully bound implementation/adoption record has `lifecycle_scripts: approved` (unnamed installs: the owner's `project_install_scripts: approved` in a trusted policy); remote or decoded code fed to an interpreter (`curl … \| sh`, `base64 -d \| sh`, `bash <(curl …)`, `eval "$(curl …)"`); a policy downgrade, including deleting the file or the `mode` key; an unknown mode; any Bash command that touches the policy or `.craftsman/` and isn't read-only; rewriting remote-tracking refs; guard failure (unreadable input, helper crash, non-zero exit, bad output, timeout — deny when mandatory-class, ask otherwise; missing Python under a protected action) | hook |
+| **Mandatory, every mode (ask; deny under `deny`):** any other policy change; an unreadable or malformed policy file; writing an approved state into a decision record (self-approval) or changing `docs/decisions/` through Bash; changing `origin`; an env base ref that isn't the base commit; a lookalike of a declared or approved package in the same ecosystem; a `private_packages` name without a named registry, or any non-default registry/index; a direct URL/git install; adding or changing a `package.json` lifecycle script; sending a local file or piped output to a network endpoint | hook |
 | Pre-execution supply-chain check (transitive changes, install scripts, registry, integrity, mutable refs, approved digest/versions) | `dependency_guard.py preflight` — run before any approved install, attach its output to the decision |
 | Hand-rolled subsystem with no manifest change | Reviewer flags it (advisory) |
 | Quality and honesty of the research | Evidence tags + owner review (advisory) |
 | Prompt injection in fetched content | [`security.md`](security.md) rules (advisory) + the hook boundaries for whatever an injected instruction tries to run |
 
-Say this honestly when asked: **hooks are defense in depth, not a sandbox.** The guard reads command
-text and manifests. It unwraps `bash -c` and `eval` strings and catches a base64-to-shell pipe, but
-not scripts that install, aliases, functions, run-time variable expansion, other encodings,
-`npm pkg set`, a vendored copy or an unrecognised installer. Approvals are only as safe as the base
-branch: an agent that can push to it, or rewrite the local remote-tracking refs by a route the
-guard doesn't recognise, gets past them — protect the branch. Never work around the guard — if it
-blocks, report it.
+Say this honestly when asked: **hooks are defense in depth, not a sandbox.** The guard parses the
+shell syntax of each Bash command (quotes, escapes, chains, substitutions, `bash -c`, `eval`) and
+the manifests it is shown. It does not see variables expanded at run time, aliases, functions,
+script files, encodings other than a decoder piped to an interpreter, `npm pkg set`, a vendored
+copy or an unrecognised installer, and it **cannot see whether the session is sandboxed** —
+[`security.md`](security.md) section 7 lists what it enforces, what is advisory, and which host
+control (the Claude Code sandbox, branch protection, OS permissions) covers the rest. Approvals are
+only as safe as the base branch: an agent that can push to it, or edits `.git` directly, gets past
+them — protect the branch. **Before any approved execution, confirm the sandbox
+(`/craftsman:doctor`); if it isn't verified, stop and report BLOCKED.** Never work around the guard
+— if it blocks, report it.
 
 ## Optional: Nook / issue tracker
 

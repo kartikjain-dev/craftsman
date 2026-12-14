@@ -18,31 +18,45 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   adoption) and recorded as MADR-style `docs/decisions/` files. Ships a report template and an
   example policy (`.craftsman/integration-policy.yaml`: sources, approved tools, prohibited
   licences, timebox, freshness, owner-only overrides).
-- `pretooluse-dependency-guard` hook: flags a package install or a dependency added to a manifest
-  that no approved decision covers. Dependency notifications are `warn` by default (context
-  only); `ask`, `deny` or `off` by policy or `CRAFTSMAN_DEPENDENCY_GUARD`, the strictest of the
-  env var, user file, project file and the project file on the base branch wins. Approvals count
-  only when the record is on the base branch (`origin/HEAD`), in every mode, and bind to
-  `versions` (an exact pinned install inside them; `@latest` and other mutable refs are never
-  covered). **Mandatory boundaries apply in every mode, `warn` and `off` included:** it denies
-  implicit package runners (`npx`, `uvx`, `pnpm dlx`, `@latest` …), installs that would run
-  lifecycle/build scripts without an explicit `lifecycle_scripts: approved`, policy downgrades,
-  unknown modes, rewriting remote-tracking refs, and protected actions when Python or the helper
-  is missing or the guard crashes. It asks (denies under `deny`) on other policy edits,
-  self-approval in a decision record, changes to `origin`, lookalike package names, private names
-  from a public index, non-default registries, direct URL installs, new `package.json` lifecycle
-  scripts and outbound uploads of local data. `bash -c` and `eval` strings are unwrapped.
+- `pretooluse-dependency-guard` hook (defense in depth, not a sandbox). It parses the hook JSON
+  and the shell syntax (quotes, escapes, chains, `$(…)`, `<(…)`, `bash -c`, `eval`, Windows paths)
+  before classifying.
+  - **Enforced for the patterns it recognises, in every mode (`warn` and `off` included):** it
+    denies implicit package runners (every package a runner selects; only a binary already in
+    `node_modules/.bin` counts as local), named or unnamed installs that would run lifecycle or
+    build scripts (`npm ci`, `pip install -r`, `uv sync` … unless a real flag turns scripts off),
+    remote or decoded code piped to an interpreter, policy downgrades (deleting the file or its
+    `mode` included), Bash commands that may write the policy, remote-tracking ref rewrites and
+    guard failure (a crash, non-zero exit, bad output or timeout denies a mandatory-class call
+    and asks otherwise). It asks (denies under `deny`) on other policy edits, an unreadable or
+    malformed policy, self-approval in a decision record, `origin` changes, same-ecosystem
+    lookalikes (calibrated against real near-name pairs), private names from a public index,
+    non-default registries, direct URL installs, new `package.json` lifecycle scripts and
+    outbound uploads.
+  - **By policy mode (D5):** a dependency added, or an approved one's version or source changed,
+    with no fully bound approval is notified in `warn` (the default), asked in `ask`, refused in
+    `deny`. The base is resolved once to a commit from trusted config only; policy and approvals
+    both come from it. An approval binds ecosystem, paths, an exact version, its integrity digest
+    (checked against `package-lock.json`), a passed preflight and a person.
+  - **Advisory:** research quality, injection resistance, scope discipline, hand-rolled subsystems.
+  - **Not enforced by the hook:** run-time variables, aliases, scripts, other encodings, direct
+    `.git` edits, the user-level files, exfiltration beyond obvious uploads, and whether the session
+    is sandboxed. The Claude Code sandbox, branch protection and OS permissions are the controls.
 - `dependency_guard.py preflight`: read-only supply-chain check before an approved install
   (new transitive packages, install scripts, off-registry sources, missing integrity, mutable refs,
-  approved digest and versions). `validate-l1`, `validate-report` and `validate-decision` check
-  the skill's structured outputs.
+  approved digest and versions; missing integrity blocks). `validate-l1` (duplicate fields
+  rejected), `validate-report` (each external candidate needs its own dated source or an explicit
+  unknown/BLOCKED) and `validate-decision` check the skill's structured outputs.
+  `sandbox-status` reports what Claude Code's settings configure for the sandbox, read-only;
+  `/craftsman:doctor` gains it as check 4.
 - `integration-first/security.md`: the owner-approved security rules (untrusted content as data,
   output validation, read-only least-privilege discovery with sanitized queries, supply-chain
   preflight, sandbox-only execution, approval bound to version/digest/scope on a protected base
   branch, the hook's blind spots, incident and rollback steps).
-- `craftsman-testbed/integration-first/`: 12 documented scenarios, 131 deterministic hook checks
-  (synthetic-canary adversarial fixtures included) and `negative-controls.sh`, which requires eight
-  deliberately broken guards to be caught; all run from `run-checks.sh`. `model-runs/` holds the
+- `craftsman-testbed/integration-first/`: 12 documented scenarios, deterministic hook checks
+  (synthetic-canary adversarial fixtures and one check per security-review finding included) and
+  `negative-controls.sh`, which requires each deliberately broken guard to be caught by the checks
+  for its own boundary; all run from `run-checks.sh`. `latency.py` measures the hook per Bash call. `model-runs/` holds the
   sandboxed harness for headless scenario runs.
 - Nine isolated worker profile templates with task-specific tool and skill allowlists,
   a dry-run renderer, and fail-closed validation checks (US-199).
