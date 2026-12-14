@@ -13,6 +13,28 @@ Craftsman is a developer workflow plugin, not a sandbox or security boundary. It
 - Optional graphify integration and MCP servers have their own permissions and data handling. Figma is remote; Chrome DevTools can operate a browser. Review each integration before enabling it. See the [plugin reference](https://github.com/kartikjain-dev/craftsman/blob/main/craftsman-plugin/README.md).
 - Review diffs and execute relevant tests independently. A completion report is not a substitute for evidence.
 
+## Destructive-command guard
+
+The `pretooluse-destructive-guard` hook runs before every Bash tool call. When a command looks destructive it returns Claude Code's `permissionDecision: "ask"` with a one-line reason, so you confirm before it runs. It never denies a command, and it is a convenience check, not a security boundary.
+
+It asks before:
+
+- `rm -r` on `/`, a top-level directory, `~` or `$HOME` (or one level under it), `.`, `..`, a bare `*` or `.git`; and `rm -rf` on anything that is not an obvious build, cache or temp location (`node_modules`, `dist`, `build`, `target`, `.next`, `__pycache__`, `.venv`, `coverage`, paths under `/tmp` or `$TMPDIR`, and similar).
+- `git reset --hard`, `git clean -f` (not with `-n`), `git push --force` / `-f` / `--force-with-lease` / `+refspec` / `--delete`, `git branch -D`, `git checkout -- .` / `git checkout -f`, `git restore .` (not `--staged` alone), `git stash drop` / `clear`.
+- SQL `DROP TABLE|DATABASE|SCHEMA`, `TRUNCATE` and `DELETE FROM x` without `WHERE`, when the command also runs a SQL client (`psql`, `mysql`, `sqlite3`, `sqlcmd`, `duckdb`, `supabase`, `wrangler` and others).
+- `dd of=/dev/…`, `mkfs`, `chmod -R 777`, `kubectl delete`, `terraform destroy` / `apply -destroy`.
+
+Commands chained with `&&`, `||`, `;`, `|` or newlines are checked segment by segment, after skipping `sudo`, `env`, `VAR=value`, `xargs`, `timeout`, `nice` and shell keywords. Payloads of `bash -c`, `sh -c` and `eval` are scanned too. Text in quotes passed to another command (`echo "rm -rf /"`, `grep "DROP TABLE"`, a commit message) does not trigger it.
+
+To turn it off, set `CRAFTSMAN_DESTRUCTIVE_GUARD=off` in the environment Claude Code starts with (for example under `env` in `.claude/settings.json`).
+
+Known limits (matching is pattern-based, so expect both kinds of miss):
+
+- False negatives: commands built at runtime (variables holding the verb, `$(…)` inside double quotes, aliases, scripts and Makefile targets that run these commands), `find -delete` / `find -exec rm`, `ssh host '…'`, `git checkout -- <file>` and `git restore <file>` on single files, `git filter-branch`, `git reflog expire`, SQL sent through ORMs, migration tools or files (`psql -f drop.sql`), and cloud CLIs other than kubectl/terraform (`aws s3 rm --recursive`, `gcloud … delete`).
+- False positives: `rm -rf "$tmpdir"` and other unresolved variables, `rm -rf` on any directory not in the build/cache list, `kubectl delete` on throwaway resources, and a SQL keyword appearing anywhere in a command that also runs a SQL client (for example `psql -c "SELECT 1" && echo truncate`).
+- Without a working `python3`/`python`, the command is pulled from the JSON with `grep`; escaped quotes are handled, but unusual escapes (`\u…`) are not decoded.
+- A quote containing `;`, `&` or `|` that is not closed on the same logical command can shift segment boundaries; the hook then errs towards asking.
+
 ## Remove
 
 Use Claude Code's plugin manager to disable or uninstall Craftsman, then restart or reload plugins as appropriate. Review any project configuration created with your approval separately; do not delete existing project files blindly.

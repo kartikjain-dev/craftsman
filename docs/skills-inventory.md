@@ -20,7 +20,7 @@ Where each generic engineering capability lives in craftsman, and what is still 
 | Visual regression | Harness `--baseline` (in-browser pixel diff, no extra dependency) | **New** |
 | Automated testing | `tester` agent (unit, integration, regression, characterization) | Available |
 | Code review | `reviewer` agent, `/craftsman:review`; responsive report check for layout diffs | Available |
-| Security and privacy | `security` agent, `/craftsman:security`, edit and git guard hooks, `craftsman-testbed/privacy_scan.py` | Available; privacy scan **new** |
+| Security and privacy | `security` agent, `/craftsman:security`, edit, git and destructive-command guard hooks, `craftsman-testbed/privacy_scan.py` | Available; privacy scan **new** |
 | Bug discovery and debugging | `debugger`, `cicd-debugger` agents, `graphify-recurring-bugs`, `implicit-state-machines` | Available |
 | Dependency health | `dependency-auditor` agent | Available |
 | Performance | `ui-craft` (rendering and web startup measurement) | Partial: front-end only; no back-end profiling guidance |

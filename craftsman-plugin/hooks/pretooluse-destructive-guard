@@ -1,0 +1,326 @@
+#!/usr/bin/env bash
+# PreToolUse hook (Bash matcher) — when a command looks destructive (recursive
+# force delete outside build/cache dirs, history-rewriting or work-discarding
+# git, SQL DROP/TRUNCATE/unqualified DELETE, raw disk writes, mkfs, chmod -R
+# 777, kubectl delete, terraform destroy), return permissionDecision "ask" with
+# a short reason so the user confirms before it runs. Never "deny".
+#
+# Opt out: CRAFTSMAN_DESTRUCTIVE_GUARD=off. Fails open (silent exit 0) on any
+# parse problem. Pure bash + awk/grep/sed/tr; python only to decode the JSON.
+# Bash 3.2 compatible (macOS /bin/bash): no ${x,,}, mapfile or assoc arrays.
+# Known limits are listed in docs/safety.md.
+
+set -uo pipefail
+
+case "$(printf '%s' "${CRAFTSMAN_DESTRUCTIVE_GUARD:-}" | tr '[:upper:]' '[:lower:]')" in
+  off|0|false|no) exit 0 ;;
+esac
+
+input="$(cat)"
+
+extract_command() {
+  local pybin out
+  for pybin in python3 python; do
+    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1; then
+      out=$(printf '%s' "$input" | PYTHONIOENCODING=utf-8 "$pybin" -c "
+import json, sys
+d = json.load(sys.stdin)
+t = d.get('tool_input', d) if isinstance(d, dict) else {}
+c = t.get('command', '') if isinstance(t, dict) else ''
+sys.stdout.write(c if isinstance(c, str) else '')
+" 2>/dev/null) && { printf '%s' "$out"; return 0; }
+    fi
+  done
+  # No usable python: pull the first "command" string out with grep and undo
+  # the common JSON escapes (\n becomes a command separator).
+  printf '%s' "$input" | tr -d '\r\n' \
+    | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1 \
+    | sed -E 's/^"command"[[:space:]]*:[[:space:]]*"//; s/"$//; s/\\n/;/g; s/\\t/ /g; s/\\"/"/g; s/\\\\/\\/g'
+}
+
+cmd="$(extract_command 2>/dev/null || true)"
+[ -n "$cmd" ] || exit 0
+
+# Split on ; & | ( ) ` and newlines that sit outside quotes. Quotes stay in the
+# segment text so a payload such as  bash -c '...'  can be re-scanned.
+split_segments() {
+  printf '%s\n' "$1" | tr -d '\r' | awk '
+    function emit() { if (cur ~ /[^ \t]/) print cur; cur = "" }
+    {
+      line = $0; n = length(line)
+      for (i = 1; i <= n; i++) {
+        c = substr(line, i, 1)
+        if (sq) { cur = cur c; if (c == "\047") sq = 0; continue }
+        if (dq) {
+          cur = cur c
+          if (c == "\\" && i < n) { i++; cur = cur substr(line, i, 1); continue }
+          if (c == "\"") dq = 0
+          continue
+        }
+        if (c == "\\" && i < n) { i++; cur = cur c substr(line, i, 1); continue }
+        if (c == "\047") { sq = 1; cur = cur c; continue }
+        if (c == "\"") { dq = 1; cur = cur c; continue }
+        if (c == ";" || c == "&" || c == "|" || c == "(" || c == ")" || c == "`") { emit(); continue }
+        cur = cur c
+      }
+      if (sq || dq) cur = cur " "; else emit()
+    }
+    END { emit() }'
+}
+
+unquote() { local t="${1//\"/}"; printf '%s' "${t//\'/}"; }
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# rm -r on these is catastrophic even without -f.
+is_catastrophic() {
+  local p="$1"
+  while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
+  case "$p" in
+    /|/\*|'~'|'~/*'|'$HOME'|'${HOME}'|'$HOME/*'|'${HOME}/*'|.|./\*|..|../\*|\*|.\*|.git|*/.git) return 0 ;;
+    ..*|*/..|*/../*) return 0 ;;
+    /[!/]*) [ "${p#/*/}" = "$p" ] && return 0 ;;          # one level under /
+    '~/'[!/]*|'$HOME/'[!/]*|'${HOME}/'[!/]*)              # one level under home
+      local rest="${p#*/}"; [ "${rest#*/}" = "$rest" ] && return 0 ;;
+  esac
+  return 1
+}
+
+# Obvious, regenerable build/cache/temp locations.
+is_safe_target() {
+  local p="$1"
+  is_catastrophic "$p" && return 1
+  case "/$p/" in */../*) return 1 ;; esac
+  case "$p" in
+    /tmp/?*|/private/tmp/?*|/var/tmp/?*|'$TMPDIR'/?*|'${TMPDIR}'/?*|'${TMPDIR:-/tmp}'/?*) return 0 ;;
+  esac
+  p="${p%/\*}"
+  while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
+  case "${p##*/}" in
+    node_modules|dist|build|target|out|.next|.nuxt|.output|.svelte-kit|.turbo|.parcel-cache|.cache|\
+    __pycache__|.pytest_cache|.mypy_cache|.ruff_cache|.tox|.nox|.venv|venv|coverage|.coverage|htmlcov|\
+    .gradle|.dart_tool|obj|*.egg-info|.eggs|.angular|.expo|.vercel|.docusaurus|storybook-static|_site)
+      return 0 ;;
+  esac
+  return 1
+}
+
+is_redirect() { [[ "$1" =~ ^[0-9]*(\>|\>\>|\<|\>\|)$ ]]; }
+has_short_flag() { [[ "$1" =~ ^-[a-zA-Z]+$ && "$1" == *"$2"* ]]; }
+
+reason=""
+sql_client=0
+
+check_rm() {   # args: tokens after rm
+  local rec=0 force=0 endopts=0 skip=0 t n=0 bad="" cat=""
+  for t in "$@"; do
+    [ "$skip" = 1 ] && { skip=0; continue; }
+    if is_redirect "$t"; then skip=1; continue; fi
+    [[ "$t" =~ ^[0-9]*[\<\>] ]] && continue
+    if [ "$endopts" = 0 ]; then
+      case "$t" in
+        --) endopts=1; continue ;;
+        --recursive) rec=1; continue ;;
+        --force) force=1; continue ;;
+        --*) continue ;;
+        -?*) [[ "$t" == *[rR]* ]] && rec=1; [[ "$t" == *f* ]] && force=1; continue ;;
+      esac
+    fi
+    t="$(unquote "$t")"; n=$((n+1))
+    is_catastrophic "$t" && cat=1
+    is_safe_target "$t" || bad=1
+  done
+  [ "$rec" = 1 ] || return 1
+  if [ -n "$cat" ]; then reason="rm -r on /, home, a top-level directory, the parent, a bare wildcard or .git"; return 0; fi
+  if [ "$force" = 1 ] && { [ -n "$bad" ] || [ "$n" = 0 -a "$via_xargs" = 1 ]; }; then
+    reason="rm -rf outside known build/cache directories"; return 0
+  fi
+  return 1
+}
+
+check_git() {  # args: tokens after git
+  local sub="" t skip=0
+  local -a rest=()
+  while [ "$#" -gt 0 ]; do
+    t="$1"; shift
+    if [ -z "$sub" ]; then
+      case "$t" in
+        -C|-c|--git-dir|--work-tree|--namespace|--exec-path) shift ;;
+        -*) ;;
+        *) sub="$(unquote "$t")" ;;
+      esac
+    else
+      rest+=("$(unquote "$t")")
+    fi
+  done
+  [ "${#rest[@]}" -gt 0 ] || rest=("")
+  case "$sub" in
+    reset)
+      for t in "${rest[@]}"; do [ "$t" = "--hard" ] && { reason="git reset --hard discards uncommitted changes"; return 0; }; done ;;
+    clean)
+      local force=0 dry=0
+      for t in "${rest[@]}"; do
+        case "$t" in --force) force=1 ;; --dry-run) dry=1 ;; esac
+        has_short_flag "$t" f && force=1
+        has_short_flag "$t" n && dry=1
+      done
+      [ "$force" = 1 ] && [ "$dry" = 0 ] && { reason="git clean -f deletes untracked files"; return 0; } ;;
+    push)
+      for t in "${rest[@]}"; do
+        case "$t" in
+          --force*|+?*) reason="git push --force rewrites remote history"; return 0 ;;
+          --delete|:?*) reason="git push --delete removes a remote branch or tag"; return 0 ;;
+        esac
+        has_short_flag "$t" f && { reason="git push --force rewrites remote history"; return 0; }
+        has_short_flag "$t" d && { reason="git push --delete removes a remote branch or tag"; return 0; }
+      done ;;
+    branch)
+      local del=0 force=0
+      for t in "${rest[@]}"; do
+        case "$t" in --delete) del=1 ;; --force) force=1 ;; esac
+        has_short_flag "$t" D && { del=1; force=1; }
+        has_short_flag "$t" d && del=1
+        has_short_flag "$t" f && force=1
+      done
+      [ "$del" = 1 ] && [ "$force" = 1 ] && { reason="git branch -D deletes a branch even if unmerged"; return 0; } ;;
+    checkout|restore)
+      local staged=0 worktree=0 force=0 all=0
+      for t in "${rest[@]}"; do
+        case "$t" in
+          --staged) staged=1 ;; --worktree) worktree=1 ;; --force) force=1 ;;
+          .|./|'*'|:/|:/.) all=1 ;;
+        esac
+        has_short_flag "$t" S && staged=1
+        has_short_flag "$t" W && worktree=1
+        [ "$sub" = checkout ] && has_short_flag "$t" f && force=1
+      done
+      [ "$sub" = restore ] && [ "$staged" = 1 ] && [ "$worktree" = 0 ] && return 1
+      [ "$all" = 1 ] && { reason="git $sub of the whole tree discards uncommitted changes"; return 0; }
+      [ "$force" = 1 ] && { reason="git checkout --force discards uncommitted changes"; return 0; } ;;
+    stash)
+      for t in "${rest[@]}"; do
+        case "$t" in
+          drop|clear) reason="git stash $t permanently deletes stashed work"; return 0 ;;
+          -*) ;;
+          *) break ;;
+        esac
+      done ;;
+  esac
+  return 1
+}
+
+# Scan one command string; sets $reason and returns 0 on the first match.
+scan() {
+  local text="$1" depth="$2" seg
+  local -a w
+  while IFS= read -r seg; do
+    read -r -a w <<< "$seg" || true
+    [ "${#w[@]}" -gt 0 ] || continue
+    local i=0 n="${#w[@]}" c
+    via_xargs=0
+    # Skip wrappers and prefixes: sudo, env, VAR=value, shell keywords, xargs.
+    while [ "$i" -lt "$n" ]; do
+      c="$(unquote "${w[$i]}")"; c="${c#\\}"
+      case "$c" in
+        sudo|doas)
+          i=$((i+1))
+          while [ "$i" -lt "$n" ] && [[ "${w[$i]}" == -* ]]; do
+            case "${w[$i]}" in -u|-g|-h|-p|-C|-U|-r|-t|-T) i=$((i+1)) ;; esac
+            i=$((i+1))
+          done ;;
+        env)
+          i=$((i+1))
+          while [ "$i" -lt "$n" ] && [[ "${w[$i]}" == -* || "${w[$i]}" == *=* ]]; do
+            case "${w[$i]}" in -u|-C|-S) i=$((i+1)) ;; esac
+            i=$((i+1))
+          done ;;
+        xargs)
+          via_xargs=1; i=$((i+1))
+          while [ "$i" -lt "$n" ] && [[ "${w[$i]}" == -* ]]; do
+            case "${w[$i]}" in -I|-n|-P|-L|-d|-s|-E|-a) i=$((i+1)) ;; esac
+            i=$((i+1))
+          done ;;
+        nice)
+          i=$((i+1)); [ "${w[$i]:-}" = "-n" ] && i=$((i+2)) ;;
+        timeout)
+          i=$((i+1))
+          while [ "$i" -lt "$n" ] && [[ "${w[$i]}" == -* ]]; do i=$((i+1)); done
+          i=$((i+1)) ;;
+        command|builtin|exec|nohup|time|then|do|else|elif|if|while|until|'!'|'{') i=$((i+1)) ;;
+        *)
+          if [[ "$c" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then i=$((i+1)); else break; fi ;;
+      esac
+    done
+    [ "$i" -lt "$n" ] || continue
+    c="$(unquote "${w[$i]}")"; c="${c#\\}"; c="${c##*/}"
+    local -a args=("${w[@]:$((i+1))}")
+    local t
+    case "$c" in
+      rm) check_rm ${args[@]+"${args[@]}"} && return 0 ;;
+      git) check_git ${args[@]+"${args[@]}"} && return 0 ;;
+      dd)
+        for t in ${args[@]+"${args[@]}"}; do
+          case "$(unquote "$t")" in of=/dev/*) reason="dd writing directly to a device"; return 0 ;; esac
+        done ;;
+      mkfs|mkfs.*|mke2fs) reason="mkfs formats a filesystem"; return 0 ;;
+      chmod)
+        local rec=0 open=0
+        for t in ${args[@]+"${args[@]}"}; do
+          t="$(unquote "$t")"
+          case "$t" in --recursive) rec=1 ;; 777|0777|a+rwx|ugo+rwx) open=1 ;; esac
+          has_short_flag "$t" R && rec=1
+        done
+        [ "$rec" = 1 ] && [ "$open" = 1 ] && { reason="chmod -R 777 makes a whole tree world-writable"; return 0; } ;;
+      kubectl)
+        for t in ${args[@]+"${args[@]}"}; do
+          [ "$(unquote "$t")" = delete ] && { reason="kubectl delete removes cluster resources"; return 0; }
+        done ;;
+      terraform|tofu|terragrunt)
+        for t in ${args[@]+"${args[@]}"}; do
+          case "$(unquote "$t")" in
+            destroy|-destroy|--destroy) reason="terraform destroy tears down infrastructure"; return 0 ;;
+          esac
+        done ;;
+      psql|mysql|mariadb|sqlite3|sqlite|sqlcmd|clickhouse|clickhouse-client|duckdb|snowsql|cockroach|supabase|wrangler|bq)
+        sql_client=1 ;;
+      bash|sh|zsh|dash|ksh|eval)
+        if [ "$depth" -lt 2 ]; then
+          local payload=""
+          if [ "$c" = eval ]; then
+            payload="${seg#*eval}"
+          elif [[ "$seg" =~ [[:space:]]-[a-zA-Z]*c[[:space:]]+(.*)$ ]]; then
+            payload="${BASH_REMATCH[1]}"
+          fi
+          payload="${payload#"${payload%%[![:space:]]*}"}"
+          case "$payload" in
+            \'*\') payload="${payload#\'}"; payload="${payload%\'}" ;;
+            \"*\") payload="${payload#\"}"; payload="${payload%\"}" ;;
+          esac
+          [ -n "$payload" ] && scan "$payload" $((depth+1)) && return 0
+        fi ;;
+    esac
+  done < <(split_segments "$text")
+  return 1
+}
+
+check_sql() {
+  local flat m a b ident word
+  flat="$(printf '%s' "$1" | tr '\r\n\t"`' '     ')"
+  if printf '%s' "$flat" | grep -qiE '(^|[^a-z0-9_])drop[[:space:]]+(table|database|schema)([^a-z0-9_]|$)'; then
+    reason="SQL DROP TABLE/DATABASE/SCHEMA"; return 0
+  fi
+  if printf '%s' "$flat" | grep -qiE '(^|[^a-z0-9_])truncate([^a-z0-9_]|$)'; then
+    reason="SQL TRUNCATE"; return 0
+  fi
+  while IFS= read -r m; do
+    read -r a b ident word _ <<< "$m"
+    case "$(lower "${word:-}")" in where|using) ;; *) reason="SQL DELETE without a WHERE clause"; return 0 ;; esac
+  done < <(printf '%s' "$flat" | grep -oiE '(^|[^a-z0-9_])delete[[:space:]]+from[[:space:]]+[a-z0-9_.]+[[:space:]]*[a-z]*' | sed -E 's/^[^dD]//')
+  return 1
+}
+
+if scan "$cmd" 0 || { [ "$sql_client" = 1 ] && check_sql "$cmd"; }; then
+  # Reasons are fixed strings (no quotes or backslashes), so no JSON escaping.
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Craftsman destructive-command guard: %s. Confirm to run it (CRAFTSMAN_DESTRUCTIVE_GUARD=off disables this check)."}}\n' "$reason"
+fi
+
+exit 0
