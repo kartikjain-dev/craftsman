@@ -1,0 +1,8 @@
+[profiles.general]
+model_reasoning_effort = "medium"
+sandbox_mode = "workspace-write"
+approval_policy = "never"
+web_search = "disabled"
+
+[profiles.general.shell_environment_policy]
+inherit = "none"

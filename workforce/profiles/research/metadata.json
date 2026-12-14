@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "model": "claude-sonnet-5-5",
+  "effort": "medium",
+  "first_request_context_budget": 25000,
+  "machine": "asus-preferred",
+  "escalation": "general-for-writes",
+  "on_demand_tools": [
+    "web-fetch"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "allowlist": {
+    "brew": {
+      "scope": "worker-scoped"
+    },
+    "herder": {
+      "scope": "session-scoped"
+    },
+    "supabase": {
+      "scope": "nook-read-only"
+    }
+  }
+}

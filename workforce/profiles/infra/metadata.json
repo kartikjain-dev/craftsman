@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "first_request_context_budget": 30000,
+  "machine": "mac",
+  "escalation": "owner-release",
+  "on_demand_tools": [
+    "vercel-read"
+  ]
+}

@@ -9,6 +9,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Added
+- Nine isolated worker profile templates with task-specific tool and skill allowlists,
+  a dry-run renderer, and fail-closed validation checks (US-199).
+
 ### Fixed
 - Concurrent sessions could lose each other's state-machine audit dates or both show the same
   weekly reminder: `scripts/state_audit.py` now does each read-modify-write of `state-audits.tsv`

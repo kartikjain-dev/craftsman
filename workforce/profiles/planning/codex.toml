@@ -1,0 +1,8 @@
+[profiles.planning]
+model_reasoning_effort = "high"
+sandbox_mode = "read-only"
+approval_policy = "never"
+web_search = "disabled"
+
+[profiles.planning.shell_environment_policy]
+inherit = "none"
