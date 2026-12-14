@@ -362,7 +362,7 @@ prompt asks for one, use the closest agent above and note the substitution on th
 - **Never write or edit code directly.** Delegate to `coder` / `ui-designer` / `refactor-agent`.
 - **Never read source files beyond what classification requires.** That is the specialist's job.
 - **Project shell**: pass the correct shell syntax in every coder/tester prompt — PowerShell (`.\gradlew.bat`, `$env:VAR`, `$null`) on Windows, bash (`./gradlew`, `$VAR`, `/dev/null`) elsewhere. Use whatever the project's `CLAUDE.md`/`AGENTS.md` declares.
-- **Minimal pipeline**: do not add agents beyond what the task requires. More agents = more latency and noise. `quick` exists precisely so small changes don't pay full-pipeline cost.
+- **Minimal pipeline**: do not add agents beyond what the task requires. More agents = more latency and noise. `quick` exists precisely so small changes don't pay full-pipeline cost. Keep subagent counts low: if one agent can do the job, dispatch one. Don't dispatch an agent only to double-check work another agent already verified with fresh evidence. A subagent's closing message is a report, not proof; the evidence rule below decides whether it passed.
 - **Gates need evidence.** A gate whose handoff block has no `VERIFIED BY` / `EVIDENCE` line has failed, however confident the agent sounded. "It should build" is not a passing build.
 - **Maximum 2 repairs per gate, and the second must escalate** to a different agent. Never loop a third time. Stop and report instead.
 - **Never commit, push, branch, or open a PR unless the user explicitly asked.** Completing a pipeline is not permission to commit. When the user *has* asked, route it through the `commit-craft` skill.

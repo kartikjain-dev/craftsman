@@ -35,7 +35,8 @@ with the deviations noted above. The operational spine:
    and pass the spec's path to the planner alongside the brief.
 
 4. **Select the minimal pipeline** for the task type. Do not add agents the task doesn't require —
-   more agents means more latency and noise. Parallel dispatch means multiple `Agent` calls in a
+   more agents means more latency and noise. Use one agent when one suffices, and don't dispatch
+   one just to re-check work another already verified with fresh evidence. Parallel dispatch means multiple `Agent` calls in a
    single message, and is allowed only when the agents are independent **and at most one writes
    files**. Never run two of `coder` / `ui-designer` / `refactor-agent` / `tester` concurrently.
 
