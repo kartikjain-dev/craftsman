@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./craftsman-logo.png" alt="craftsman" width="240">
+  <img src="./craftsman-icon.svg" alt="craftsman" width="240">
 </p>
 
-# craftsman — Claude Code plugin marketplace
+# Craftsman — engineering discipline for AI coding agents
 
 <p align="center">
   <a href="https://github.com/kartikjain-dev/craftsman/actions/workflows/validate.yml"><img src="https://github.com/kartikjain-dev/craftsman/actions/workflows/validate.yml/badge.svg" alt="validate"></a>
@@ -36,6 +36,14 @@ Or from inside a Claude Code session:
 
 Restart Claude Code (or start a new session) after installing, then run `/craftsman:init` in any
 project to get started.
+
+## Try it in five minutes
+
+Use a disposable checkout or a small project with a known bug. Run `/craftsman:doctor` to check the installation, then `/craftsman:init` to review proposed project setup. Try `/craftsman:quick` for a narrow fix or `/craftsman:orchestrate` for a multi-step task. Inspect the diff, run the tests yourself, and compare the final status to the actual output.
+
+Craftsman is native to Claude Code; a Codex CLI export is documented in the [plugin reference](./craftsman-plugin/README.md). Other agent integrations are not claimed as supported.
+
+[Safety and permissions](./docs/safety.md) · [Benchmark protocol](./docs/benchmark-protocol.md) · [Report a problem](https://github.com/kartikjain-dev/craftsman/issues)
 
 ## What you get
 
@@ -98,5 +106,5 @@ re-deriving it. See
 ---
 
 <p align="center">
-  If craftsman saves you a debugging session, a ⭐ helps others find it.
+  If Craftsman saves you a debugging session, a GitHub star helps others find it. Feedback and reproducible bug reports are just as welcome.
 </p>
