@@ -44,7 +44,7 @@ retrying any command or approach that failed once, check
 fix first.
 
 ## Process
-1. Read the relevant source files and their existing tests.
+1. Read the relevant source files and their existing tests. Read every file before you change it.
 2. Identify the exact minimal change needed.
 3. Apply the change — prefer Edit over Write for existing files.
 4. Run the build/verify check declared in the project's `CLAUDE.md`. If none is declared, ask
