@@ -126,9 +126,18 @@ def read_distribution_version(manifest):
     return version(data["version"])
 
 
+# The default macOS and Windows filesystems ignore case, so ~/.Claude is ~/.claude.
+CASE_INSENSITIVE = sys.platform in ("darwin", "win32")
+
+
+def comparable(path):
+    return Path(str(path).casefold()) if CASE_INSENSITIVE else path
+
+
 def guard_output(target, root):
     home = Path.home()
-    home_paths = {home.absolute(), home.resolve()}
+    target = comparable(target)
+    home_paths = {comparable(home.absolute()), comparable(home.resolve())}
     if any(path.parent in home_paths and path.name.startswith(".claude")
            for path in (target, *target.parents)):
         raise ValueError("output overlaps a protected directory")
@@ -140,8 +149,7 @@ def guard_output(target, root):
                for entry in os.environ.get("CRAFTSMAN_PROTECTED_DIRS", "").split(os.pathsep))
     protected.extend(Path(os.path.expanduser(entry)) for entry in entries if entry)
     for path in protected:
-        resolved = path.resolve()
-        for forbidden in (path.absolute(), resolved):
+        for forbidden in (comparable(path.absolute()), comparable(path.resolve())):
             if target == forbidden or forbidden in target.parents or target in forbidden.parents:
                 raise ValueError("output overlaps a protected directory")
 

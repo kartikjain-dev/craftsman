@@ -192,6 +192,43 @@ def distribution_checks(root, home, env):
     print("PASS: version report discovers profiles, includes extra directories, and stays read-only")
 
 
+def case_checks(root, env):
+    home = root / "case-home"
+    (home / ".claude").mkdir(parents=True)
+    (home / "other-config").mkdir()
+    outputs = (home / ".CLAUDE-new", home / ".Claude/dist", home / "other-config/dist")
+    saved = dict(os.environ)
+    os.environ.update(HOME=str(home), CRAFTSMAN_PROTECTED_DIRS=str(home / "OTHER-CONFIG"))
+    sys.path.insert(0, str(PLUGIN / "scripts"))
+    try:
+        import craftsman_distribution as helper
+
+        def refused(output):
+            try:
+                helper.guard_output(output, PLUGIN)
+            except ValueError as error:
+                return "protected directory" in str(error)
+            return False
+
+        helper.CASE_INSENSITIVE = True
+        assert all(refused(output) for output in outputs)
+        # Negative control: a case-sensitive comparison admits every variant.
+        helper.CASE_INSENSITIVE = False
+        assert not any(refused(output) for output in outputs)
+    finally:
+        sys.path.remove(str(PLUGIN / "scripts"))
+        os.environ.clear()
+        os.environ.update(saved)
+    if sys.platform == "darwin":
+        before = fingerprint(root)
+        case_env = {**env, "HOME": str(home),
+                    "CRAFTSMAN_PROTECTED_DIRS": str(home / "OTHER-CONFIG")}
+        for output in outputs:
+            run(case_env, PLUGIN / "scripts/craftsman-export", "codex", "--out", output, status=1)
+        assert fingerprint(root) == before
+    print("PASS: protected paths match regardless of case on macOS and Windows")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -220,3 +257,4 @@ if __name__ == "__main__":
             print("PASS: distribution and version commands fail closed on Windows")
         else:
             distribution_checks(root, home, fixture_env)
+            case_checks(root, fixture_env)
