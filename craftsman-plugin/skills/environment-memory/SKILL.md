@@ -48,12 +48,11 @@ design).
    file-creation side effect the first time it's used organically; do ask before creating the file
    itself if it doesn't exist yet, since that's a new file outside the current project.
 
-## Notion / Obsidian
+## Obsidian and remote mirroring
 
 - Obsidian: the whole `~/.claude/craftsman-memory/` folder is a valid Obsidian vault as-is (plain
   markdown, no export step). Users can **Open folder as vault** on it to get search, backlinks, and
   graph view over the quirks log while Claude Code keeps writing the same files. Nothing here needs
   to change to support that — just keep the plain-markdown format intact.
-- Notion: only mirror an entry to Notion when the user explicitly asks, or when closing out an
-  entry they flagged as important. Never mirror automatically — this file is checked frequently
-  and a network round-trip on every check would defeat the point of keeping it cheap.
+- Mirror an entry to the user's configured destination only when they explicitly ask or when
+  closing out an entry they flagged as important. Keep routine checks local.
