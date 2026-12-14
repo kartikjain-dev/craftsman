@@ -1,3 +1,7 @@
+---
+title: Standalone example
+---
+
 # Using craftsman on an unrelated project
 
 This walk-through uses a fictional static site, `acme-docs`, with no prior craftsman setup.

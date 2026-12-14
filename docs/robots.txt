@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://kartikjain-dev.github.io/craftsman/sitemap.xml

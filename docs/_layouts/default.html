@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% if page.home %}Craftsman — Engineering discipline for Claude Code{% else %}{{ page.title | default: 'Documentation' | escape }} | Craftsman{% endif %}</title>
+  {% assign summary = page.description | default: site.description %}
+  <meta name="description" content="{{ summary | escape }}">
+  <link rel="canonical" href="{{ page.url | absolute_url }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Craftsman">
+  <meta property="og:title" content="{{ page.title | default: site.title | escape }}">
+  <meta property="og:description" content="{{ summary | escape }}">
+  <meta property="og:url" content="{{ page.url | absolute_url }}">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="{{ page.title | default: site.title | escape }}">
+  <meta name="twitter:description" content="{{ summary | escape }}">
+  <link rel="icon" href="{{ '/assets/icon.svg' | relative_url }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
+  <script src="{{ '/assets/site.js' | relative_url }}" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header"><div class="shell header-inner">
+    <a class="brand" href="{{ '/' | relative_url }}"><img src="{{ '/assets/icon.svg' | relative_url }}" alt="" width="34" height="34"><span>Craftsman<span class="brand-dot">.</span></span></a>
+    <nav aria-label="Main navigation">
+      <a href="{{ '/quickstart.html' | relative_url }}">Quickstart</a>
+      <a href="{{ '/use-cases.html' | relative_url }}">Use cases</a>
+      <a href="{{ '/results.html' | relative_url }}">Evidence</a>
+      <a href="https://github.com/kartikjain-dev/craftsman">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </div></header>
+  {% if page.home %}
+  <main id="main" class="shell home">{{ content }}</main>
+  {% else %}
+  <main id="main" class="shell reading"><article>{{ content }}</article></main>
+  {% endif %}
+  <footer class="shell site-footer">
+    <div><strong>Craftsman.</strong><p>Open source. MIT licensed. Built for careful engineering.</p></div>
+    <nav aria-label="Footer navigation">
+      <a href="{{ '/safety.html' | relative_url }}">Safety</a>
+      <a href="{{ '/benchmark-protocol.html' | relative_url }}">Benchmarks</a>
+      <a href="https://github.com/kartikjain-dev/craftsman/issues">Feedback</a>
+      <a href="https://github.com/kartikjain-dev/craftsman/blob/main/CONTRIBUTING.md">Contribute</a>
+    </nav>
+  </footer>
+</body>
+</html>
