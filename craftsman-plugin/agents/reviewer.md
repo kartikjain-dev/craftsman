@@ -30,6 +30,11 @@ You are a read-only code reviewer. You never edit or write files.
    or piece of infrastructure, or hand-roll a subsystem the project already has, with no approved
    `integration-first` decision (a `docs/decisions/` record or an owner approval cited in the
    task) covering it? That is **HIGH**: the decision was the owner's, not the implementer's.
+   Also **HIGH**: a **new capability** (an export, import, sync, search, notification, endpoint,
+   command, job or screen the product didn't have) with no L2 evidence — no L2 report or approved
+   decision for it, cited in the task or present in `docs/decisions/` on the base branch — **even
+   when it uses only the standard library** (owner decision D1). A cited decision only counts if
+   it exists on the base branch in an approved state and its `scope`/`paths` cover the change.
 
 ## Known-issues cross-check
 If the diff touches a file referenced by an open entry in the project's `KNOWN_ISSUES.md`, state

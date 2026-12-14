@@ -71,7 +71,11 @@ handoff. `new-capability=y` when the screen or component brings a function the p
 have yet (an export button, a new flow); a screen that only presents existing data and actions is
 `n`. On `ESCALATE` (a new capability, UI library, service, infrastructure or duplicate) write no
 code and stop with `STATUS: BLOCKED` and `CAVEATS: integration-first L2 required — <trigger>`
-unless your prompt cites an approved decision or owner exception covering it.
+unless your prompt cites an approved decision or owner exception covering it. Check a cited
+decision on the base branch (`git show origin/HEAD:docs/decisions/<file>`): approved, unexpired,
+and its `scope` and `paths` covering this screen; otherwise stop as above. A UI library already in
+the manifest may be reused for what it already does here; that declaration does not approve a new
+use, component family, major version or source.
 
 ## Craft
 

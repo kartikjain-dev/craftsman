@@ -76,6 +76,16 @@ case "$low" in
       Testing-shaped*|Version-control*) msg="${msg} ${discovery}" ;;
     esac ;;
 esac
+# A bug report that also asks for something new ("fix the login bug and add
+# CSV export") keeps the bug discipline and gets the discovery nudge too. Only
+# an explicit add/build clause counts: "the implementation of" names old code.
+case "${msg:-}" in
+  Bug-shaped*)
+    case "$low" in
+      *" and add "*|*"also add"*|*"add a "*|*"add an "*|*"add support"*|*"add "*export*|*"add "*import*|*"new feature"*|*"let users"*|*integrate*|*"build a "*|*"and implement "*)
+        msg="${msg} ${discovery}" ;;
+    esac ;;
+esac
 
 [ -n "${msg:-}" ] && emit "$msg"
 
