@@ -375,6 +375,11 @@ skills and agents that are no longer shipped, and checks every target first, so 
 write stops it before anything changes (`--force` overwrites). `--dry-run` previews, including
 conflicts and removals; `--uninstall` removes exactly what the export wrote.
 
+On macOS and Linux, `scripts/craftsman-version-report` uses Python 3.11 or newer
+to report installed versions and skill drift for Claude Code and Codex. It
+discovers `~/.claude*` directories containing `plugins/installed_plugins.json`.
+Use `--config-dir DIR` for each additional Claude configuration directory.
+
 ### `/craftsman:models [list | show | set <preset> | reset | env | export codex]`
 
 Picks which models the agents run on and, for gateway presets, which settings Claude Code needs.

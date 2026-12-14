@@ -145,18 +145,39 @@ def distribution_checks(root, home, env):
         "craftsman@craftsman": [{"version": "0.0.0", "installPath": str(cache)}],
     }}))
     (claude / "settings.json").write_text('{"enabledPlugins":{"craftsman@craftsman":true}}')
+    discovered = home / ".claude-work"
+    (discovered / "plugins").mkdir(parents=True)
+    (discovered / "plugins/installed_plugins.json").write_text('{"plugins":{}}')
+    (home / ".claude-unused").mkdir()
+    (home / ".claude-file").touch()
+    external = root / discovered.name
+    external.mkdir()
+    (external / "settings.json").write_text('{"enabledPlugins":{"craftsman@craftsman":true}}')
+    custom = home / "custom profile"
+    (custom / "plugins").mkdir(parents=True)
+    (custom / "plugins/installed_plugins.json").write_text('{"plugins":{}}')
     codex = home / ".codex"
     codex.mkdir()
     (codex / "config.toml").write_text('[plugins."craftsman@craftsman"]\nenabled = false\n')
     shutil.copytree(second / "skills", skills, dirs_exist_ok=True)
     before = fingerprint(root)
-    versions = json.loads(run(env, sys.executable, "-X", "utf8", "-IB", PLUGIN / "scripts/craftsman-version-report"))
+    report = (sys.executable, "-X", "utf8", "-IB", PLUGIN / "scripts/craftsman-version-report")
+    versions = json.loads(run(env, *report))
+    assert versions["claude"].keys() == {".claude", ".claude-work"}
     main_claude = versions["claude"][".claude"]
     assert main_claude["enabled"] and main_claude["installs"][0]["skill_drift"]["version"] == "mismatch"
+    assert versions["claude"][".claude-work"] == {"enabled": False, "installs": []}
     assert versions["codex_plugin"]["enabled"] is False
     assert versions["codex_shared_skills"]["skill_drift"]["version"] == "unknown"
+    extended = json.loads(run(env, *report, "--config-dir", external,
+                              "--config-dir", "~/custom profile", "--config-dir", discovered))
+    assert extended["claude"] == {
+        **versions["claude"],
+        str(external): {"enabled": True, "installs": []},
+        str(custom): {"enabled": False, "installs": []},
+    }
     assert fingerprint(root) == before
-    print("PASS: version report is read-only and flags inconsistent metadata")
+    print("PASS: version report discovers profiles, includes extra directories, and stays read-only")
 
 
 if __name__ == "__main__":
