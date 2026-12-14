@@ -152,6 +152,26 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# hooks/pretooluse-destructive-guard
+# Proves: destructive commands get permissionDecision "ask", the must-pass
+# table stays silent, the opt-out works and bad input fails open
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  guard_bash="$BASH"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) guard_bash="$(cygpath -aw "$BASH")" ;;
+  esac
+  if guard_out=$(CRAFTSMAN_TEST_BASH="$guard_bash" "$pybin" -B "$TESTBED/tests/test_destructive_guard.py" 2>&1); then
+    ok "destructive-guard: must-ask / must-pass table, opt-out, fail-open"
+  else
+    printf '%s\n' "$guard_out" | tail -60
+    fail "destructive-guard: must-ask / must-pass table, opt-out, fail-open"
+  fi
+else
+  fail "destructive-guard: no working python3/python found"
+fi
+
+# ---------------------------------------------------------------------------
 # skills/workspace-overlays + privacy scan
 # Proves: layered config precedence, isolation, malformed/secret handling,
 # Claude hook and Codex bootstrap discovery; no private data in tracked files

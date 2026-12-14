@@ -78,6 +78,7 @@ craftsman-plugin/
     ├── pretooluse-graphify-bash      "Use graphify first" hint when a command starts with grep/rg/find (not a piped filter)
     ├── pretooluse-graphify-read      Same hint on Read/Glob of source files
     ├── pretooluse-git-guard          commit-craft hint on git commit/push/tag & gh pr calls
+    ├── pretooluse-destructive-guard  Asks before destructive commands (rm -rf, reset --hard, DROP TABLE…)
     ├── pretooluse-edit-guard         File-pattern skill hints, state-write nudge, close-out markers
     ├── pretooluse-skill-state-audit  Records the date whenever implicit-state-machines runs
     └── stop-closeout                 Nudges caveats-and-status once (plus a state check), after real edits, unless the reply already has both
@@ -471,6 +472,7 @@ plugin) and fires only when a real signal matches, so quiet turns stay quiet.
 |---|---|---|
 | `userpromptsubmit-task-router` (UserPromptSubmit) | Your prompt matches a task shape (bug, feature, refactor, security, release, CI, testing, docs, launch, version-control) | The matching agent + skill for that shape; at most one primary nudge per prompt |
 | `pretooluse-git-guard` (PreToolUse: Bash) | A `git commit`/`push`/`tag` or `gh pr` command is about to run | `commit-craft` conventions |
+| `pretooluse-destructive-guard` (PreToolUse: Bash) | A destructive command is about to run: `rm -rf` outside build/cache dirs, `git reset --hard` / `clean -f` / `push --force` / `branch -D` / `checkout -- .` / `stash drop`, SQL `DROP`/`TRUNCATE`/`DELETE` without `WHERE`, `dd of=/dev/…`, `mkfs`, `chmod -R 777`, `kubectl delete`, `terraform destroy` | Returns `permissionDecision: "ask"` so you confirm first (never blocks). Opt out with `CRAFTSMAN_DESTRUCTIVE_GUARD=off`; limits in [docs/safety.md](../docs/safety.md) |
 | `pretooluse-edit-guard` (PreToolUse: Edit/Write/MultiEdit) | Editing a special file — `KNOWN_ISSUES.md`, a test file, or a CI workflow; or an edit that writes a status value, status constraint, lifecycle enum or busy flag (first one per session) | `logging-tradeoffs` / tester discipline / cicd-debugger / `implicit-state-machines`. Also drops the session markers the Stop hook reads |
 | `pretooluse-skill-state-audit` (PreToolUse: Skill) | `implicit-state-machines` is requested | Records a start event silently |
 | `stop-closeout` (Stop) | The session actually changed code (marker present) and hasn't been reminded yet | `caveats-and-status` close-out, exactly once; when state was written, also a check of those machines |
