@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -36,11 +38,11 @@ class AuditCompletionTest(unittest.TestCase):
         self.tsv.write_text(f"{self.repo}\t{self.old}\t0\n/other\t5\t6\n", encoding="utf-8")
         self.before = self.tsv.read_bytes()
 
-    def helper(self, action):
+    def helper(self, action, repo=None):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), action, str(self.repo)],
+            [sys.executable, str(SCRIPT), action, str(repo or self.repo)],
             check=True, capture_output=True, text=True, timeout=10,
-        ).stdout
+        )
 
     def load_skill(self, skill="craftsman:implicit-state-machines"):
         payload = {"tool_input": {"skill": skill}, "cwd": str(self.repo)}
@@ -54,6 +56,72 @@ class AuditCompletionTest(unittest.TestCase):
     def assert_attempt(self, status):
         attempt = json.loads(self.attempts.read_text(encoding="utf-8"))[str(self.repo)]
         self.assertEqual(attempt["status"], status)
+
+    def assert_refused(self):
+        before = self.tsv.read_bytes()
+        result = self.helper("complete")
+        self.assertEqual(result.stdout, "")
+        self.assertIn("fresh start for this project", result.stderr)
+        self.assertEqual(self.tsv.read_bytes(), before)
+
+    def test_completion_requires_a_start_for_the_same_root(self):
+        self.assert_refused()
+        # A separate repository may have an active start without authorizing this root.
+        other = self.repo.parent / "other"
+        subprocess.run(["git", "init", "-q", "--template=", str(other)], check=True, capture_output=True)
+        self.helper("started", other)
+        self.assert_refused()
+
+    def test_start_must_be_recent_and_newer_than_completion(self):
+        for started in (self.now - 86401, self.old, self.now + 1):
+            with self.subTest(started=started):
+                audit.note_attempt(str(self.repo), started, "started")
+                self.assertFalse(audit.complete(str(self.repo), self.now))
+                self.assertEqual(self.tsv.read_bytes(), self.before)
+        # Equality to the last completion also refuses an otherwise fresh start.
+        self.tsv.write_text(f"{self.repo}\t{self.now - 1}\t0\n", encoding="utf-8")
+        audit.note_attempt(str(self.repo), self.now - 1, "started")
+        self.assert_refused()
+        self.helper("started")
+        self.assertEqual(self.helper("complete").stdout, "Whole-project audit recorded.\n")
+        self.assert_attempt("completed")
+
+    def test_corrupt_attempts_are_quarantined(self):
+        quarantine = self.attempts.with_suffix(".json.corrupt")
+        for invalid in (b"{broken", b"[]", b"\xff"):
+            with self.subTest(invalid=invalid):
+                self.attempts.write_bytes(invalid)
+                self.helper("started")
+                self.assertEqual(quarantine.read_bytes(), invalid)
+                self.assert_attempt("started")
+                self.assertEqual(self.tsv.read_bytes(), self.before)
+
+    def test_rendered_outcome_block_falls_back_to_python_without_claude_env(self):
+        command = (PLUGIN / "commands" / "state-machines.md").read_text(encoding="utf-8")
+        self.assertIn("skill's audit outcome step", command)
+        skill = (PLUGIN / "skills" / "implicit-state-machines" / "SKILL.md").read_text(encoding="utf-8")
+        match = re.search(r"```bash\n(helper=.*?)\n```", skill, re.S)
+        self.assertIsNotNone(match, "expected a Bash block with literal path placeholders")
+        block = match.group(1)
+        rendered = block.replace("'/absolute/plugin/path/scripts/state_audit.py'", shlex.quote(str(SCRIPT)))
+        rendered = rendered.replace("'/absolute/root/of/audited/repo'", shlex.quote(str(self.repo)))
+        bin_dir = self.repo.parent / "bin"
+        bin_dir.mkdir()
+        for name, shell in {
+            "python3": "exit 1",
+            "python": f'exec {shlex.quote(sys.executable)} "$@"',
+        }.items():
+            stub = bin_dir / name
+            stub.write_text(f"#!/usr/bin/env bash\n{shell}\n", encoding="utf-8")
+            stub.chmod(0o755)
+        env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        env.pop("CLAUDE_PLUGIN_ROOT", None)
+        env.pop("CLAUDE_PROJECT_DIR", None)
+        self.helper("started")
+        result = subprocess.run(["bash", "-c", rendered], env=env, cwd=bin_dir,
+                                capture_output=True, check=True, text=True, timeout=10)
+        self.assertEqual(result.stdout, "Whole-project audit recorded.\n")
+        self.assert_attempt("completed")
 
     def test_skill_loaded_then_aborted(self):
         self.load_skill("craftsman:commit-craft")
@@ -69,7 +137,11 @@ class AuditCompletionTest(unittest.TestCase):
             self.helper(status)
             self.assertEqual(self.tsv.read_bytes(), self.before, status)
             self.assert_attempt(status)
+            self.assert_refused()
         self.assertIn("31 days ago", audit.due(str(self.repo), self.now))
+        self.helper("started")
+        self.assertEqual(self.helper("complete").stdout, "Whole-project audit recorded.\n")
+        self.assert_attempt("completed")
 
     def test_full_completion_and_reminder_timing(self):
         self.assertIsNone(audit.due(str(self.repo), self.old + 30 * audit.DAY - 1))
@@ -78,9 +150,10 @@ class AuditCompletionTest(unittest.TestCase):
         self.assertIsNone(audit.due(str(self.repo), first + audit.NUDGE_EVERY - 1))
         self.assertIn("37 days ago", audit.due(str(self.repo), first + audit.NUDGE_EVERY))
         self.tsv.write_bytes(self.before)
-        self.assertEqual(self.helper("complete"), "Whole-project audit recorded.\n")
         self.load_skill()
-        self.assertEqual(self.helper("complete"), "Whole-project audit recorded.\n")
+        self.assertEqual(self.helper("complete").stdout, "Whole-project audit recorded.\n")
+        self.assert_attempt("completed")
+        self.assert_refused()
         project, other = self.tsv.read_text(encoding="utf-8").splitlines()
         root, audited, nudged = project.split("\t")
         self.assertEqual((root, nudged, other), (str(self.repo), "0", "/other\t5\t6"))
@@ -97,7 +170,7 @@ class AuditCompletionTest(unittest.TestCase):
 
     def test_disabled_reminders_leave_existing_tsv_alone(self):
         with patch.dict(os.environ, CRAFTSMAN_STATE_AUDIT_DAYS="0"):
-            self.assertEqual(self.helper("due"), "")
+            self.assertEqual(self.helper("due").stdout, "")
         self.assertEqual(self.tsv.read_bytes(), self.before)
 
     def test_old_writer_leaves_new_state_and_three_column_rows(self):

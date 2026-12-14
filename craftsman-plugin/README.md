@@ -248,17 +248,23 @@ Hooks keep this checked without being asked:
   removed.
 
 The audit workflow explicitly runs `state_audit.py complete` after a successful whole-project
-audit. Starts, partial or focused results, failures, and reported cancellations go in
-`state-audit-attempts.json` beside the TSV, with the latest non-completion event per project.
-The reminder reads only the TSV. An abrupt cancellation may leave a start event. Older versions
-ignore the JSON file, but their skill hooks still stamp the shared TSV on load. The TSV cannot
-distinguish an old premature stamp from a completed audit.
+audit. The latest event per project goes in `state-audit-attempts.json` beside the TSV,
+including completion. The reminder reads only the TSV. An abrupt cancellation may leave a
+start event. Older versions ignore the JSON file, but their skill hooks still stamp the shared
+TSV on load. The TSV cannot distinguish an old premature stamp from a completed audit.
 
-If the completion step could not run, the reminder can recur. After verifying a successful
-whole-project audit, record it manually with
-`python3 "/path/to/craftsman-plugin/scripts/state_audit.py" complete "/path/to/project"` using the
-same `CRAFTSMAN_CONFIG_DIR` as the audit if set. The helper confirms storage with
-`Whole-project audit recorded.`
+Completion requires the latest event for the project to be a start within 24 hours and newer
+than the last completion. A partial, failed, or cancelled outcome requires a new start.
+If the outcome step could not run, the reminder can recur. After verifying a successful
+whole-project audit, use a working Python 3 interpreter (`python3` or `python`) in a terminal:
+
+```sh
+python3 "/path/to/craftsman-plugin/scripts/state_audit.py" started "/path/to/project"
+python3 "/path/to/craftsman-plugin/scripts/state_audit.py" complete "/path/to/project"
+```
+
+Use the same `CRAFTSMAN_CONFIG_DIR` as the audit if set. Start in a later second than any
+prior completion. The helper confirms storage with `Whole-project audit recorded.`
 
 To roll back, revert the audit hook, helper, and workflow changes together. Keep the existing
 three-column TSV, lock, and JSON sidecar. Rollback requires no audit record deletion or migration.
