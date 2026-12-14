@@ -9,6 +9,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Added
+- Generate a versioned Codex distribution from canonical Craftsman skills and agents,
+  and check installed skill drift without modifying the target.
+- Report cross-profile Craftsman versions and Herder idle sessions and resources
+  with read-only local commands.
+
 ## [0.14.0] - 2026-12-08
 
 ### Added
