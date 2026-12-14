@@ -56,6 +56,8 @@ const server = http.createServer((req,res) => {
     }
     await page.goto(origin+prefix);
     await page.getByRole("button",{name:"Copy commands"}).click();
+    // Clipboard writes resolve asynchronously; wait for the real completion signal.
+    await page.waitForFunction(() => document.querySelector("[role=status]").textContent === "Commands copied.");
     assert.match(await page.getByRole("status").innerText(),/Commands copied/);
     assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/claude plugin install craftsman@craftsman/);
     const step = page.locator("details").nth(1);
