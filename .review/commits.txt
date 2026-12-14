@@ -1,0 +1,11 @@
+12b25ed kartikjain-dev
+Record only completed whole-project state audits
+
+Loading the skill previously deferred reminders even when the audit
+was interrupted or scoped. Require an explicit completion signal and
+keep attempt metadata separate from the shared legacy TSV.
+
+Cover the lifecycle and reminder timing in the testbed for US-159.
+
+Herder-Session: 01M9RXSDSGTNC3GQRSE0JNR134
+---
