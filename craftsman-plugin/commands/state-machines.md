@@ -17,7 +17,9 @@ Apply the `implicit-state-machines` skill (load it with the Skill tool) and foll
    recovery on every path, monotonicity, unguarded writes, crash mid-transition, concurrency and
    lifetime.
 4. Report in the skill's output format: the catalogue, then the findings, each traced to code.
+5. Follow the skill's audit outcome step once. Any non-empty focus makes this a scoped run.
+   Record `complete` only after a successful whole-project audit with an empty focus.
 
-Read-only: do not edit code, migrations or data. If a finding needs fixing, say so and offer to
+Keep project code, migrations and data read-only. If a finding needs fixing, say so and offer to
 hand it to the `debugger` or `coder` agent. Close with Status and Caveats (`caveats-and-status`),
 naming any layer you could not inspect.

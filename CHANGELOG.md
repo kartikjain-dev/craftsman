@@ -10,6 +10,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Fixed
+- Loading the state-machine audit skill no longer refreshes whole-project audit freshness.
+  Only explicit completion of a successful whole-project audit updates the existing three-column
+  TSV. Starts, scoped or partial outcomes, failures, and reported cancellations go in a separate
+  file under the same lock. Older plugin hooks can still stamp the shared TSV on skill load.
 - Concurrent sessions could lose each other's state-machine audit dates or both show the same
   weekly reminder: `scripts/state_audit.py` now does each read-modify-write of `state-audits.tsv`
   under an OS file lock (`flock` on macOS/Linux, `msvcrt.locking` on Windows) on a sidecar

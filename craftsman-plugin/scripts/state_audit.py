@@ -4,7 +4,9 @@
     state_audit.py scan            hook JSON on stdin (Edit/Write/MultiEdit);
                                    prints what kinds of state write the edit makes,
                                    one per line, or nothing
-    state_audit.py record <dir>    note that <dir>'s project was just audited
+    state_audit.py complete <dir>  note a successful whole-project audit
+    state_audit.py started|partial|failed|cancelled <dir>
+                                   note a non-completion outcome
     state_audit.py due <dir>       print a reminder line when <dir>'s project is
                                    overdue for an audit (at most once a week)
 
@@ -12,6 +14,11 @@ Audit dates live in $CRAFTSMAN_CONFIG_DIR/state-audits.tsv (default
 ~/.claude/craftsman), one line per project root: path, last audit, last reminder
 (epoch seconds; 0 = never). CRAFTSMAN_STATE_AUDIT_DAYS sets how old an audit may
 get (default 30); 0 turns the reminder off.
+
+The latest non-completion event per project goes in state-audit-attempts.json
+under the same lock. Reminders use only the TSV. Older versions only rewrite
+the TSV, so they cannot erase those events, but their hooks can still stamp an
+audit date prematurely.
 
 Every change to the file is one read-modify-write under an exclusive lock on the
 sidecar file state-audits.tsv.lock (see _transact), so concurrent sessions can't
@@ -30,7 +37,7 @@ parse is never updated, so a later version's data for it can't be overwritten
 (see _transact). See _save for the exact order and for what happens to line
 endings.
 
-Every failure is silent: a hook must never break the session.
+Every failure is silent. The explicit complete command acknowledges success.
 """
 
 import contextlib
@@ -185,13 +192,15 @@ def _save(rows, extra, lines, changed):
             out.append(row(key))
     out.extend(row(root) for root in sorted(changed) if root not in last and root in rows)
 
-    path = _store()
+    _replace_text(_store(), "".join(text + "\n" for text in out))
+
+
+def _replace_text(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            for text in out:
-                f.write(text + "\n")
+            f.write(text)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -300,15 +309,39 @@ def _transact(change, default=None):
         return result
 
 
-def record(directory, now):
+def complete(directory, now):
     root = project_root(directory)
     if not root:
         return
 
     def change(rows):
-        rows[root] = [now, rows.get(root, [0, 0])[1]]
+        audited, nudged = rows.get(root, [0, 0])
+        rows[root] = [max(audited, now), nudged]
+        return True
 
-    _transact(change)
+    return _transact(change)
+
+
+def note_attempt(directory, now, status):
+    root = project_root(directory)
+    if not root:
+        return
+
+    path = os.path.join(os.path.dirname(_store()), "state-audit-attempts.json")
+    with _locked() as held:
+        if not held:
+            return
+        try:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    attempts = json.load(f)
+            except FileNotFoundError:
+                attempts = {}
+            if isinstance(attempts, dict):
+                attempts[root] = {"status": status, "at": now}
+                _replace_text(path, json.dumps(attempts) + "\n")
+        except (OSError, ValueError):
+            pass
 
 
 def due(directory, now):
@@ -355,8 +388,11 @@ def main(argv):
             return 0
         for kind in scan(data if isinstance(data, dict) else {}):
             print(kind)
-    elif cmd == "record" and len(argv) > 2:
-        record(argv[2], now)
+    elif cmd == "complete" and len(argv) == 3:
+        if complete(argv[2], now):
+            print("Whole-project audit recorded.")
+    elif cmd in ("started", "partial", "failed", "cancelled") and len(argv) == 3:
+        note_attempt(argv[2], now, cmd)
     elif cmd == "due" and len(argv) > 2:
         line = due(argv[2], now)
         if line:
