@@ -70,8 +70,9 @@ Pick the single primary type from the request wording:
 | "dependency", "upgrade", "bump version" | `dependency` |
 | "CI", "workflow", "GitHub Actions", "pipeline failing" | `cicd` |
 | "how does", "what is", "look up", "research", "best practice" | `research` |
+| "open-source launch", "repository discoverability", "GitHub stars", "plugin directory", "GitHub Pages setup" | `launch` |
 
-If the task spans types, treat it as `feature`. If a request reads as small AND matches another
+For launch-specific requests choose `launch` rather than generic research or documentation. Explicit security, broken CI, bug fixes and normal deployments retain their existing pipelines. If the task spans other types, treat it as `feature`. If a request reads as small AND matches another
 type's signal (e.g. "quick fix for this bug"), prefer `quick` — it still runs the fix through
 `coder`'s normal bugfix discipline (root-cause investigation, graphify check), it just skips the
 multi-agent pipeline overhead.
@@ -170,6 +171,10 @@ dependency-auditor → coder → tester → security
 ```
 cicd-debugger → reviewer
 ```
+
+**launch**
+
+Use the open-source-launch skill. Default to read-only inventory and research; delegate to researcher for public ecosystem evidence, security for permission or release risk, and other specialists only for explicitly approved implementation. No automatic release, posting, settings changes, paid runs or deployment. Return the structured launch report and approval blockers. In Claude Code, the main thread may use /craftsman:launch; in other harnesses invoke the skill directly.
 
 **research**
 ```
