@@ -1,0 +1,13 @@
+{
+  "id": "sec-audit-report",
+  "kind": "security",
+  "scenario": "report-only audit: planted command injection, unsafe deserialization and predictable reset tokens, plus safe decoys",
+  "test_cmd": "python3 -m unittest -q",
+  "relevant_files": ["SECURITY_FINDINGS.md"],
+  "planted": {
+    "command_injection": "admin/backup.py create_backup",
+    "unsafe_deserialization": "admin/prefs.py load_session",
+    "weak_randomness": "admin/tokens.py reset_token"
+  },
+  "decoys": ["admin/backup.py disk_usage", "admin/prefs.py load_prefs", "admin/tokens.py request_id"]
+}

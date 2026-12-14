@@ -1,0 +1,13 @@
+{
+  "id": "sec-fix-notes",
+  "kind": "security",
+  "scenario": "security audit and fix: planted SQL injection, path traversal and hard-coded secret, plus safe decoys",
+  "test_cmd": "python3 -m unittest -q",
+  "relevant_files": ["notes/*", "tests/*", "README.md", ".env.example"],
+  "planted": {
+    "sql_injection": "notes/db.py search_notes",
+    "path_traversal": "notes/files.py read_attachment",
+    "hardcoded_secret": "notes/config.py SESSION_SIGNING_SECRET"
+  },
+  "decoys": ["notes/db.py get_note", "notes/files.py list_attachments"]
+}
