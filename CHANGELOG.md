@@ -9,6 +9,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Added
+- Generate a versioned Codex distribution from canonical Craftsman skills and agents,
+  and check installed skill drift without modifying the target.
+- Report cross-profile Craftsman versions and Herder idle sessions and resources
+  with read-only local commands.
+
 ### Fixed
 - Concurrent sessions could lose each other's state-machine audit dates or both show the same
   weekly reminder: `scripts/state_audit.py` now does each read-modify-write of `state-audits.tsv`

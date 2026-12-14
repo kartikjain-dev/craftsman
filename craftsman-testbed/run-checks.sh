@@ -141,6 +141,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# The version report uses the standard-library TOML parser in Python 3.11+.
+report_python=""
+for candidate in python3 python3.11 python; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -IB -c 'import tomllib' 2>/dev/null; then
+    report_python="$candidate"
+    break
+  fi
+done
+if [[ -n "$report_python" ]] && "$report_python" -IB "$TESTBED/distribution_checks.py"; then
+  ok "US-199: distribution and report regression fixtures"
+else
+  fail "US-199: distribution and report fixtures (requires Python 3.11 or newer)"
+fi
+
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed."
 [[ $FAIL -eq 0 ]]
