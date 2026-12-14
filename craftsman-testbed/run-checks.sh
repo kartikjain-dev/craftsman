@@ -125,6 +125,22 @@ done
 [[ $EMPTY_FAIL -eq 0 ]] && ok "new-empty: no stack markers present (correct for empty project)"
 
 # ---------------------------------------------------------------------------
+# scripts/state_audit.py
+# Proves: concurrent hooks keep every project's audit row, claim a reminder
+# once, and give up on a held lock within the bound (temp dirs only)
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if audit_out=$("$pybin" "$TESTBED/tests/test_state_audit.py" 2>&1); then
+    ok "state_audit: concurrency and compatibility tests"
+  else
+    printf '%s\n' "$audit_out"
+    fail "state_audit: concurrency and compatibility tests"
+  fi
+else
+  fail "state_audit: no working python3/python found"
+fi
+
+# ---------------------------------------------------------------------------
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed."
 [[ $FAIL -eq 0 ]]

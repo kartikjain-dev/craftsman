@@ -13,9 +13,27 @@ Audit dates live in $CRAFTSMAN_CONFIG_DIR/state-audits.tsv (default
 (epoch seconds; 0 = never). CRAFTSMAN_STATE_AUDIT_DAYS sets how old an audit may
 get (default 30); 0 turns the reminder off.
 
+Every change to the file is one read-modify-write under an exclusive lock on the
+sidecar file state-audits.tsv.lock (see _transact), so concurrent sessions can't
+drop each other's rows or both claim one reminder. That holds only among writers
+that take the lock: craftsman 0.14.0 and earlier rewrite the same file without
+it, so every account sharing one config directory has to upgrade together.
+LOCK_WAIT bounds the wait for the lock, and when it runs out the update is
+skipped (see _transact for which way that errs). It does not bound creating the
+directory, opening the lock file or reading and writing the TSV, which can still
+stall on a stalled filesystem.
+
+A rewrite keeps every line it didn't change, with the same content and in the
+same order. That includes lines it can't parse (malformed, or a later version's
+format) and any columns after the third. A project that has any line it can't
+parse is never updated, so a later version's data for it can't be overwritten
+(see _transact). See _save for the exact order and for what happens to line
+endings.
+
 Every failure is silent: a hook must never break the session.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -25,6 +43,8 @@ import time
 
 DAY = 86400
 NUDGE_EVERY = 7 * DAY
+LOCK_WAIT = 1.0     # seconds a hook may wait for the store lock
+LOCK_POLL = 0.02    # seconds between lock attempts
 
 # What a state write looks like in an edit. Each pattern names one kind; the
 # hook reports the kinds, not the lines, so the nudge stays short.
@@ -99,39 +119,196 @@ def _store():
 
 
 def _load():
-    rows = {}
+    """Read the store: (rows, extra, lines, ambiguous).
+
+    rows maps project root -> [last audit, last reminder]. extra maps root ->
+    any columns after the third, as text. lines is every line in file order, as
+    (key, content without its newline). key is the line's first column when the
+    line has a tab and that column isn't empty, so a line that doesn't parse
+    still belongs to its root. Otherwise key is None. Each line is parsed on
+    its own (int(), as before): a line with a bad or odd field just stays
+    unparsed and never stops other rows from loading. ambiguous is the set of
+    roots that have at least one line that doesn't parse. When a root has
+    several parseable lines, the last one counts.
+
+    A missing file is an empty store. Any other failure to open, read or decode
+    raises (OSError / ValueError), so a caller never mistakes a half-read file
+    for the whole one.
+    """
+    rows, extra, lines, ambiguous = {}, {}, [], set()
     try:
-        with open(_store(), encoding="utf-8") as f:
-            for line in f:
-                cols = line.rstrip("\n").split("\t")
-                if len(cols) == 3:
-                    try:
-                        rows[cols[0]] = [int(cols[1]), int(cols[2])]
-                    except ValueError:
-                        pass
-    except OSError:
-        pass
-    return rows
+        f = open(_store(), encoding="utf-8")
+    except FileNotFoundError:
+        return rows, extra, lines, ambiguous
+    with f:
+        for line in f:
+            text = line.rstrip("\n")
+            cols = text.split("\t")
+            key = cols[0] if len(cols) > 1 and cols[0] else None
+            lines.append((key, text))
+            if key is None:
+                continue
+            try:
+                audited, nudged = int(cols[1]), int(cols[2])
+            except (IndexError, ValueError):
+                ambiguous.add(key)
+                continue
+            rows[key] = [audited, nudged]
+            extra[key] = cols[3:]
+    return rows, extra, lines, ambiguous
 
 
-def _save(rows):
+def _save(rows, extra, lines, changed):
+    """Replace the store atomically, rewriting only the roots in changed.
+
+    Every other line is written back with its content unchanged and in its
+    original order. A changed root that already has lines gets one row, in
+    place of its last line, keeping that line's columns after the third. Its
+    earlier duplicate lines are removed, so no updated root has two lines.
+    changed never holds a root with a line that doesn't parse (_transact
+    skips those transactions), so only parsed lines are ever replaced. A changed root with no
+    line yet is added at the end (in sorted order when there are several).
+    The file is written in text mode, so line endings come out native (CRLF on
+    Windows), and the last line always ends in one. On failure the temp file
+    is removed and the original store is left as it was.
+    """
+    def row(root):
+        audited, nudged = rows[root]
+        return "\t".join([root, str(audited), str(nudged), *extra.get(root, [])])
+
+    last = {key: i for i, (key, _) in enumerate(lines) if key in changed}
+    out = []
+    for i, (key, text) in enumerate(lines):
+        if key not in changed:
+            out.append(text)
+        elif last[key] == i and key in rows:
+            out.append(row(key))
+    out.extend(row(root) for root in sorted(changed) if root not in last and root in rows)
+
     path = _store()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        for root in sorted(rows):
-            audited, nudged = rows[root]
-            f.write(f"{root}\t{audited}\t{nudged}\n")
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            for text in out:
+                f.write(text + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+
+
+def _try_lock(fd):
+    """Take the exclusive lock on fd without blocking; OSError when it's held."""
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(fd):
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    # POSIX: closing the descriptor releases the flock.
+
+
+@contextlib.contextmanager
+def _locked(wait=LOCK_WAIT):
+    """Hold the store's exclusive lock; yields True when held, False on timeout.
+
+    An OS lock (flock / msvcrt.locking) on a sidecar .lock file, not a
+    create-if-absent lock file: the kernel drops it when its holder exits or is
+    killed, so a crashed hook never leaves a stale lock to detect and break.
+    The .lock file itself is never deleted (deleting it would let two processes
+    lock two different files).
+    """
+    path = _store() + ".lock"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        yield False
+        return
+    held = False
+    try:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                _try_lock(fd)
+                held = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(LOCK_POLL)
+        yield held
+    finally:
+        if held:
+            try:
+                _unlock(fd)
+            except OSError:
+                pass
+        os.close(fd)
+
+
+def _transact(change, default=None):
+    """Run change(rows) as one locked read-modify-write and return its result.
+
+    rows maps project root -> [last audit, last reminder]; change mutates it in
+    place. The file is rewritten (atomic rename, so lock-free readers never see
+    a partial file) only when rows changed, and then only the changed roots'
+    lines change (see _save). Keep change short and free of I/O: it runs inside
+    the lock every hook shares.
+
+    When the lock can't be had within LOCK_WAIT, the store exists but can't be
+    read in full, or the rewrite fails, the store is left as it was and default
+    is returned. That errs toward losing this one update, never another
+    project's row: a skipped record means a reminder may come again later, a
+    skipped due means no reminder this session.
+
+    A root with any line that doesn't parse (malformed, or a format this
+    version doesn't know) is ambiguous. When change touches an ambiguous root,
+    the whole transaction is skipped like a lock timeout: nothing is written
+    and default is returned, so due gives no reminder and record doesn't land.
+    That holds until the line is fixed or removed, or a version that
+    understands it takes over. Its data is never overwritten, and no unstored
+    reminder can repeat.
+    """
+    with _locked() as held:
+        if not held:
+            return default
+        try:
+            rows, extra, lines, ambiguous = _load()
+        except (OSError, ValueError):
+            return default
+        before = {root: list(cols) for root, cols in rows.items()}
+        result = change(rows)
+        changed = {root for root in set(rows) | set(before) if rows.get(root) != before.get(root)}
+        if changed & ambiguous:
+            return default
+        if changed:
+            try:
+                _save(rows, extra, lines, changed)
+            except OSError:
+                return default
+        return result
 
 
 def record(directory, now):
     root = project_root(directory)
     if not root:
         return
-    rows = _load()
-    rows[root] = [now, rows.get(root, [0, 0])[1]]
-    _save(rows)
+
+    def change(rows):
+        rows[root] = [now, rows.get(root, [0, 0])[1]]
+
+    _transact(change)
 
 
 def due(directory, now):
@@ -144,14 +321,20 @@ def due(directory, now):
     root = project_root(directory)
     if not root:
         return None
-    rows = _load()
-    audited, nudged = rows.get(root, [0, 0])
-    if audited and now - audited < days * DAY:
+
+    def claim(rows):
+        # Check and claim in one transaction, so only one session gets it.
+        audited, nudged = rows.get(root, [0, 0])
+        if audited and now - audited < days * DAY:
+            return None
+        if nudged and now - nudged < NUDGE_EVERY:
+            return None
+        rows[root] = [audited, now]
+        return audited
+
+    audited = _transact(claim)
+    if audited is None:
         return None
-    if nudged and now - nudged < NUDGE_EVERY:
-        return None
-    rows[root] = [audited, now]
-    _save(rows)
     name = os.path.basename(root)
     when = f"was last audited {(now - audited) // DAY} days ago" if audited else "has not been audited yet"
     return (
