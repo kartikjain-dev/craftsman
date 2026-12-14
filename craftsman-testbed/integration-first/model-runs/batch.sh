@@ -1,17 +1,37 @@
 #!/usr/bin/env bash
-# batch.sh <specfile> [parallel]  — each spec line: id|path|variant|policy|offline(0/1)|permission-mode|prompt
-# Stops launching new runs once any run reports a usage-limit error.
+# batch.sh <specfile> [parallel]
+# Each spec line: id|path|variant|policy|offline(0/1)|permission-mode|prompt  (# starts a comment)
+# Runs up to [parallel] sessions at once (default 4). Once any run gets a
+# rejected rate-limit event (usage limit), no new run starts: the rest are
+# printed as skipped. Uses a plain job loop, not xargs -I (macOS xargs does not
+# substitute into lines longer than 255 bytes).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 P="${2:-4}"
+STOP=/tmp/us189-runs/STOP
+mkdir -p /tmp/us189-runs
+
 run_one() {
+  local id path variant policy offline pmode prompt
   IFS='|' read -r id path variant policy offline pmode prompt <<<"$1"
-  [ -z "$id" ] && return 0
-  case "$id" in \#*) return 0 ;; esac
-  if [ -f /tmp/us189-runs/STOP ]; then echo "{\"id\":\"$id\",\"skipped\":\"usage limit\"}"; return 0; fi
-  extra=(); [ "$offline" = 1 ] && extra+=(--offline)
-  python3 "$HERE/run.py" --id "$id" --path "$path" --variant "$variant" --policy "$policy" --permission-mode "${pmode:-acceptEdits}" "${extra[@]}" --prompt "$prompt" 2>&1 | tail -1
-  if grep -qiE 'usage limit|rate_limit_error|hit your limit|limit reached' "/tmp/us189-runs/$id.jsonl" 2>/dev/null; then touch /tmp/us189-runs/STOP; fi
+  if [ -f "$STOP" ]; then echo "{\"id\": \"$id\", \"skipped\": \"usage limit\"}"; return 0; fi
+  local extra=()
+  [ "$offline" = 1 ] && extra+=(--offline)
+  python3 "$HERE/run.py" --id "$id" --path "$path" --variant "$variant" --policy "$policy" \
+    --permission-mode "${pmode:-acceptEdits}" ${extra[@]+"${extra[@]}"} --prompt "$prompt" 2>&1 | tail -1
+  if grep -q '"rate_limit_info":{"status":"rejected"' "/tmp/us189-runs/$id.jsonl" 2>/dev/null; then
+    touch "$STOP"
+  fi
 }
-export -f run_one; export HERE
-grep -v '^[[:space:]]*$' "$1" | tr '\n' '\0' | xargs -0 -P "$P" -I{} bash -c 'run_one "$@"' _ {}
+
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in ''|'#'*) continue ;; esac
+  while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$P" ]; do sleep 2; done
+  if [ -f "$STOP" ]; then
+    echo "{\"id\": \"${line%%|*}\", \"skipped\": \"usage limit\"}"
+    continue
+  fi
+  run_one "$line" &
+  sleep 1
+done < "$1"
+wait

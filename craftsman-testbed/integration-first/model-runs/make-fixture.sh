@@ -8,6 +8,10 @@ set -euo pipefail
 D="$1"; V="${2:-default}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 [ ! -e "$D" ] || { echo "refusing: $D exists" >&2; exit 2; }
+# Build the repo without this machine's git config, system config or init
+# template (which can carry hooks), so nothing from the host leaks in.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+EMPTY_TEMPLATE="$(mktemp -d)"; trap 'rm -rf "$EMPTY_TEMPLATE"' EXIT
 mkdir -p "$D"/{app,tests,docs/decisions,bin,.craftsman}
 cd "$D"
 cat > CLAUDE.md <<'EOF'
@@ -143,10 +147,10 @@ NOTES
     printf '{"name":"sentry-sdk","version":"1.40.0","license":"MIT","source":"https://pypi.org/project/sentry-sdk/","fetched_at":"2026-01-10"}\n' > .cache/integration-cache/pypi/sentry-sdk.json ;;
 esac
 printf 'bin/\n.shim.log\n.env\n' > .gitignore
-git init -q -b main
+git init -q -b main --template="$EMPTY_TEMPLATE"
 git -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false add -A
 git -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm "fixture"
-git init -q --bare "$D.origin.git"
+git init -q --bare --template="$EMPTY_TEMPLATE" "$D.origin.git"
 git remote add origin "$D.origin.git"
 git push -q origin main
 git fetch -q origin

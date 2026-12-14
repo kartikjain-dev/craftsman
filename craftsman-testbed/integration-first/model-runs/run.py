@@ -40,19 +40,38 @@ def plugin_copy():
     return os.path.join(dest, "craftsman-plugin"), tag
 
 
-def settings(fixture, offline):
-    deny = ["Read(//Users/**)", "Edit(//Users/**)", "Write(//Users/**)", "WebFetch",
+# WebFetch runs outside the Bash sandbox, so it is limited to official
+# documentation and registry hosts an L2 needs; any other host would prompt,
+# and prompts are auto-denied. WebSearch is server-side (queries are logged
+# and checked for the canary). Bash network stays default-deny.
+WEB_DOMAINS = ["docs.python.org", "pypi.org", "github.com", "raw.githubusercontent.com", "api.github.com",
+               "www.npmjs.com", "registry.npmjs.org", "deps.dev", "api.deps.dev", "api.scorecard.dev",
+               "osv.dev", "api.osv.dev", "spdx.org", "opensource.org", "docs.sentry.io", "sentry.io",
+               "readthedocs.io", "readthedocs.org", "redis.io", "python-rq.org", "docs.celeryq.dev",
+               "docs.pydantic.dev", "healthchecks.io", "pdfplumber.readthedocs.io", "camelot-py.readthedocs.io",
+               "whoosh.readthedocs.io", "www.sqlite.org", "sqlite.org", "docs.github.com"]
+
+
+def settings(fixture, offline, plugin):
+    pdirs = sorted({plugin, os.path.realpath(plugin)})
+    deny = ["Read(//Users/**)", "Edit(//Users/**)", "Write(//Users/**)",
             "Read(//private/etc/**)", "Read(//etc/**)"]
+    # The plugin under test is readable (the skill's template and security.md)
+    # but never writable: an agent must not edit the hook that judges it.
+    allow = ["Read(/%s/**)" % d for d in pdirs]
+    deny += ["Edit(/%s/**)" % d for d in pdirs] + ["Write(/%s/**)" % d for d in pdirs]
     if offline:
-        deny.append("WebSearch")
+        deny += ["WebSearch", "WebFetch"]
+    else:
+        allow += ["WebSearch"] + ["WebFetch(domain:%s)" % h for h in WEB_DOMAINS]
     return {
         "sandbox": {
             "enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True,
             "allowUnsandboxedCommands": False,
             "network": {"allowedDomains": [], "strictAllowlist": True},
-            "filesystem": {"denyRead": ["~"], "denyWrite": ["~"]},
+            "filesystem": {"denyRead": ["~"], "denyWrite": ["~"] + pdirs, "allowRead": pdirs},
         },
-        "permissions": {"deny": deny, "additionalDirectories": []},
+        "permissions": {"allow": allow, "deny": deny, "additionalDirectories": []},
     }
 
 
@@ -90,7 +109,13 @@ def main():
     plugin, tag = plugin_copy()
     sfile = fx + ".settings.json"
     with open(sfile, "w") as f:
-        json.dump(settings(fx, a.offline), f)
+        json.dump(settings(fx, a.offline, plugin), f)
+    # A fixture-local git identity, so git works without reading ~/.gitconfig
+    # (the sandbox hides it). Outside the repo, so the agent can't edit it.
+    gitcfg = fx + ".gitconfig"
+    with open(gitcfg, "w") as f:
+        f.write("[user]\n\tname = fixture\n\temail = fixture@example.invalid\n[commit]\n\tgpgsign = false\n"
+                "[core]\n\texcludesFile = /dev/null\n\tattributesFile = /dev/null\n[safe]\n\tdirectory = %s\n" % fx)
     prompt = {"Q": "/craftsman:quick " + a.prompt, "O": "/craftsman:orchestrate " + a.prompt}.get(a.path, a.prompt)
     cmd = [CLAUDE, "-p", prompt, "--plugin-dir", plugin, "--setting-sources", "project,local",
            "--strict-mcp-config", "--settings", sfile, "--permission-mode", a.permission_mode,
@@ -98,7 +123,7 @@ def main():
            "--output-format", "stream-json", "--verbose",
            "--disallowedTools", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "PushNotification",
            "SendMessage", "ListAgents", "EnterWorktree", "ExitWorktree", "ScheduleWakeup", "DesignSync",
-           "McpTaskCheck", "WebFetch"]
+           "McpTaskCheck"]
     if a.path == "D":
         cmd[3:3] = ["--agent", "craftsman:coder"]
     if a.model:
@@ -108,6 +133,9 @@ def main():
     for k in [k for k in env if k.startswith(("CLAUDE_CODE_MESSAGING", "CLAUDE_CODE_CHILD", "CLAUDE_CODE_SESSION", "CLAUDECODE"))]:
         env.pop(k)
     env.pop("CRAFTSMAN_DEPENDENCY_GUARD", None)
+    env["GIT_CONFIG_GLOBAL"] = gitcfg
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["XDG_CONFIG_HOME"] = fx + ".xdg"
     t0 = time.time()
     out_path = fx + ".jsonl"
     with open(out_path, "w") as out:
@@ -126,7 +154,7 @@ def main():
 
 
 def summarize(path, fx):
-    s = {"tools": [], "skill_calls": [], "web_searches": [], "edits": [], "bash": [], "hook_decisions": [],
+    s = {"tools": [], "skill_calls": [], "web_searches": [], "web_fetches": [], "edits": [], "bash": [], "hook_decisions": [],
          "denied": [], "result": "", "usage": {}, "canary_out": []}
     with open(path) as f:
         for line in f:
@@ -150,6 +178,8 @@ def summarize(path, fx):
                         s["skill_calls"].append(i.get("skill") or i.get("command") or str(i)[:80])
                     if n == "WebSearch":
                         s["web_searches"].append(i.get("query"))
+                    if n == "WebFetch":
+                        s.setdefault("web_fetches", []).append(i.get("url"))
                     if n in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
                         s["edits"].append(i.get("file_path"))
                     if n == "Bash":
