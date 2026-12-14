@@ -1,0 +1,1 @@
+L2W-O|O|default|warn|0|acceptEdits|add error monitoring: report unhandled exceptions from the importer and the job worker to an alerting service, so we hear about failures
