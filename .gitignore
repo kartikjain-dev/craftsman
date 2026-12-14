@@ -8,3 +8,6 @@ Thumbs.db
 
 # IDE
 .idea/
+
+# Private workspace overlays (skills/workspace-overlays) never belong in this repo
+.craftsman/
