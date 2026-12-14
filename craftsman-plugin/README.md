@@ -377,8 +377,8 @@ conflicts and removals; `--uninstall` removes exactly what the export wrote.
 
 On macOS and Linux, `scripts/craftsman-export codex --out DIR` builds a portable
 distribution in a new or empty directory. To protect additional paths from
-distribution writes, set `CRAFTSMAN_PROTECTED_DIRS` to a colon-separated list
-of directories.
+distribution writes, set `CRAFTSMAN_PROTECTED_DIRS` to a list of directories
+separated by the platform path separator (`:` on macOS and Linux, `;` on Windows).
 
 On macOS and Linux, `scripts/craftsman-version-report` uses Python 3.11 or newer
 to report installed versions and skill drift for Claude Code and Codex. It

@@ -13,8 +13,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - Generate a versioned Codex distribution from canonical Craftsman skills and agents,
   and check installed skill drift without modifying the target.
 - Report installed Craftsman versions and skill drift with a read-only local command.
+- `craftsman-version-report --config-dir DIR` (repeatable) reports Claude configuration
+  directories outside `~/.claude*`.
+- `CRAFTSMAN_PROTECTED_DIRS` lists extra directories that `craftsman-export codex --out`
+  refuses to write into, separated by the platform path separator.
 
 ### Fixed
+- On macOS and Windows, `craftsman-export codex --out` compared protected paths
+  case-sensitively, so `~/.Claude/dist` was accepted and wrote into `~/.claude`. It now
+  ignores case on those platforms, and trims spaces around `CRAFTSMAN_PROTECTED_DIRS` entries.
 - Loading the state-machine audit skill no longer refreshes whole-project audit freshness.
   The explicit `complete` action updates the existing three-column TSV. Claude follows the
   skill to establish scope and success before calling it. The Skill hook records a partial
