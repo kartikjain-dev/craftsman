@@ -22,6 +22,8 @@ REPO = HERE.parents[1]
 SKILL = REPO / "craftsman-plugin" / "skills" / "workspace-overlays"
 RESOLVE = SKILL / "scripts" / "resolve.py"
 HOOK = REPO / "craftsman-plugin" / "hooks" / "session-start"
+# On Windows a bare "bash" can resolve to the WSL launcher; run-checks.sh passes Git Bash.
+BASH = os.environ.get("CRAFTSMAN_TEST_BASH", "bash")
 
 
 def git(cwd, *args):
@@ -217,7 +219,7 @@ class OverlayTest(unittest.TestCase):
         unconfigured = {**base, "CRAFTSMAN_CONFIG_HOME": str(self.tmp / "empty-personal")}
         cases = ((app_a, base, True, True), (app_b, base, True, False), (outside, unconfigured, False, False))
         for repo, env, has_index, has_app_a in cases:
-            out = subprocess.run(["bash", str(HOOK)], input=json.dumps({"cwd": str(repo)}), capture_output=True,
+            out = subprocess.run([BASH, str(HOOK)], input=json.dumps({"cwd": str(repo)}), capture_output=True,
                                  text=True, env=env, cwd=repo, timeout=60)
             self.assertEqual(out.returncode, 0, out.stderr)
             context = json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]

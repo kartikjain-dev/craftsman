@@ -157,7 +157,11 @@ fi
 # Claude hook and Codex bootstrap discovery; no private data in tracked files
 # ---------------------------------------------------------------------------
 if pybin=$(pick_python); then
-  if overlay_out=$("$pybin" -B "$TESTBED/tests/test_workspace_overlays.py" 2>&1); then
+  overlay_bash="$BASH"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) overlay_bash="$(cygpath -aw "$BASH")" ;;
+  esac
+  if overlay_out=$(CRAFTSMAN_TEST_BASH="$overlay_bash" "$pybin" -B "$TESTBED/tests/test_workspace_overlays.py" 2>&1); then
     ok "workspace-overlays: precedence, isolation, privacy and discovery tests"
   else
     printf '%s\n' "$overlay_out"
