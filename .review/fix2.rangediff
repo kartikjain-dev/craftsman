@@ -1,0 +1,302 @@
+1:  12b25ed ! 1:  202c1b9 Record only completed whole-project state audits
+    @@ Commit message
+     
+      ## CHANGELOG.md ##
+     @@ CHANGELOG.md: Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
+    - ## [Unreleased]
+    +   with read-only local commands.
+      
+      ### Fixed
+     +- Loading the state-machine audit skill no longer refreshes whole-project audit freshness.
+2:  9c8d764 ! 2:  cec8722 Require a fresh start before completing an audit
+    @@ Metadata
+      ## Commit message ##
+         Require a fresh start before completing an audit
+     
+    -    Consume a recent project start under the existing lock so a scoped,
+    -    failed, cancelled, stale or already-completed run cannot refresh the
+    -    reminder. Recover malformed attempt files and make the Bash outcome
+    -    step independent of the Claude shell environment.
+    +    Consume a recent project start under the existing lock and reject
+    +    completion after a recorded partial, failed or cancelled outcome.
+    +    Record focus when the Skill tool supplies it. The skill still decides
+    +    whether the audit covered the whole project and succeeded.
+    +
+    +    Recover malformed attempt files and resolve the Bash helper from the
+    +    skill directory with a Python fallback.
+     
+         Herder-Session: 01M9RXSDSGTNC3GQRSE0JNR134
+     
+      ## CHANGELOG.md ##
+     @@ CHANGELOG.md: Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
+    -   Only explicit completion of a successful whole-project audit updates the existing three-column
+    -   TSV. Starts, scoped or partial outcomes, failures, and reported cancellations go in a separate
+    + 
+    + ### Fixed
+    + - Loading the state-machine audit skill no longer refreshes whole-project audit freshness.
+    +-  Only explicit completion of a successful whole-project audit updates the existing three-column
+    +-  TSV. Starts, scoped or partial outcomes, failures, and reported cancellations go in a separate
+    ++  The explicit `complete` action updates the existing three-column TSV. Claude follows the
+    ++  skill to establish scope and success before calling it. The Skill hook records a partial
+    ++  attempt when the tool receives a focus in its arguments. Audit events go in a separate
+        file under the same lock. Older plugin hooks can still stamp the shared TSV on skill load.
+     +  The legacy `record` command is now a no-op. `complete` requires a fresh start for the same
+     +  project and records a completed event alongside the TSV update.
+    @@ craftsman-plugin/README.md: Hooks keep this checked without being asked:
+     +TSV on load. The TSV cannot distinguish an old premature stamp from a completed audit.
+     +
+     +Completion requires the latest event for the project to be a start within 24 hours and newer
+    -+than the last completion. A partial, failed, or cancelled outcome requires a new start.
+    ++than the last completion. A recorded partial, failed, or cancelled outcome requires a new
+    ++start. The Skill hook records `partial` when the tool receives a non-empty focus in `args`.
+    ++Scope and outcome still depend on Claude forwarding the focus and following the skill.
+    ++Sessions in the same checkout share one attempt entry. One session can invalidate another's
+    ++start, in which case completion is refused and a reminder may recur.
+     +If the outcome step could not run, the reminder can recur. After verifying a successful
+     +whole-project audit, use a working Python 3 interpreter (`python3` or `python`) in a terminal:
+     +
+    @@ craftsman-plugin/README.md: Hooks keep this checked without being asked:
+      three-column TSV, lock, and JSON sidecar. Rollback requires no audit record deletion or migration.
+     
+      ## craftsman-plugin/commands/state-machines.md ##
+    +@@ craftsman-plugin/commands/state-machines.md: The user wants the implicit state machines in this codebase mapped and audited.
+    + 
+    + Focus: $ARGUMENTS (if empty, cover the whole project).
+    + 
+    +-Apply the `implicit-state-machines` skill (load it with the Skill tool) and follow it end to end:
+    ++Load the `implicit-state-machines` skill with the Skill tool. For a focused audit, pass the
+    ++focus in the tool's `args` field so the hook records it as partial. Follow the skill end to end:
+    + 
+    + 1. Find candidates across every layer — database, domain types, server/back end, client/UI,
+    +    on-device storage and the filesystem.
+     @@ craftsman-plugin/commands/state-machines.md: Apply the `implicit-state-machines` skill (load it with the Skill tool) and foll
+         recovery on every path, monotonicity, unguarded writes, crash mid-transition, concurrency and
+         lifetime.
+    @@ craftsman-plugin/commands/state-machines.md: Apply the `implicit-state-machines`
+      Keep project code, migrations and data read-only. If a finding needs fixing, say so and offer to
+      hand it to the `debugger` or `coder` agent. Close with Status and Caveats (`caveats-and-status`),
+     
+    + ## craftsman-plugin/hooks/pretooluse-skill-state-audit ##
+    +@@
+    + #!/usr/bin/env bash
+    + # PreToolUse hook (Skill matcher) — when craftsman:implicit-state-machines is
+    +-# requested (directly or through /craftsman:state-machines), note a start.
+    ++# requested (directly or through /craftsman:state-machines), note its scope.
+    + # Prints nothing and never blocks the tool.
+    + 
+    + set -uo pipefail
+    +@@ craftsman-plugin/hooks/pretooluse-skill-state-audit: for pybin in python3 python; do
+    +   if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1; then
+    +     parsed="$(printf '%s' "$input" | "$pybin" -c "
+    + import json, sys
+    ++sys.stdout.reconfigure(encoding='utf-8', newline='\n')
+    + d = json.load(sys.stdin)
+    + t = d.get('tool_input') or {}
+    + print(str(t.get('skill') or ''))
+    + print(str(d.get('cwd') or ''))
+    ++print('partial' if str(t.get('args') or '').strip() else 'started')
+    + " 2>/dev/null)"
+    +     skill="$(printf '%s' "$parsed" | sed -n '1p')"
+    +     cwd="$(printf '%s' "$parsed" | sed -n '2p')"
+    ++    outcome="$(printf '%s' "$parsed" | sed -n '3p')"
+    +     case "$skill" in
+    +       implicit-state-machines|*:implicit-state-machines)
+    +         helper="$(cd "$(dirname "$0")/../scripts" 2>/dev/null && pwd)/state_audit.py"
+    +-        "$pybin" "$helper" started "${cwd:-$PWD}" >/dev/null 2>&1 || true ;;
+    ++        "$pybin" "$helper" "$outcome" "${cwd:-$PWD}" >/dev/null 2>&1 || true ;;
+    +     esac
+    +     break
+    +   fi
+    +
+      ## craftsman-plugin/scripts/state_audit.py ##
+     @@ craftsman-plugin/scripts/state_audit.py: Audit dates live in $CRAFTSMAN_CONFIG_DIR/state-audits.tsv (default
+      (epoch seconds; 0 = never). CRAFTSMAN_STATE_AUDIT_DAYS sets how old an audit may
+    @@ craftsman-plugin/skills/implicit-state-machines/SKILL.md: not for every enum.
+      
+     -After preparing the report and checking coverage, use Bash to run the bundled helper against
+     -the audited repository. For a successful whole-project audit, run:
+    -+After preparing the report and checking coverage, use Bash if available. Set `helper` to the
+    -+absolute path shown by the plugin loader for
+    -+`${CLAUDE_PLUGIN_ROOT}/scripts/state_audit.py` and set `project` to the absolute Git root
+    -+you actually audited. Substitute both paths as shell-quoted literals before running the
+    -+block below. Plugin and project variables may be unavailable in the Bash tool's environment.
+    -+If the helper path is unresolved or Bash is unavailable, skip this step and offer the manual
+    -+fallback below.
+    ++After preparing the report and checking coverage, use Bash if available. Resolve the helper
+    ++from this skill's base directory as `${CLAUDE_SKILL_DIR}/../../scripts/state_audit.py`. Use the
+    ++absolute Git root you actually audited for `project`. Substitute both paths as shell-quoted
+    ++literals before running the block below. If the helper path cannot be resolved or Bash is
+    ++unavailable, skip this step and offer the manual fallback below.
+      
+      ```bash
+     -python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state_audit.py" complete "${CLAUDE_PROJECT_DIR}"
+    @@ craftsman-plugin/skills/implicit-state-machines/SKILL.md: not for every enum.
+     +task-specific review, or unfinished coverage is scoped or partial. Use the same block with
+      `partial` for that outcome, `failed` for a run that could not finish, or `cancelled` when the
+      user stops the audit and you can still record its outcome. An interruption may leave only the
+    - hook's start event. These outcomes leave the whole-project reminder schedule alone.
+    - 
+    +-hook's start event. These outcomes leave the whole-project reminder schedule alone.
+    +-
+     -The helper prints `Whole-project audit recorded.` when completion is stored. If Bash or the
+     -helper is unavailable, or the acknowledgement is missing, report that completion was not
+     -confirmed. After a successful whole-project audit, the user can record it manually by running
+     -`python3 "/path/to/craftsman-plugin/scripts/state_audit.py" complete "/path/to/project"` in
+     -a terminal, using the same Craftsman config directory. A missing completion signal can
+     -produce another reminder.
+    ++hook's start event. Scope and outcome depend on you following these instructions. The hook
+    ++records a partial attempt when the Skill tool receives a non-empty focus in `args`. The
+    ++helper checks the recorded event and its timing. Never run `started` yourself. The manual
+    ++fallback is for the user.
+    ++
+     +Completion requires the latest event for this Git root to be `started`, within 24 hours and
+     +newer than its last completion. A `partial`, `failed`, or `cancelled` event requires a new
+     +start before completion. The helper confirms storage with `Whole-project audit recorded.`
+    @@ craftsman-plugin/skills/implicit-state-machines/SKILL.md: not for every enum.
+      ## Hand-offs
+      
+     
+    + ## craftsman-testbed/run-checks.sh ##
+    +@@ craftsman-testbed/run-checks.sh: if pybin=$(pick_python); then
+    +     printf '%s\n' "$audit_out"
+    +     fail "state_audit: concurrency and compatibility tests"
+    +   fi
+    +-  if audit_out=$("$pybin" "$TESTBED/tests/test_state_audit_completion.py" 2>&1); then
+    ++  # Native Windows Python can resolve System32's WSL launcher ahead of Git Bash.
+    ++  audit_bash="$BASH"
+    ++  case "${OSTYPE:-}" in
+    ++    msys*|cygwin*) audit_bash="$(cygpath -aw "$BASH")" ;;
+    ++  esac
+    ++  if audit_out=$(CRAFTSMAN_TEST_BASH="$audit_bash" "$pybin" "$TESTBED/tests/test_state_audit_completion.py" 2>&1); then
+    +     ok "state_audit: completion and reminder tests"
+    +   else
+    +     printf '%s\n' "$audit_out"
+    +
+      ## craftsman-testbed/tests/test_state_audit.py ##
+     @@ craftsman-testbed/tests/test_state_audit.py: class StateAuditTest(unittest.TestCase):
+          # different projects
+    @@ craftsman-testbed/tests/test_state_audit.py: class StateAuditTest(unittest.TestC
+              for p in procs:
+                  p.start()
+     @@ craftsman-testbed/tests/test_state_audit.py: class StateAuditTest(unittest.TestCase):
+    + 
+    +     # same project
+    + 
+    ++    def test_interleaved_completions_consume_start_once(self):
+    ++        root = "/proj/same"
+    ++        _module().note_attempt(root, 999, "started")
+    ++        results = self.interleave("complete", root, root, 1000)
+    ++        self.assertEqual(results, {"A": True, "B": False})
+    ++        self.assertEqual(self.rows(), {root: (1000, 0)})
+    ++
+    +     def test_interleaved_due_claims_once(self):
+    +         results = self.interleave("due", "/proj/same", "/proj/same", 5_000_000)
+    +         claimed = [who for who, line in results.items() if line]
+    +@@ craftsman-testbed/tests/test_state_audit.py: class StateAuditTest(unittest.TestCase):
+              try:
+                  for cmd in ("complete", "due", "started"):
+                      out, took = self.cli(cmd, repo)
+    @@ craftsman-testbed/tests/test_state_audit_completion.py: import importlib.util
+      import subprocess
+      import sys
+      import tempfile
+    +@@ craftsman-testbed/tests/test_state_audit_completion.py: from unittest.mock import patch
+    + 
+    + PLUGIN = Path(__file__).resolve().parents[2] / "craftsman-plugin"
+    + SCRIPT = PLUGIN / "scripts" / "state_audit.py"
+    ++BASH = os.environ.get("CRAFTSMAN_TEST_BASH", "bash")
+    + SPEC = importlib.util.spec_from_file_location("state_audit", SCRIPT)
+    + audit = importlib.util.module_from_spec(SPEC)
+    + SPEC.loader.exec_module(audit)
+     @@ craftsman-testbed/tests/test_state_audit_completion.py: class AuditCompletionTest(unittest.TestCase):
+              self.tsv.write_text(f"{self.repo}\t{self.old}\t0\n/other\t5\t6\n", encoding="utf-8")
+              self.before = self.tsv.read_bytes()
+    @@ craftsman-testbed/tests/test_state_audit_completion.py: class AuditCompletionTes
+     -        ).stdout
+     +        )
+      
+    -     def load_skill(self, skill="craftsman:implicit-state-machines"):
+    -         payload = {"tool_input": {"skill": skill}, "cwd": str(self.repo)}
+    -@@ craftsman-testbed/tests/test_state_audit_completion.py: class AuditCompletionTest(unittest.TestCase):
+    +-    def load_skill(self, skill="craftsman:implicit-state-machines"):
+    +-        payload = {"tool_input": {"skill": skill}, "cwd": str(self.repo)}
+    ++    def load_skill(self, skill="craftsman:implicit-state-machines", args=None):
+    ++        tool_input = {"skill": skill}
+    ++        if args is not None:
+    ++            tool_input["args"] = args
+    ++        payload = {"tool_input": tool_input, "cwd": str(self.repo)}
+    +         result = subprocess.run(
+    +-            ["bash", str(PLUGIN / "hooks" / "pretooluse-skill-state-audit")],
+    +-            input=json.dumps(payload), cwd=self.repo, check=True, capture_output=True,
+    ++            [BASH, (PLUGIN / "hooks" / "pretooluse-skill-state-audit").as_posix()],
+    ++            input=json.dumps(payload), cwd=self.repo, capture_output=True,
+    +             text=True, timeout=10,
+    +         )
+    ++        self.assertEqual(result.returncode, 0, result.stderr)
+    +         self.assertEqual((result.stdout, result.stderr), ("", ""))
+    + 
+    +     def assert_attempt(self, status):
+              attempt = json.loads(self.attempts.read_text(encoding="utf-8"))[str(self.repo)]
+              self.assertEqual(attempt["status"], status)
+      
+    @@ craftsman-testbed/tests/test_state_audit_completion.py: class AuditCompletionTes
+     +    def test_rendered_outcome_block_falls_back_to_python_without_claude_env(self):
+     +        command = (PLUGIN / "commands" / "state-machines.md").read_text(encoding="utf-8")
+     +        self.assertIn("skill's audit outcome step", command)
+    -+        skill = (PLUGIN / "skills" / "implicit-state-machines" / "SKILL.md").read_text(encoding="utf-8")
+    ++        skill_dir = PLUGIN / "skills" / "implicit-state-machines"
+    ++        skill = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    ++        self.assertIn("${CLAUDE_SKILL_DIR}/../../scripts/state_audit.py", skill)
+     +        match = re.search(r"```bash\n(helper=.*?)\n```", skill, re.S)
+     +        self.assertIsNotNone(match, "expected a Bash block with literal path placeholders")
+     +        block = match.group(1)
+    -+        rendered = block.replace("'/absolute/plugin/path/scripts/state_audit.py'", shlex.quote(str(SCRIPT)))
+    -+        rendered = rendered.replace("'/absolute/root/of/audited/repo'", shlex.quote(str(self.repo)))
+    -+        bin_dir = self.repo.parent / "bin"
+    -+        bin_dir.mkdir()
+    -+        for name, shell in {
+    -+            "python3": "exit 1",
+    -+            "python": f'exec {shlex.quote(sys.executable)} "$@"',
+    -+        }.items():
+    -+            stub = bin_dir / name
+    -+            stub.write_text(f"#!/usr/bin/env bash\n{shell}\n", encoding="utf-8")
+    -+            stub.chmod(0o755)
+    -+        env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    ++        helper = (skill_dir / "../../scripts/state_audit.py").resolve()
+    ++        rendered = block.replace("'/absolute/plugin/path/scripts/state_audit.py'", shlex.quote(helper.as_posix()))
+    ++        rendered = rendered.replace("'/absolute/root/of/audited/repo'", shlex.quote(self.repo.as_posix()))
+    ++        stubs = 'python3() { return 1; }\n'
+    ++        stubs += f'python() {{ {shlex.quote(Path(sys.executable).as_posix())} "$@"; }}\n'
+    ++        env = dict(os.environ)
+     +        env.pop("CLAUDE_PLUGIN_ROOT", None)
+     +        env.pop("CLAUDE_PROJECT_DIR", None)
+     +        self.helper("started")
+    -+        result = subprocess.run(["bash", "-c", rendered], env=env, cwd=bin_dir,
+    -+                                capture_output=True, check=True, text=True, timeout=10)
+    ++        result = subprocess.run([BASH, "-c", stubs + rendered], env=env, cwd=self.repo.parent,
+    ++                                capture_output=True, text=True, timeout=10)
+    ++        self.assertEqual(result.returncode, 0, result.stderr)
+     +        self.assertEqual(result.stdout, "Whole-project audit recorded.\n")
+     +        self.assert_attempt("completed")
+     +
+    @@ craftsman-testbed/tests/test_state_audit_completion.py: class AuditCompletionTes
+              self.load_skill("craftsman:commit-craft")
+              self.assertFalse(self.attempts.exists())
+     @@ craftsman-testbed/tests/test_state_audit_completion.py: class AuditCompletionTest(unittest.TestCase):
+    +         self.assert_attempt("started")
+    +         self.assertIn("31 days ago", audit.due(str(self.repo), self.now))
+    + 
+    ++    def test_skill_focus_is_partial_before_the_audit(self):
+    ++        self.load_skill(args=" \t ")
+    ++        self.assert_attempt("started")
+    ++        self.load_skill(args="orders\nand payments")
+    ++        self.assert_attempt("partial")
+    ++        self.assert_refused()
+    ++        self.assertEqual(self.tsv.read_bytes(), self.before)
+    ++
+    +     def test_noncompletion_outcomes_keep_freshness_on_repeated_runs(self):
+    +         for status in ("partial", "failed", "cancelled", "partial"):
+    +             self.load_skill()
+                  self.helper(status)
+                  self.assertEqual(self.tsv.read_bytes(), self.before, status)
+                  self.assert_attempt(status)

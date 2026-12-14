@@ -1,0 +1,20 @@
+cec8722f04fb75adc05781b73e5ad00caa4fd179 Require a fresh start before completing an audit
+Consume a recent project start under the existing lock and reject
+completion after a recorded partial, failed or cancelled outcome.
+Record focus when the Skill tool supplies it. The skill still decides
+whether the audit covered the whole project and succeeded.
+
+Recover malformed attempt files and resolve the Bash helper from the
+skill directory with a Python fallback.
+
+Herder-Session: 01M9RXSDSGTNC3GQRSE0JNR134
+
+202c1b9f7e9793f07a40dd5935365883e93673d7 Record only completed whole-project state audits
+Loading the skill previously deferred reminders even when the audit
+was interrupted or scoped. Require an explicit completion signal and
+keep attempt metadata separate from the shared legacy TSV.
+
+Cover the lifecycle and reminder timing in the testbed for US-159.
+
+Herder-Session: 01M9RXSDSGTNC3GQRSE0JNR134
+
