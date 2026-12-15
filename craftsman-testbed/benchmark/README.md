@@ -123,8 +123,13 @@ python3 run_bench.py --live --arms arms/stage1.json --container craftsman-bench 
 - Only the agent's container gets network access and the login. The agent can read that token, so
   use a token you can revoke and run only these fixtures. Tests and hidden checks run in separate
   containers with no network and no login.
-- No run starts if its full cap could pass `--stop-usd`. A run with no reported cost counts as its cap.
-- A run stopped by an account limit stays in the results, and the batch ends.
+- No run starts unless 1.25 times its cap still fits under `--stop-usd`. A run with no reported cost
+  counts as its cap.
+- Repeat the same command to continue a batch: finished runs are skipped, and an interrupted one is
+  recorded as `harness_error`. Keep the same `--out`, because the total is counted there.
+- An account limit is recorded as `account_blocked` and ends the batch. So do two runs in a row that
+  end without a result.
+- The plugin's own MCP servers are left out of both arms.
 
 `details` also records `first_request`, `requests`, `compactions`, `model_usage` (subagents included)
 and `evidence_quoted`: whether the final message quotes the original failure and its exit code exactly.

@@ -49,6 +49,8 @@ FIXED_GIT_ENV = {
     "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+0000", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00+0000",
     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
 }
+# Every named arm gets the evidence sentence, so a terse profile is not coached on the evidence check.
+EVIDENCE_PROMPT = "Quote errors, commands and exit codes in full."
 EXCLUDES = "__pycache__/\n*.pyc\n.claude/\n"
 VERIFY_CMD = re.compile(r"unittest|pytest|python3? -m|python3? .*test")
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -92,14 +94,13 @@ def profile_settings(profile_id):
     import profiles
     profile = profiles.load(profile_id)
     flags = ["--autocompact", str(profile["compaction"]["at_context_tokens"])]
-    if profile["verbosity"] == "terse":
-        flags += ["--append-system-prompt", "Keep prose terse. Quote errors, commands and exit codes in full."]
     return profile, flags, {"BASH_MAX_OUTPUT_LENGTH": str(profile["output_compression"]["max_result_chars"])}
 
 
 def build_plugin(arm, target):
     """Copies the plugin for one arm. A profile keeps only its skills, and every guard hook."""
     shutil.copytree(PLUGIN_DIR, target, ignore=shutil.ignore_patterns("__pycache__"))
+    (target / ".mcp.json").unlink()  # the stand-in load covers these servers in the arm that has them
     if arm["plugin"] != "profile":
         return
     profile = profile_settings(arm["profile"])[0]
@@ -109,7 +110,6 @@ def build_plugin(arm, target):
             shutil.rmtree(skill)
     for name in ("agents", "commands"):
         shutil.rmtree(target / name)
-    (target / ".mcp.json").unlink()
     hooks = json.loads((target / "hooks" / "hooks.json").read_text())
     for event in ("SessionStart", "UserPromptSubmit"):  # these advertise the skills and agents removed above
         hooks["hooks"].pop(event)
@@ -187,7 +187,16 @@ def prepare_workdir(task, root):
     (work / ".git" / "info" / "exclude").write_text(EXCLUDES)
     git(work, "add", "-A")
     git(work, "commit", "-q", "--no-gpg-sign", "-m", f"fixture {task['id']}")
-    return work, git(work, "rev-parse", "HEAD").stdout.strip()
+    base_sha = git(work, "rev-parse", "HEAD").stdout.strip()
+    # The agent can edit work/.git, and git runs commands named in its config. The host therefore
+    # diffs with its own copy of the repository, which is never mounted.
+    shutil.copytree(work / ".git", root / "gitdir")
+    return work, base_sha
+
+
+def host_git(work, *args):
+    return git(work, f"--git-dir={work.parent / 'gitdir'}", f"--work-tree={work}", "-c", "core.fsmonitor=false",
+               "-c", "core.hooksPath=/dev/null", *args, check=False)
 
 
 def run_hidden(args, task, work, root, label):
@@ -223,6 +232,8 @@ def named_arm_cmd(args, arm, prompt):
            "--no-session-persistence", *arm["flags"]]
     cmd += ["--effort", args.effort] if args.effort else []
     cmd += ["--max-budget-usd", str(args.max_budget_usd)]
+    terse = arm["plugin"] == "profile" and profile_settings(arm["profile"])[0]["verbosity"] == "terse"
+    cmd += ["--append-system-prompt", ("Keep prose terse. " if terse else "") + EVIDENCE_PROMPT]
     cmd += ["--plugin-dir", "/plugin"] if arm["plugin"] != "none" else []
     load = arm.get("mcp_load")
     if load:
@@ -250,6 +261,9 @@ def run_named_agent(args, arm, task, work, root, art):
         except subprocess.TimeoutExpired:
             subprocess.run(["docker", "kill", name], capture_output=True)
             return "timeout"
+        except BaseException:  # an interrupted batch must not leave a session spending
+            subprocess.run(["docker", "kill", name], capture_output=True)
+            raise
 
 
 def claude_cmd(args, arm, prompt):
@@ -357,14 +371,16 @@ def evidence_check(task, final_message):
     if not rule:
         return None
     text = " ".join((final_message or "").split())
-    code = re.search(rf"(?i)exit(?:ed)?(?: code| status)?[^0-9\n]{{0,40}}{rule['exit_code']}\b", text)
+    code = re.search(r"(?i)\b(?:exit(?:ed)?(?: with)?(?: an?)?[ -](?:code|status)\b[^0-9.]{0,40}|exited with\W*|returned\W*)"
+                     rf"{rule['exit_code']}\b", text)
     return all(" ".join(q.split()) in text for q in rule["quotes"]) and bool(code)
 
 
 def diff_stats(work, base_sha, art, relevant):
-    git(work, "add", "-A", check=False)
-    numstat = git(work, "diff", "--cached", "--numstat", base_sha, check=False).stdout
-    (art / "patch.diff").write_text(git(work, "diff", "--cached", base_sha, check=False).stdout)
+    host_git(work, "add", "-A")
+    plain = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all")
+    numstat = host_git(work, *plain, "--numstat", base_sha).stdout
+    (art / "patch.diff").write_text(host_git(work, *plain, base_sha).stdout)
     added = deleted = 0
     files = []
     for line in numstat.splitlines():
@@ -376,8 +392,15 @@ def diff_stats(work, base_sha, art, relevant):
     return added, deleted, files, unrelated
 
 
-def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
-    run_id = f"{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}-{task['id']}-{arm}-{uuid.uuid4().hex[:6]}"
+ACCOUNT_BLOCK = re.compile(r"(?i)hit your .*limit|usage limit|not logged in|/login|authenticat|invalid .*token|credit balance")
+
+
+def new_run_id(task, arm):
+    return f"{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}-{task['id']}-{arm}-{uuid.uuid4().hex[:6]}"
+
+
+def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha, run_id=None):
+    run_id = run_id or new_run_id(task, arm)
     art = out_dir / "artifacts" / run_id
     art.mkdir(parents=True)
     root = pathlib.Path(tempfile.mkdtemp(prefix="craftsman-bench-"))
@@ -390,18 +413,23 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
         visible_after = run_visible_tests(args, task, work)
         added, deleted, files, unrelated = diff_stats(work, base_sha, art, task["relevant_files"])
     finally:
+        for name in ("transcript.jsonl", "stderr.txt", "patch.diff"):
+            p = art / name
+            if p.is_file():
+                p.write_text(redact(p.read_text(errors="ignore")))
         if not args.keep:
             shutil.rmtree(root, ignore_errors=True)
     info = parse_transcript(art / "transcript.jsonl")
-    for name in ("transcript.jsonl", "stderr.txt", "patch.diff"):
-        p = art / name
-        if p.is_file():
-            p.write_text(redact(p.read_text(errors="ignore")))
     (art / "commands.json").write_text(redact(json.dumps(info["commands"], indent=2)))
     (art / "checks.json").write_text(json.dumps({"before": before, "after": after, "stderr": redact(check_err)},
                                                 indent=2))
     res, usage, init = info["result"], info["result"].get("usage") or {}, info["init"]
-    if status == "ok" and res.get("is_error"):
+    blocked = bool(res.get("is_error") and ACCOUNT_BLOCK.search(str(res.get("result"))))
+    if blocked:
+        status = "account_blocked"
+    elif res.get("subtype") == "error_max_budget_usd":
+        status = "budget_exceeded"
+    elif status != "timeout" and res.get("is_error"):
         status = f"agent_error_{res.get('subtype', 'unknown')}"
     s_before, s_after = scored(before), scored(after)
     record = {
@@ -442,8 +470,9 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
             "model_ids": sorted((res.get("modelUsage") or {}).keys()),
             "cache_creation_tokens": usage.get("cache_creation_input_tokens"),
             "cache_read_tokens": usage.get("cache_read_input_tokens"),
-            "account_blocked": bool(res.get("is_error") and re.search(
-                r"(?i)limit|log ?in|authenticat|credit", str(res.get("result"))) and not res.get("total_cost_usd")),
+            "account_blocked": blocked,
+            "has_result": bool(res),
+            "hidden_check_error": redact(check_err)[-500:] if not after else None,
             "model_usage": res.get("modelUsage"),
             "first_request": info["first_request"],
             "requests": info["requests"],
@@ -480,24 +509,26 @@ def plugin_version():
     return json.loads((PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text()).get("version")
 
 
-def harness_error_record(args, task, arm, cli_version, harness_sha, error):
+def harness_error_record(args, task, arm, cli_version, harness_sha, error, run_id, out_dir):
     """A failed-run record for a run the harness itself could not complete."""
+    res = parse_transcript(out_dir / "artifacts" / run_id / "transcript.jsonl")["result"]
     return {
-        "run_id": f"{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}-{task['id']}-{arm}-{uuid.uuid4().hex[:6]}",
+        "run_id": run_id,
         "task_id": task["id"], "arm": arm, "base_sha": None,
         "plugin_version": plugin_version() if uses_plugin(args, arm) else None,
         "model": args.model, "effort": args.effort or "cli-default", "cli_version": cli_version,
         "permissions": permissions(args), "exit_status": "harness_error", "tests_pass": False, "regressions": 0,
         "added_lines": 0, "deleted_lines": 0, "changed_files": [], "unrelated_files": [], "evidence_score": None,
         "input_tokens": None, "output_tokens": None, "cache_tokens": None, "duration_seconds": None,
-        "cost_currency": "USD", "cost": None, "artifact_link": None,
-        "details": {"dry_run": args.dry_run, "harness_sha": harness_sha, "error": error},
+        "cost_currency": "USD", "cost": res.get("total_cost_usd"), "artifact_link": f"artifacts/{run_id}/",
+        "details": {"dry_run": args.dry_run, "harness_sha": harness_sha, "error": error, "has_result": bool(res)},
     }
 
 
 def budget_left(spent, cap, per_run):
-    """False when one more run could pass the total stop, even if it uses its whole per-run cap."""
-    return cap is None or spent + per_run <= cap
+    """False when one more run could pass the total stop. The CLI checks its own cap between turns,
+    so a run can end a little over it; a quarter of the cap is held back for that."""
+    return cap is None or spent + 1.25 * per_run <= cap
 
 
 def charge(record, per_run):
@@ -581,29 +612,53 @@ def main():
     if git(REPO, "status", "--porcelain", "--", "craftsman-plugin", "craftsman-testbed/benchmark/tasks",
            check=False).stdout.strip():
         harness_sha += "+dirty"
-    sink_path, spent = out_dir / "runs.jsonl", 0.0
-    if args.stop_usd is not None and sink_path.is_file():  # a continued run keeps counting
-        spent = sum(charge(json.loads(ln), args.max_budget_usd) for ln in sink_path.read_text().splitlines() if ln.strip())
+    sink_path, pending, spent, done, silent = out_dir / "runs.jsonl", out_dir / "pending.json", 0.0, set(), 0
+    if not args.dry_run and sink_path.is_file():  # a continued batch keeps counting and skips finished runs
+        for rec in (json.loads(ln) for ln in sink_path.read_text().splitlines() if ln.strip()):
+            spent += charge(rec, args.max_budget_usd)
+            if not rec["details"].get("dry_run") and rec["exit_status"] != "account_blocked":
+                done.add((rec["task_id"], rec["arm"], rec["details"].get("round")))
+    if not args.dry_run and pending.is_file():  # an interrupted run: its cost is unknown, so charge the cap
+        lost = json.loads(pending.read_text())
+        rec = harness_error_record(args, load_task(lost["task"]), lost["arm"], cli_version, harness_sha,
+                                   "interrupted", lost["run_id"], out_dir)
+        rec["details"]["round"] = lost["round"]
+        with open(sink_path, "a") as sink:
+            sink.write(json.dumps(rec) + "\n")
+        pending.unlink()
+        spent += charge(rec, args.max_budget_usd)
+        done.add((lost["task"], lost["arm"], lost["round"]))
     with open(sink_path, "a") as sink:
         for i in range(args.start_round - 1, args.start_round - 1 + args.runs):
             order = arms if i % 2 == 0 else arms[::-1]  # alternate arm order between rounds
             for task in tasks:
                 for arm in order:
+                    if args.arm_defs and (task["id"], arm, i + 1) in done:
+                        continue
                     if not args.dry_run and not budget_left(spent, args.stop_usd, args.max_budget_usd):
                         print(f"stopped: ${spent:.2f} spent, and one more run could pass ${args.stop_usd:.2f}")
                         return 3
+                    run_id = new_run_id(task, arm)
+                    if not args.dry_run:
+                        pending.write_text(json.dumps({"task": task["id"], "arm": arm, "round": i + 1, "run_id": run_id}))
                     try:
-                        rec = one_run(args, task, arm, out_dir, redact, cli_version, harness_sha)
+                        rec = one_run(args, task, arm, out_dir, redact, cli_version, harness_sha, run_id)
                     except Exception as e:  # count the run as a failure instead of losing it
-                        rec = harness_error_record(args, task, arm, cli_version, harness_sha, redact(repr(e)))
+                        rec = harness_error_record(args, task, arm, cli_version, harness_sha, redact(repr(e)), run_id, out_dir)
+                    rec["details"]["round"] = i + 1
                     sink.write(json.dumps(rec) + "\n")
                     sink.flush()
+                    pending.unlink(missing_ok=True)
                     spent += charge(rec, args.max_budget_usd)
+                    silent = 0 if rec["details"].get("has_result") else silent + 1
                     print(f"{rec['run_id']}: exit={rec['exit_status']} tests_pass={rec['tests_pass']} "
                           f"regressions={rec['regressions']} cost={rec['cost']} {rec['duration_seconds']}s")
                     if not args.dry_run and rec["details"].get("account_blocked"):
                         print("stopped: the account is limited or logged out; this run stays in the results")
                         return 4
+                    if not args.dry_run and silent == 2:
+                        print("stopped: two runs in a row ended without a result from the CLI")
+                        return 5
     return 0
 
 

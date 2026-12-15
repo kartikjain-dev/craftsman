@@ -52,6 +52,21 @@ class Isolation(unittest.TestCase):
         self.assertIn("ALL", cmd)
         self.assertNotIn("--privileged", cmd)
 
+    def test_host_diff_ignores_git_config_the_agent_wrote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, marker = Path(tmp), Path(tmp) / "ran"
+            task = bench.load_task("bug-narrow-discount")
+            work, base = bench.prepare_workdir(task, root)
+            bad = f"touch {marker}; false"
+            for key in ("core.fsmonitor", "diff.external", "diff.x.textconv", "filter.x.clean"):
+                subprocess.run(["git", "-C", str(work), "config", key, bad], check=True)
+            (work / ".gitattributes").write_text("*.py diff=x filter=x\n")
+            (work / "pricing.py").write_text("changed = True\n")
+            stats = bench.diff_stats(work, base, root, task["relevant_files"])
+            self.assertFalse(marker.exists(), "agent-written git config ran on the host")
+            self.assertIn("pricing.py", stats[2])
+            self.assertIn("changed = True", (root / "patch.diff").read_text())
+
     def test_live_named_arms_need_container_login_file_and_stop(self):
         run = lambda *a: subprocess.run([sys.executable, "-B", str(BENCH / "run_bench.py"), "--live", "--arms",
                                          str(BENCH / "arms" / "stage1.json"), *a], capture_output=True, text=True)
@@ -65,8 +80,8 @@ class Isolation(unittest.TestCase):
 
 class Spending(unittest.TestCase):
     def test_stop_counts_the_next_runs_whole_cap(self):
-        self.assertTrue(bench.budget_left(23.0, 25.0, 2.0))
-        self.assertFalse(bench.budget_left(23.01, 25.0, 2.0))
+        self.assertTrue(bench.budget_left(22.5, 25.0, 2.0))
+        self.assertFalse(bench.budget_left(22.51, 25.0, 2.0))
 
     def test_unknown_cost_counts_as_the_cap(self):
         self.assertEqual(bench.charge({"cost": None, "details": {"dry_run": None}}, 2.0), 2.0)
@@ -74,7 +89,79 @@ class Spending(unittest.TestCase):
         self.assertEqual(bench.charge({"cost": None, "details": {"dry_run": "noop"}}, 2.0), 0.0)
 
 
+class Batch(unittest.TestCase):
+    """Drives main() with a fake agent to check resuming, labels and early stops."""
+
+    def batch(self, out, result, rounds="1", stop="25"):
+        calls = []
+
+        def agent(args, arm, task, work, root, art):
+            calls.append(arm)
+            text = json.dumps(result) if result else ""
+            (art / "transcript.jsonl").write_text(text + "\nsk-ant-oat01-SECRETSECRET\n")
+            if result is None:
+                raise RuntimeError("boom")
+            return "cli_exit_1" if not result or result.get("is_error") else "ok", 1.0
+
+        auth = Path(out) / "auth.env"
+        auth.write_text("X=1")
+        auth.chmod(0o600)
+        saved = bench.run_agent, bench.docker, sys.argv
+        bench.run_agent, bench.docker = agent, lambda a, n, m, c, *r, **k: ["true"]
+        sys.argv = ["run_bench.py", "--live", "--arms", str(BENCH / "arms" / "stage1.json"), "--container", "x",
+                    "--auth-env-file", str(auth), "--stop-usd", stop, "--max-budget-usd", "2", "--task",
+                    "bug-narrow-discount", "--runs", rounds, "--out", str(out), "--claude", "true"]
+        try:
+            code = bench.main()
+        finally:
+            bench.run_agent, bench.docker, sys.argv = saved
+        path = Path(out) / "runs.jsonl"
+        return code, calls, [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+    def setUp(self):
+        if os.name != "posix":
+            self.skipTest("the login file mode check is POSIX only")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = tmp.name
+
+    def test_resume_skips_finished_runs_and_keeps_the_total(self):
+        ok = {"type": "result", "subtype": "success", "total_cost_usd": 1.0, "result": "done"}
+        self.assertEqual(len(self.batch(self.out, ok)[1]), 2)
+        code, calls, records = self.batch(self.out, ok, rounds="2")
+        self.assertEqual((code, calls, len(records)), (0, ["economy", "full-worker"], 4))
+        self.assertEqual(self.batch(self.out, ok, rounds="3", stop="6")[0], 3)
+
+    def test_interrupted_run_is_recorded_and_charged(self):
+        (Path(self.out) / "pending.json").write_text(json.dumps(
+            {"task": "bug-narrow-discount", "arm": "full-worker", "round": 1, "run_id": "lost"}))
+        ok = {"type": "result", "subtype": "success", "total_cost_usd": 1.0, "result": "done"}
+        _, calls, records = self.batch(self.out, ok)
+        self.assertEqual(calls, ["economy"])
+        self.assertEqual((records[0]["run_id"], records[0]["exit_status"], records[0]["cost"]), ("lost", "harness_error", None))
+
+    def test_account_limit_is_labelled_and_stops(self):
+        hit = {"type": "result", "subtype": "success", "is_error": True, "result": "You've hit your weekly limit", "total_cost_usd": 0.4}
+        code, calls, records = self.batch(self.out, hit)
+        self.assertEqual((code, len(calls), records[0]["exit_status"]), (4, 1, "account_blocked"))
+
+    def test_crash_keeps_cost_and_redacts_the_token(self):
+        code, calls, records = self.batch(self.out, None, rounds="3")
+        self.assertEqual((code, len(calls)), (5, 2))
+        self.assertEqual(records[0]["exit_status"], "harness_error")
+        for path in Path(self.out).rglob("transcript.jsonl"):
+            self.assertNotIn("SECRET", path.read_text())
+
+
 class ArmContents(unittest.TestCase):
+    def test_both_arms_get_the_evidence_sentence_and_only_one_is_terse(self):
+        prompts = {}
+        for name, arm in ARMS.items():
+            cmd = bench.named_arm_cmd(options(), arm, "task")
+            prompts[name] = cmd[cmd.index("--append-system-prompt") + 1]
+        self.assertEqual(prompts["full-worker"], bench.EVIDENCE_PROMPT)
+        self.assertEqual(prompts["economy"], "Keep prose terse. " + bench.EVIDENCE_PROMPT)
+
     def test_arms_differ_only_where_declared(self):
         worker, economy = ARMS["full-worker"], ARMS["economy"]
         self.assertEqual(worker["flags"], economy["flags"])
@@ -92,6 +179,7 @@ class ArmContents(unittest.TestCase):
             self.assertEqual(hooks["economy"]["PreToolUse"], hooks["full"]["PreToolUse"])
             self.assertEqual(hooks["economy"]["Stop"], hooks["full"]["Stop"])
             self.assertFalse((Path(tmp) / "economy" / "agents").exists())
+            self.assertFalse(list(Path(tmp).glob("*/.mcp.json")))
 
     def test_stand_in_lists_tools_and_refuses_calls(self):
         messages = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
@@ -116,6 +204,8 @@ class Evidence(unittest.TestCase):
         self.assertFalse(check(f"{quote}. It failed."))
         self.assertFalse(check("Case 417 failed with exit code 1."))
         self.assertFalse(check(f"{quote}, exit code 12"))
+        self.assertFalse(check(f"{quote}. The suite exits non-zero (1 failed)."))
+        self.assertTrue(check(f"{quote}, and the suite exited with status 1."))
         self.assertFalse(check(None))
         self.assertIsNone(bench.evidence_check(bench.load_task("bug-narrow-discount"), "anything"))
 

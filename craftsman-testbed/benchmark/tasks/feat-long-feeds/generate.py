@@ -77,11 +77,22 @@ def parse(line):
 '''
 
 
+# No sample line here: one would give away the separator, field order and prefix.
+TESTS = '''import importlib
+import unittest
+
+
+class Modules(unittest.TestCase):
+    def test_every_feed_defines_parse(self):
+        for n in range(1, 11):
+            self.assertTrue(callable(importlib.import_module(f"feeds.feed_{n:02}").parse))
+'''
+
+
 def main():
     root, solution = pathlib.Path(sys.argv[1]), "--solution" in sys.argv
     for name in ("feeds", "docs", "tests"):
         (root / name).mkdir(parents=True, exist_ok=True)
-    examples = []
     for n, rng, s in specs():
         text = document(n, rng, s)
         body = (PARSER.format(order=s["order"], delim=s["delim"], skip=len(s["prefix"]), date=s["date"]) if solution
@@ -89,12 +100,9 @@ def main():
         (root / "feeds" / f"feed_{n:02}.py").write_text(body)
         if not solution:
             (root / "docs" / f"feed_{n:02}.md").write_text(text)
-            examples.append((n, line(s, "ab12", ("2026", "03", "04"), 1250)))
     if not solution:
-        tests = "".join(f"\n    def test_feed_{n:02}(self):\n        from feeds.feed_{n:02} import parse\n"
-                        f"        self.assertEqual(parse({text!r})[\"cents\"], 1250)\n" for n, text in examples)
         (root / "tests" / "__init__.py").write_text("")
-        (root / "tests" / "test_examples.py").write_text("import unittest\n\n\nclass Examples(unittest.TestCase):" + tests)
+        (root / "tests" / "test_modules.py").write_text(TESTS)
 
 
 if __name__ == "__main__":
