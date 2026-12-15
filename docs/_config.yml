@@ -1,4 +1,10 @@
-title: craftsman
-description: Engineering discipline for Claude Code — minimal diffs, root-cause debugging, honest completion.
-theme: jekyll-theme-cayman
-show_downloads: false
+title: Craftsman
+description: Open-source engineering discipline for Claude Code. Smaller diffs, root-cause fixes, evidence-backed completion.
+url: https://kartikjain-dev.github.io
+baseurl: /craftsman
+markdown: kramdown
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default

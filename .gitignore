@@ -9,5 +9,7 @@ Thumbs.db
 # IDE
 .idea/
 
-# Bytecode the dependency-guard hook caches next to its helper
-__pycache__/
+# Private workspace overlays (skills/workspace-overlays) never belong in this repo.
+# Other .craftsman/ files, such as a committed project policy, are not ignored.
+.craftsman/overlay.*
+.craftsman/repos/

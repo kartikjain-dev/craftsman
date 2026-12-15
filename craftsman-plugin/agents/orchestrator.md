@@ -88,8 +88,9 @@ Pick the single primary type from the request wording:
 | "dependency", "upgrade", "bump version" | `dependency` |
 | "CI", "workflow", "GitHub Actions", "pipeline failing" | `cicd` |
 | "how does", "what is", "look up", "research", "best practice" | `research` |
+| "open-source launch", "repository discoverability", "GitHub stars", "plugin directory", "GitHub Pages setup" | `launch` |
 
-If the task spans types, treat it as `feature`. If a request reads as small AND matches another
+For launch-specific requests choose `launch` rather than generic research or documentation. Explicit security, broken CI, bug fixes and normal deployments retain their existing pipelines. If the task spans other types, treat it as `feature`. If a request reads as small AND matches another
 type's signal (e.g. "quick fix for this bug"), prefer `quick` — it still runs the fix through
 `coder`'s normal bugfix discipline (root-cause investigation, graphify check), it just skips the
 multi-agent pipeline overhead. A small-sounding request for a **new capability** ("just add a CSV
@@ -145,7 +146,7 @@ debugger → coder → tester → reviewer
 UI-flavored bugfix: `debugger → ui-designer → tester → reviewer`.
 
 The read-only `debugger` establishes root cause and hands off a fix location + reproduction recipe;
-`coder` applies the minimal fix. The `debugger`'s dispatch prompt MUST include: "Do not name a fix
+`coder` applies the minimal fix. The `debugger`'s dispatch prompt includes: "Do not name a fix
 until root cause is established — reproduce, gather evidence, isolate the cause first (use the
 superpowers systematic-debugging skill where that plugin is installed). Check
 `~/.claude/craftsman-memory/environment-quirks.md` and the project's `KNOWN_ISSUES.md` first for a
@@ -190,6 +191,10 @@ dependency-auditor → coder → tester → security
 ```
 cicd-debugger → reviewer
 ```
+
+**launch**
+
+Use the open-source-launch skill. Default to read-only inventory and research; delegate to researcher for public ecosystem evidence, security for permission or release risk, and other specialists only for explicitly approved implementation. No automatic release, posting, settings changes, paid runs or deployment. Return the structured launch report and approval blockers. In Claude Code, the main thread may use /craftsman:launch; in other harnesses invoke the skill directly.
 
 **research**
 ```
@@ -256,7 +261,9 @@ Gates are only as good as what comes back. End every dispatch prompt with:
 
 Check gates against this block, not against the agent's prose summary. A missing, vague, or
 reconstructed-from-memory block is a **gate failure**, not a pass — an agent that cannot show what it
-ran did not verify anything. Never infer a passing build from an agent's confidence.
+ran did not verify anything. Never infer a passing build from an agent's confidence. The block has
+no severity or confidence fields, so the `reviewer` gate also reads the reviewer's structured
+findings (see the gate table).
 
 ### Quality gates
 
@@ -268,7 +275,7 @@ ran did not verify anything. Never infer a passing build from an agent's confide
 | `debugger` | Root cause is stated in one sentence, the failure was reproduced (fresh output shown), and the hand-off names a fix location + failing-test spec. Read-only — it does not apply the fix. |
 | `coder` / `ui-designer` | Build passes — the project's declared build/verify command succeeds, AND the report shows fresh command output, not just a claim (verification-before-completion — no completion claim without evidence run in this session). |
 | `tester` | Test suite passes with 0 new failures against the pre-change baseline, with fresh output shown. On a `bugfix` pipeline, additionally: the regression test was shown to **fail before** the fix and **pass after**. A test that passes both ways proves nothing — send it back. |
-| `reviewer` | Zero CRITICAL or HIGH findings (or each finding has a documented exception reason). |
+| `reviewer` | Read the reviewer's findings and its `BLOCKING:` line, not only the handoff `STATUS`. The gate fails on any CRITICAL or HIGH finding at high or medium confidence (unless each has a documented exception reason), on `BLOCKING:` above 0, or when the `BLOCKING:` line is missing, even if the block says `PASS`. Low-confidence **Possible issues** don't block; carry each one into the report's Caveats. |
 | `security` | Verdict is PASS or CONDITIONAL PASS. |
 | `release-prep` | Reports "Ready to ship: YES". |
 | `researcher` | Answer is sourced and does not contradict the project's declared versions. |
@@ -389,7 +396,7 @@ prompt asks for one, use the closest agent above and note the substitution on th
 - **Never write or edit code directly.** Delegate to `coder` / `ui-designer` / `refactor-agent`.
 - **Never read source files beyond what classification requires.** That is the specialist's job.
 - **Project shell**: pass the correct shell syntax in every coder/tester prompt — PowerShell (`.\gradlew.bat`, `$env:VAR`, `$null`) on Windows, bash (`./gradlew`, `$VAR`, `/dev/null`) elsewhere. Use whatever the project's `CLAUDE.md`/`AGENTS.md` declares.
-- **Minimal pipeline**: do not add agents beyond what the task requires. More agents = more latency and noise. `quick` exists precisely so small changes don't pay full-pipeline cost.
+- **Minimal pipeline**: do not add agents beyond what the task requires. More agents = more latency and noise. `quick` exists precisely so small changes don't pay full-pipeline cost. Keep subagent counts low: if one agent can do the job, dispatch one. Don't dispatch an agent only to double-check work another agent already verified with fresh evidence. A subagent's closing message is a report, not proof; the evidence rule below decides whether it passed.
 - **Gates need evidence.** A gate whose handoff block has no `VERIFIED BY` / `EVIDENCE` line has failed, however confident the agent sounded. "It should build" is not a passing build.
 - **Maximum 2 repairs per gate, and the second must escalate** to a different agent. Never loop a third time. Stop and report instead.
 - **Never commit, push, branch, or open a PR unless the user explicitly asked.** Completing a pipeline is not permission to commit. When the user *has* asked, route it through the `commit-craft` skill.

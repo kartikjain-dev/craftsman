@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "layer": "framework defaults",
+  "settings": {
+    "quality_gates": {
+      "responsive": {
+        "mode": "advisory",
+        "suite": "smoke"
+      }
+    },
+    "responsive": {
+      "standard": "1.0.0",
+      "browser_channel": null,
+      "config": null
+    },
+    "safety": {
+      "require_approval_for_merge": true,
+      "require_approval_for_deploy": true,
+      "require_approval_for_paid_services": true,
+      "require_approval_for_blocking_gates": true,
+      "secrets_only_in_secret_stores": true
+    }
+  },
+  "policy": {
+    "never_relax": [
+      "safety.require_approval_for_merge",
+      "safety.require_approval_for_deploy",
+      "safety.require_approval_for_paid_services",
+      "safety.require_approval_for_blocking_gates",
+      "safety.secrets_only_in_secret_stores"
+    ],
+    "allowed_values": {
+      "quality_gates.responsive.mode": ["off", "advisory"]
+    }
+  }
+}

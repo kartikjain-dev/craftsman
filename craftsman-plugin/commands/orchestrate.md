@@ -19,7 +19,7 @@ with the deviations noted above. The operational spine:
    command and constraints. Restate the request in one sentence — the literal ask. If you catch
    yourself writing "and also…", that belongs under **Out of scope** on the report, not in the
    pipeline. Pick one task type: `quick`, `feature`, `bugfix`, `refactor`, `testing`,
-   `documentation`, `security`, `release`, `dependency`, `cicd`, `research`. Mark the task
+   `documentation`, `security`, `release`, `dependency`, `cicd`, `research`, `launch`. For launch-specific requests follow the open-source-launch skill in read-only mode by default; keep normal security, CI and release gates intact. Mark the task
    UI-flavored if it centers on user-facing interface work, which swaps `coder` → `ui-designer`.
 
 2. **New-dependency stop and discovery gate.** If the task appears to need a library, plugin, or
@@ -51,7 +51,8 @@ with the deviations noted above. The operational spine:
    and pass the spec's path to the planner alongside the brief.
 
 4. **Select the minimal pipeline** for the task type. Do not add agents the task doesn't require —
-   more agents means more latency and noise. Parallel dispatch means multiple `Agent` calls in a
+   more agents means more latency and noise. Use one agent when one suffices, and don't dispatch
+   one just to re-check work another already verified with fresh evidence. Parallel dispatch means multiple `Agent` calls in a
    single message, and is allowed only when the agents are independent **and at most one writes
    files**. Never run two of `coder` / `ui-designer` / `refactor-agent` / `tester` concurrently.
 
@@ -72,7 +73,10 @@ with the deviations noted above. The operational spine:
    reconstructed-from-memory block is a gate failure — an agent that cannot show what it ran did
    not verify anything. Never infer a passing build from an agent's confidence. On a `bugfix`, the
    regression test must be shown to fail before the fix and pass after; one that passes both ways
-   proves nothing.
+   proves nothing. The block carries no severity or confidence, so gate `reviewer` on its findings
+   and `BLOCKING:` line: any CRITICAL or HIGH finding at high or medium confidence, or a missing
+   `BLOCKING:` line, fails the gate even when `STATUS` is `PASS`. Carry low-confidence
+   **Possible issues** into the report's Caveats.
 
 7. **Repair at most twice per gate, escalating.** Attempt 1: same agent, more information (previous
    output verbatim, plus the suspected cause named explicitly). Attempt 2: change the agent —

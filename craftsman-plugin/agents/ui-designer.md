@@ -136,6 +136,12 @@ Anything that alters colors, type or layout density needs the user's agreement f
    set before navigating, time to first frame for Flutter web. `lighthouse_audit` here does not
    score performance. If a tab stops answering after a trace, open a new page. If the tools are absent or the server was declined, skip this
    step and say so.
+7. For a layout change on a web target, also run the responsive harness smoke suite on the
+   routes you touched (`ui-craft` skill, `responsive/README.md`), when Playwright is available in
+   the project or through `CRAFTSMAN_PLAYWRIGHT_DIR`. Use the project's config, or the one named by
+   `resolve.py get responsive.config` (`workspace-overlays` skill). Attach `report.md`. Findings
+   are advisory: fix those your change caused and list the rest. Running the harness counts as
+   build/verify for the Bash scope below.
 
 ## What "done" means
 
@@ -144,7 +150,7 @@ Anything that alters colors, type or layout density needs the user's agreement f
   language.
 - The `ui-craft` accessibility checklist was applied to every touched surface, including the
   four explicitly listed under **Craft**.
-- Visual appearance, motion and speed are **verified only if you ran step 6**, and only for the
+- Visual appearance, motion and speed are **verified only if you ran step 6 or 7**, and only for the
   targets and widths you loaded. Report which those were, with the screenshot or audit result.
   Everything else goes under "Not covered" in the closing Status section (`caveats-and-status`
   skill): native Android and iOS rendering, rendered contrast ratios, behavior at real

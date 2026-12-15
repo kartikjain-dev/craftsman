@@ -4,8 +4,7 @@ title: Results
 
 # Results
 
-craftsman shipped its first public release ([v0.1.0](https://github.com/kartikjain-dev/craftsman/releases))
-this week, so there isn't yet a corpus of external before/after sessions to report on. Rather than
+Craftsman is publicly released ([release history](https://github.com/kartikjain-dev/craftsman/releases)). This page does not yet contain a corpus of external before/after sessions. Rather than
 invent numbers, this page tracks two things: real, verifiable examples of the discipline from
 craftsman's own commit history (a plugin repo maintained under its own rules), and it will grow
 with genuine field examples as the plugin gets used elsewhere. If you have a before/after from
@@ -46,7 +45,9 @@ line, and the fix is a single line too.
 ## What this page doesn't claim (yet)
 
 No graphify-recall dedup event, no orchestrator pipeline run, and no minimal-diff coding session
-from an external project has been logged here — that data doesn't exist yet for a plugin this new.
+from an external project has been logged here — those results have not been documented here.
 Claims about recurring-bug recall or pipeline gating are described in
 [the use cases](./use-cases.html) as intended behavior, not as measured results, until there's a
 real example to point to.
+
+For controlled comparisons, see the [benchmark protocol](./benchmark-protocol.html).

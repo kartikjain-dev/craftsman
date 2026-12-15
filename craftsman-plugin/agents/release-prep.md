@@ -59,7 +59,7 @@ Work through each category systematically. Read the relevant files for each chec
 
 Print the full checklist with PASS / FAIL (reason + path) / SKIP (reason) for each item.
 
-Then a **Blockers** section — list ONLY the FAIL items.
+Then a **Blockers** section — list only the FAIL items.
 
 End with:
 ```
