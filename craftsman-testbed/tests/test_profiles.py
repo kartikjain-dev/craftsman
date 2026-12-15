@@ -158,6 +158,13 @@ class Cli(unittest.TestCase):
             self.assertEqual(self.run_cli("resolve", "economy", "--host", str(bad)).returncode, 1)
             self.assertEqual(self.run_cli("validate", str(bad)).returncode, 1)
             self.assertIn("duplicate JSON key", self.run_cli("validate", str(dup)).stdout)
+        listed = json.loads(self.run_cli("list", "--json").stdout)
+        self.assertEqual(listed["schema"], "cw.profile.v1")
+        self.assertEqual([p["id"] for p in listed["profiles"]], ["economy", "balanced", "deep", "local-first"])
+        for entry in listed["profiles"]:
+            data = json.loads((profiles.PROFILE_DIR / f"{entry['id']}.json").read_text(encoding="utf-8"))
+            self.assertEqual(entry["ref"], f"{data['id']}@{data['version']}")
+            self.assertEqual(entry["version"], data["version"])
         self.assertEqual(self.run_cli("resolve", "turbo", "--host", "x").returncode, 2)
 
 

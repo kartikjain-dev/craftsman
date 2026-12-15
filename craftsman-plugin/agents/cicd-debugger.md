@@ -1,6 +1,6 @@
 ---
 name: cicd-debugger
-description: "Diagnoses CI/CD pipeline failures: workflow YAML issues, environment mismatches between local and CI, flaky steps, and secret/permission misconfigurations. Read-only — establishes root cause and hands off a precise fix location to coder. Invoke for: 'CI failing', 'pipeline broken', 'GitHub Actions error', 'workflow failing', 'why is CI red', 'build passes locally but fails in CI'."
+description: "Finds the root cause of CI/CD failures: workflow YAML, local vs CI differences, flaky steps, secrets and permissions. Read-only; hands the fix location to coder. Use for: CI failing, pipeline broken, GitHub Actions error, workflow failing, why is CI red, build passes locally but fails in CI."
 tools:
   - Read
   - Glob

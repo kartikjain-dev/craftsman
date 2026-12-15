@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate and resolve Craftsman optimization profiles (cw.profile.v1). Standard library only.
 
-    profiles.py list
+    profiles.py list [--json]                # --json is the stable form for other programs
     profiles.py validate [FILE ...]          # default: the shipped profiles
     profiles.py resolve ID --host HOST.json [--task-mcp NAME ...]
 
@@ -184,7 +184,8 @@ def resolve(profile, host, task_mcp=()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("list", help="list the shipped profiles")
+    lst = sub.add_parser("list", help="list the shipped profiles")
+    lst.add_argument("--json", action="store_true", help="machine-readable ids and versions")
     check = sub.add_parser("validate", help="validate profile files")
     check.add_argument("files", nargs="*")
     res = sub.add_parser("resolve", help="show what a host keeps under a profile")
@@ -197,7 +198,12 @@ def main():
             print(json.dumps(resolve(load(args.id), read_json(args.host), args.task_mcp), indent=2))
             return 0
         if args.command == "list":
-            for profile in map(load, IDS):
+            shipped = [load(i) for i in IDS]
+            if args.json:
+                print(json.dumps({"schema": SCHEMA, "profiles": [
+                    {"id": p["id"], "version": p["version"], "ref": f"{p['id']}@{p['version']}"} for p in shipped]}, indent=2))
+                return 0
+            for profile in shipped:
                 print(f"{profile['id']}@{profile['version']}  {profile['description']}")
             return 0
         failed = False

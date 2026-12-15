@@ -228,6 +228,17 @@ if pybin=$(pick_python); then
     printf '%s\n' "$profile_out"
     fail "profiles: schema, narrowing-only and preservation tests"
   fi
+  # Text added to every session: triggers and rules kept, size bounded.
+  startup_bash="$BASH"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) startup_bash="$(cygpath -aw "$BASH")" ;;
+  esac
+  if startup_out=$(CRAFTSMAN_TEST_BASH="$startup_bash" "$pybin" -B "$TESTBED/tests/test_startup_text.py" 2>&1); then
+    ok "startup text: triggers, rules and size tests"
+  else
+    printf '%s\n' "$startup_out"
+    fail "startup text: triggers, rules and size tests"
+  fi
   # Benchmark runner: container isolation, spend stop, evidence check. No model is called.
   if bench_out=$("$pybin" -B "$TESTBED/tests/test_benchmark_arms.py" 2>&1); then
     ok "benchmark runner: isolation, spend stop and arm tests"

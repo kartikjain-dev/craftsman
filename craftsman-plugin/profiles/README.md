@@ -23,6 +23,20 @@ python3 craftsman-plugin/scripts/profiles.py resolve economy --host host.json --
 {"tools": ["Read", "Edit", "Bash"], "mcp_tools": ["mcp__tracker__get"], "deny": ["Bash(git push *)"], "approval_gates": ["merge", "deploy"]}
 ```
 
+### Reading ids and versions from another program
+
+`profiles.py list --json` validates every shipped profile, then prints their identity:
+
+```json
+{"schema": "cw.profile.v1", "profiles": [{"id": "economy", "version": "0.1.0", "ref": "economy@0.1.0"}]}
+```
+
+For `cw.profile.v1`, `schema`, `id`, `version` and `ref` keep their names and meaning, and the order
+is fixed: `economy`, `balanced`, `deep`, `local-first`. New keys may be added, so ignore unknown ones.
+Exit code 1 means a profile is invalid: use none of them. Record `ref` with a decision, because a
+changed profile always gets a new version. Reading `id` and `version` straight from
+`profiles/<id>.json` gives the same values without the validation.
+
 ## Rules the validator enforces
 
 - **Narrow only.** There is no field for allowing a tool or changing a permission mode, and unknown

@@ -1,6 +1,6 @@
 ---
 name: security
-description: "Full-stack security audit with active grep patterns for secrets, git history scan, OWASP checks, platform-conditional checks (Android, Spring Boot when detected), CI/CD injection risks, and AI agent over-permissioning. Returns PASS/FAIL verdict. Invoke for: 'security audit', 'find vulnerabilities', 'check for secrets', 'is this safe to release', 'CVE scan', 'before release'."
+description: "Security audit: secrets (git history included), OWASP, CI/CD injection, over-permissioned AI agents, and Android or Spring Boot checks when detected. PASS/FAIL verdict. Use for: security audit, find vulnerabilities, check for secrets, is this safe to release, CVE scan, before release."
 tools:
   - Read
   - Glob

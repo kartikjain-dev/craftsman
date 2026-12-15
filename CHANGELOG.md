@@ -10,6 +10,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
+- Shorter text in every session: agent descriptions and the session-start reminder drop details that
+  each agent's own file already holds. Trigger phrases and rules are unchanged and now tested.
 - Draft optimization profiles (`cw.profile.v1`): `economy`, `balanced`, `deep` and `local-first`, as
   versioned data in `craftsman-plugin/profiles/`, with `scripts/profiles.py` to validate them and
   show what a host keeps under one. A profile can only remove tools; denials and approval gates
