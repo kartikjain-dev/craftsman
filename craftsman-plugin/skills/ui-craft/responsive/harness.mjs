@@ -244,6 +244,8 @@ function collectDiagnostics(opts) {
   const visible = (el) => {
     const s = getComputedStyle(el);
     if (s.visibility === 'hidden' || s.display === 'none' || Number(s.opacity) === 0) return false;
+    // Content of a closed <details> (or content-visibility: hidden) keeps a box but is not shown.
+    if (el.checkVisibility && !el.checkVisibility()) return false;
     const r = el.getBoundingClientRect();
     // Visually hidden helpers (sr-only text, skip links until focused) are 1px boxes.
     if (r.width <= 2 || r.height <= 2) return false;
