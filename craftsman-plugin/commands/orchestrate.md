@@ -74,8 +74,9 @@ with the deviations noted above. The operational spine:
    not verify anything. Never infer a passing build from an agent's confidence. On a `bugfix`, the
    regression test must be shown to fail before the fix and pass after; one that passes both ways
    proves nothing. The block carries no severity or confidence, so gate `reviewer` on its findings
-   and `BLOCKING:` line: any CRITICAL or HIGH finding at high or medium confidence, or a missing
-   `BLOCKING:` line, fails the gate even when `STATUS` is `PASS`. Carry low-confidence
+   and `BLOCKING:` line. The gate fails on a CRITICAL or HIGH finding at high or medium
+   confidence without a documented exception, a positive `BLOCKING:` count, or a missing
+   `BLOCKING:` line, even when `STATUS` is `PASS`. Carry low-confidence
    **Possible issues** into the report's Caveats.
 
 7. **Repair at most twice per gate, escalating.** Attempt 1: same agent, more information (previous
