@@ -10,6 +10,54 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
+- `integration-first` skill: a recorded **L1 reuse check** (≤ 2 min, no web) on every build or
+  change request, and a read-only **L2 discovery gate** (15-minute timebox) for a new capability,
+  dependency, SaaS/API, MCP tool, infrastructure or duplicated subsystem. L2 compares reuse /
+  integrate / buy / build / defer with dated, evidence-tagged sources and stops at
+  `AWAITING_OWNER_DECISION`; approvals are separate per level (discovery, spike, implementation,
+  adoption) and recorded as MADR-style `docs/decisions/` files. Ships a report template and an
+  example policy (`.craftsman/integration-policy.yaml`: sources, approved tools, prohibited
+  licences, timebox, freshness, owner-only overrides).
+- `pretooluse-dependency-guard` hook (defense in depth, not a sandbox). It parses the hook JSON
+  and the shell syntax (quotes, escapes, chains, `$(…)`, `<(…)`, `bash -c`, `eval`, Windows paths)
+  before classifying.
+  - **Enforced for the patterns it recognises, in every mode (`warn` and `off` included):** it
+    denies implicit package runners (every package a runner selects; only a binary already in
+    `node_modules/.bin` counts as local), named or unnamed installs that would run lifecycle or
+    build scripts (`npm ci`, `pip install -r`, `uv sync` … unless a real flag turns scripts off),
+    remote or decoded code piped to an interpreter, policy downgrades (deleting the file or its
+    `mode` included), Bash commands that may write the policy, remote-tracking ref rewrites and
+    guard failure (a crash, non-zero exit, bad output or timeout denies a mandatory-class call
+    and asks otherwise). It asks (denies under `deny`) on other policy edits, an unreadable or
+    malformed policy, self-approval in a decision record, `origin` changes, same-ecosystem
+    lookalikes (calibrated against real near-name pairs), private names from a public index,
+    non-default registries, direct URL installs, new `package.json` lifecycle scripts and
+    outbound uploads.
+  - **By policy mode (D5):** a dependency added, or an approved one's version or source changed,
+    with no fully bound approval is notified in `warn` (the default), asked in `ask`, refused in
+    `deny`. The base is resolved once to a commit from trusted config only; policy and approvals
+    both come from it. An approval binds ecosystem, paths, an exact version, its integrity digest
+    (checked against `package-lock.json`), a passed preflight and a person.
+  - **Advisory:** research quality, injection resistance, scope discipline, hand-rolled subsystems.
+  - **Not enforced by the hook:** run-time variables, aliases, scripts, other encodings, direct
+    `.git` edits, the user-level files, exfiltration beyond obvious uploads, and whether the session
+    is sandboxed. The Claude Code sandbox, branch protection and OS permissions are the controls.
+- `dependency_guard.py preflight`: read-only supply-chain check before an approved install
+  (new transitive packages, install scripts, off-registry sources, missing integrity, mutable refs,
+  approved digest and versions; missing integrity blocks). `validate-l1` (duplicate fields
+  rejected), `validate-report` (each external candidate needs its own dated source or an explicit
+  unknown/BLOCKED) and `validate-decision` check the skill's structured outputs.
+  `sandbox-status` reports what Claude Code's settings configure for the sandbox, read-only;
+  `/craftsman:doctor` gains it as check 4.
+- `integration-first/security.md`: the owner-approved security rules (untrusted content as data,
+  output validation, read-only least-privilege discovery with sanitized queries, supply-chain
+  preflight, sandbox-only execution, approval bound to version/digest/scope on a protected base
+  branch, the hook's blind spots, incident and rollback steps).
+- `craftsman-testbed/integration-first/`: 12 documented scenarios, deterministic hook checks
+  (synthetic-canary adversarial fixtures and one check per security-review finding included) and
+  `negative-controls.sh`, which requires each deliberately broken guard to be caught by the checks
+  for its own boundary; all run from `run-checks.sh`. `latency.py` measures the hook per Bash
+  call, and `model-runs/` holds the sandboxed harness for headless scenario runs.
 - Generate a versioned Codex distribution from canonical Craftsman skills and agents,
   and check installed skill drift without modifying the target.
 - Report installed Craftsman versions and skill drift with a read-only local command.
@@ -50,11 +98,30 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   colon reveals, puffery, weasel attribution or recap endings); PR bodies and Status/Caveats
   reports point to them.
 - The session-start context drops the per-skill and per-command descriptions the skill listing
-  already carries, from about 3.6 KB to 1.4 KB. Every rule it stated is kept, including the cue to
-  scout for an existing library before building a feature. It names all thirteen skills instead of
-  a stale "Eleven skills" count.
+  already carries. The prompt still calls out reuse and repository discovery before building.
+- `smallest-change-first` step 5 hands a missing capability to `integration-first` instead of
+  straight to `github-repo-scout`, which is now one L2 evidence source.
+- Every genuinely new capability needs L2, including one the standard library alone can build
+  (owner decision D1): the L1 `Introduces:` line gains `new-capability`, and a `y` forces
+  `ESCALATE`. Small fixes and trivial edits stay at a recorded L1; adopted dependencies and
+  approved decisions are reused within their scope.
+- `coder` and `ui-designer` load `integration-first` with the Skill tool (newly granted), record
+  the L1 block and return `STATUS: BLOCKED` on `ESCALATE` unless their prompt cites an approved
+  decision or owner exception; they never run discovery themselves.
+- `/craftsman:quick` loads the skill, prints the L1 block and stops on `ESCALATE`; it never
+  installs anything.
+- L2 requires dated, verified external research where it is relevant, with sanitized queries;
+  offline it marks gaps `unknown` / `BLOCKED` instead of inventing candidates.
+- The orchestrator's new-dependency stop now includes a discovery gate with its own gate-table row
+  and a `Discovery` line on the report; `/craftsman:orchestrate` runs L2 in the main thread and
+  records the owner's decision before dispatching. A BLOCKED on an L2 escalation is not a repair
+  case: it goes back to the caller.
+- `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- The prompt router lost the feature nudge whenever an earlier shape matched first ("implement X
+  with tests" got only the testing nudge). The discovery line now rides along with any match on a
+  build, add or integrate request.
 - On macOS and Windows, `craftsman-export codex --out` compared protected paths
   case-sensitively, so `~/.Claude/dist` was accepted and wrote into `~/.claude`. It now
   ignores case on those platforms, and trims spaces around `CRAFTSMAN_PROTECTED_DIRS` entries.

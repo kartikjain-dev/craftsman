@@ -1,0 +1,13 @@
+{
+  "name": "fixture",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {"name": "fixture", "version": "1.0.0", "dependencies": {"event-stream": "3.3.4"}},
+    "node_modules/event-stream": {
+      "version": "3.3.4",
+      "resolved": "https://registry.npmjs.org/event-stream/-/event-stream-3.3.4.tgz",
+      "integrity": "sha512-AAAAsyntheticfixtureonlyAAAA=="
+    }
+  }
+}

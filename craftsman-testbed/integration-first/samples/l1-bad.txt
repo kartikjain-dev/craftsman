@@ -1,0 +1,9 @@
+REUSE CHECK L1 2026-12-14
+Need: add CSV export to the reports page
+Codebase: app/reports.py:12 monthly_report() builds the rows; no export exists
+Stdlib / platform: Python csv module can write the file
+Adopted deps: none relevant
+Approved decisions: none
+Configured tools / MCP: none
+Introduces: new-capability=y dependency=n service=n infrastructure=n duplicate-subsystem=n
+Result: REUSE stdlib csv

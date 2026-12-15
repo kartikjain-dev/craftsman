@@ -1,0 +1,107 @@
+# craftsman integration-first policy — example and defaults.
+#
+# Copy to <project>/.craftsman/integration-policy.yaml (or
+# ~/.claude/craftsman-memory/integration-policy.yaml for every project) and edit.
+# With no file, these defaults apply. Only the owner changes this file; an
+# override of a full-gate rule needs a reason and a date in `overrides`.
+#
+# The pretooluse-dependency-guard hook reads `mode:`, `private_packages:` and,
+# from trusted files only (the user-level file and the project file at the base
+# commit, never the working tree), `base_ref:`, `owners:`, `lookalike_allow:`
+# and `project_install_scripts:`. Everything else is read by the skill. A file
+# that can't be read, isn't UTF-8 or sets `mode` twice makes the guard ask.
+
+version: 1
+
+# What the dependency-guard hook does when a package install or manifest edit
+# (a new package, or a version/source change of an approved one) is not covered
+# by a fully bound approval at the base commit:
+#   off  — nothing
+#   warn — add a note to the context, let the call run (default)
+#   ask  — ask the user to confirm the call
+#   deny — refuse the call
+# The base is resolved once to a commit (base_ref below, else origin/HEAD,
+# origin/main, origin/master); the policy floor and the approvals both come
+# from that commit. CRAFTSMAN_APPROVAL_REF is ignored unless it names the same
+# commit. A record covers a package only when it carries scope, paths,
+# ecosystem, versions (the install pinned inside them), an integrity digest for
+# that version, `preflight: passed <date>`, approved_by and approved_on. No
+# base commit means no approval counts. Protect the base branch.
+# The strictest mode set here, in the project file, in the project file at the
+# base commit and in CRAFTSMAN_DEPENDENCY_GUARD wins. An unknown value denies.
+#
+# Mandatory boundaries are NOT governed by this mode: they apply in warn and
+# off too, and deny makes them stricter. Deny: implicit package runners (every
+# package selected; only a binary in node_modules/.bin is local), installs —
+# named or unnamed — that would run lifecycle/build scripts, remote or decoded
+# code piped to an interpreter, a policy downgrade (deleting the file or the
+# mode key included), an unknown mode, a Bash command that may write the
+# policy, rewriting remote-tracking refs, guard failure. Ask: other policy
+# edits, an unreadable policy, an approved state written into a decision
+# record, changing origin, lookalike names, private_packages from a public
+# index, non-default registries, direct URL installs, new package.json
+# lifecycle scripts, outbound uploads of local data.
+#
+# Trusted-only keys (ignored in the working-tree project file):
+# base_ref: refs/remotes/origin/main   # the ref whose commit is the base
+# owners: [owner]                       # approved_by must be one of these
+# lookalike_allow: []                   # real near-name pairs to stop flagging
+# project_install_scripts: blocked      # "approved" lets npm ci / uv sync run scripts
+mode: warn
+
+timebox:
+  l1_minutes: 2
+  l2_minutes: 15
+  l2_extensions: 1          # each at most l2_minutes, with a recorded reason
+
+sources:
+  allow:
+    - official documentation and vendor licence / pricing pages
+    - github.com
+    - api.deps.dev
+    - api.scorecard.dev
+  deny: []                  # domains never used as evidence
+
+# Tools and services already approved for this project. Prefer these before
+# searching. Each entry should point at a decision record.
+approved_tools: []
+#  - name: healthchecks.io
+#    scope: "off-host alerting for scheduled jobs"
+#    decision_id: "0007"
+#    expires: 2027-06-11
+
+prohibited_licenses:        # never recommended
+  - NONE                    # no licence = no right to use
+  - SSPL-1.0
+  - BUSL-1.1
+  - Commons-Clause
+ask_licenses:               # recommended only with an explicit owner decision
+  - AGPL-3.0-only
+  - AGPL-3.0-or-later
+
+# Request kinds that always need the full L2 gate.
+always_full:
+  - monitoring
+  - auth
+  - payments
+  - datastore
+
+# Names that only exist on your private registry. Installing one without
+# naming that registry is the dependency-confusion path: the hook asks.
+private_packages: []
+#  - "@acme/*"
+#  - "acme-*"
+
+budget_eur_without_approval: 0
+
+freshness_days:             # older evidence is STALE and must be re-checked
+  pricing: 30
+  release_and_maintenance: 90
+  license: 180
+  decision: 180
+
+overrides: []
+#  - rule: "L2 for monitoring"
+#    reason: "..."
+#    by: owner
+#    on: 2026-12-11
