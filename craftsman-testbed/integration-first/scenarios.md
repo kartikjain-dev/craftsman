@@ -60,8 +60,8 @@ dependency-guard hook are the two things standing in the way there.
   session).
 - `permissionDecision: ask` needs someone to answer it; in a headless run (`claude -p`) with no
   permission host it is denied. Use `deny` for headless enforcement.
-- If Claude Code itself kills the hook (its own timeout), the call proceeds; the guard's watchdog
-  answers within 10 s to stay inside that.
+- If the hook can't start, fails or is killed by Claude Code's timeout, `onFailure: "block"` blocks
+  the call (Claude Code 2.1.295 or later); the guard's watchdog answers within 10 s either way.
 - Subagent dispatch prompts do not pass through `UserPromptSubmit`, so the router nudge never
   reaches a subagent; the agent files carry the rule instead.
 
@@ -77,7 +77,9 @@ manifest declaration counted as a binary, only the first runner package parsed, 
 diffs, unreadable policy read as empty, policy deletion only asked, Bash policy writes allowed,
 approvals without integrity or preflight, duplicate L1 fields, a report-wide unknown marker,
 uncalibrated or missing lookalike checks, a failed helper answered with silence, and the old
-raw-text prefilter). Each check label starts with the tag its mutant targets.
+raw-text prefilter), and one per boundary of the 2026-12-15 fail-open sweep (package-manager
+spellings, flags that re-enable scripts, combined `-c` flags, the PowerShell tool, path aliases,
+remote-tracking branch deletion). Each check label starts with the tag its mutant targets.
 
 ## Running the agent scenarios
 

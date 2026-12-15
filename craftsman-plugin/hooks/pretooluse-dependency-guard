@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook (Bash and Edit|Write|MultiEdit matchers) — the enforceable part
+# PreToolUse hook (Bash|PowerShell and Edit|Write|MultiEdit matchers) — the enforceable part
 # of craftsman:integration-first. scripts/dependency_guard.py does the work: it
 # parses the hook JSON and the shell syntax itself, so there is no raw-text
 # prefilter to slip past with quotes, escapes or Windows paths. Installs and
@@ -20,11 +20,29 @@ set -uo pipefail
 input="$(cat)"
 helper="$(cd "$(dirname "$0")/../scripts" 2>/dev/null && pwd)/dependency_guard.py"
 
-MANDATORY_RE='(npm|pnpm|yarn|bun)[[:space:]]+(install|i|add|ci|it|rebuild|exec|x)([[:space:]]|"|$)|(pip3?|uv|poetry|pipx|pipenv|pdm|cargo|gem|composer|brew|bundle)[[:space:]]+(install|add|require|sync|run)|-m[[:space:]]+pip|go[[:space:]]+(get|install)[[:space:]]|pub[[:space:]]+add|mcp[[:space:]]+add|dotnet[[:space:]]+add|npx|bunx|pnpx|dlx|uvx|uv[[:space:]]+(tool|run|sync)|(curl|wget|base64|iwr|irm)[^|]*\||<\(|eval|source|update-ref|symbolic-ref|set-head|refs/remotes|integration-policy|\.craftsman|docs/decisions|"file_path"[[:space:]]*:[[:space:]]*"[^"]*(package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|[Cc]argo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|Gemfile|compose[^"/]*\.ya?ml)"'
+MANDATORY_RE='(^|[^[:alnum:]_-])(npm|pnpm|yarn|bun|pip[0-9.]*|uv|poetry|pipx|pipenv|pdm|cargo|gem|composer|brew|bundle|go|pub|mcp|dotnet)[^;&|"]*[[:space:]](i|ins?|in?s[nta]+l*[a-z-]*|add|ci|cit|ic|it|clean-install[a-z-]*|rebuild|exec|x|create|init|update|up|upgrade|require|sync|run|get|wheel|download|dlx)([[:space:]]|["\;&|)]|$)|yarn[[:space:]]*("|[;&|]|$)|-[A-Za-z]*m[[:space:]]*(pip|uv|pipx|poetry|pdm)|npx|bunx|pnpx|dlx|uvx|(curl|wget|base64|iwr|irm|invoke-webrequest|invoke-restmethod)[^|]*\||\$\([^)]*(curl|wget|base64)|<\(|eval|source|iex|invoke-expression|scriptblock|(powershell|pwsh)(\.exe)?[[:space:]][^;]*-e|downloadstring|update-ref|symbolic-ref|set-head|refs/remotes|branch[[:space:]][^;&|]*-[a-z]*r|integration-policy|\.craftsman|docs[/\\.]+decisions'
+PATH_RE='"file_path"[[:space:]]*:[[:space:]]*"[^"]*(integration-policy|\.craftsman|docs[/\\.]+decisions|package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^"/]*\.ya?ml)[^"]*"'
 
 decide() { # <deny|ask> <reason>
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' "$1" "$2"
 }
+
+# bash's own matcher: a missing grep must not read as "not protected".
+# An edit is judged by its path alone (its text is escaped JSON, so an unescaped
+# "tool_name" or "file_path" is never part of it); anything else by its command.
+looks_protected() {
+  shopt -s nocasematch
+  if [[ "$input" =~ \"tool_name\"[[:space:]]*:[[:space:]]*\"(Edit|Write|MultiEdit)\" ]]; then
+    [[ "$input" =~ $PATH_RE ]]
+  else
+    [[ "$input" =~ $MANDATORY_RE ]]
+  fi
+}
+
+if [ -z "$input" ]; then
+  decide deny "craftsman integration-first: the dependency guard received no hook input, so this call could not be checked; it fails closed. Report this to the owner."
+  exit 0
+fi
 
 ran=""
 if [ -f "$helper" ]; then
@@ -49,7 +67,7 @@ fi
 
 if [ -n "$ran" ]; then
   echo "craftsman dependency guard: the helper failed ($ran) or printed no valid hook JSON; failing closed." >&2
-  if printf '%s' "$input" | grep -qiE "$MANDATORY_RE"; then
+  if looks_protected; then
     decide deny "craftsman integration-first: the dependency guard failed ($ran), so this call could not be checked. It looks like an install, package runner, download, policy, ref or decision-record change, so it is denied in every mode. Report this to the owner; do not work around it."
   else
     decide ask "craftsman integration-first: the dependency guard failed ($ran), so this call could not be checked. Confirm it only if you know what it does, and report the failure to the owner."
@@ -60,7 +78,7 @@ fi
 # No working python, or the helper is missing: nothing can be parsed. A call
 # that looks like a protected action fails closed in every mode; the rest pass.
 echo "craftsman dependency guard: no working python3/python (or scripts/dependency_guard.py is missing), so installs, runners and manifest/policy/decision changes are denied unchecked." >&2
-if printf '%s' "$input" | grep -qiE "$MANDATORY_RE"; then
+if looks_protected; then
   decide deny "craftsman integration-first: the dependency guard needs python3 or python and its helper script, and none works here, so this call (a possible install, package runner, download, manifest, policy or decision-record change) cannot be checked. It fails closed in every mode. Report this to the owner; do not work around it."
 fi
 exit 0

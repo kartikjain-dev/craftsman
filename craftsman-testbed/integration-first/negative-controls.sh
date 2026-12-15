@@ -14,7 +14,7 @@ ok()   { echo "PASS: $*"; PASS=$((PASS+1)); }
 fail() { echo "FAIL: $*"; FAIL=$((FAIL+1)); }
 PY=""
 for p in python3 python; do command -v "$p" >/dev/null 2>&1 && "$p" -c "import sys" 2>/dev/null && { PY="$p"; break; }; done
-[ -n "$PY" ] || { echo "SKIP: no python"; exit 0; }
+[ -n "$PY" ] || { echo "FAIL: no python, so no negative control ran"; exit 1; }
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
@@ -97,6 +97,29 @@ py_mutant "uncalibrated lookalikes (finding 12)" "LOOKALIKE-PAIR" \
 py_mutant "lookalike check removed (finding 12)" "LOOKALIKE a" \
   '"            if twin:\n"' '"            if False:\n"'
 
+# US-189 fail-open sweep: one mutant per boundary added after e452d78.
+py_mutant "package-manager spellings not normalised" "SPELLING" \
+  '"    return canonical(toks), assigns"' '"    return toks, assigns"'
+py_mutant "a later flag can re-enable scripts" "SPELLING npm i evil" \
+  '"    # A later flag can turn scripts or source builds back on.\n    if any("' '"    if False and any("'
+py_mutant "only a bare -c is a nested shell" "WRAPPED" \
+  '"        has_c = has_c or \"c\" in t[1:] and t[0] == \"-\""' '"        has_c = has_c or t == \"-c\""'
+py_mutant "PowerShell tool ignored" "POWERSHELL" \
+  '"    if tool not in (\"Bash\", \"PowerShell\", "' '"    if tool not in (\"Bash\", "'
+py_mutant "paths compared as written" "PATH-ALIAS" \
+  '"    return \"/\".join(out).lower()"' '"    return path.replace(chr(92), \"/\")"'
+py_mutant "remote-tracking branch deletion allowed" "REFS" \
+  '"    elif sub == \"branch\" and "' '"    elif sub == \"no-such-sub\" and "'
+
+py_mutant "heredoc bodies parsed as commands" "BYPASS" \
+  '"        cmd, docs = split_heredocs(cmd)"' '"        docs = []"'
+py_mutant "redirects left in the command words" "BYPASS" \
+  '"    words, redirs = split_redirects(tokens_of(text))"' '"    words, redirs = tokens_of(text), []"'
+py_mutant "a read-only command vouches for its pipeline" "BYPASS" \
+  '"        and read_only_pipe\n"' '"\n"'
+py_mutant "git replace allowed" "BYPASS" \
+  '"    if sub == \"replace\" and "' '"    if False and "'
+
 # Hook-script mutants: a guard that answers a failed helper with silence, and
 # the old raw-text prefilter (findings 6 and 12).
 d="$(mutant helper-fail-silent "$(printf "$edit" '"x", "x"')")" && {
@@ -119,7 +142,7 @@ d="$(mutant no-python-fails-open "$(printf "$edit" '"x", "x"')")" && {
   "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
 import sys
 p=sys.argv[1]; s=open(p).read()
-i=s.rindex('if printf \'%s\' "$input" | grep -qiE "$MANDATORY_RE"; then')
+i=s.rindex('if looks_protected; then')
 s=s[:i]+"exit 0\n"+s[i:]
 open(p,"w").write(s)
 EOF

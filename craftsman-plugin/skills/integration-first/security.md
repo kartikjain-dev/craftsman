@@ -124,7 +124,8 @@ Hooks are defense in depth, not a sandbox.
 
 **(a) Enforced by the hook, for the patterns it recognises** (it parses the hook JSON and the
 shell syntax — quotes, escapes, `;` `&&` `|` chains, `$(…)`, backticks, `<(…)`, `bash -c`,
-`eval`, Windows paths — before classifying). In every mode, warn and off included:
+`eval`, `cmd /c`, `powershell -Command`, Windows paths — before classifying). It covers the Bash and
+PowerShell tools. In every mode, warn and off included:
 - deny: implicit package runners (every package a runner selects; only a binary already in
   `node_modules/.bin` is local), installs that would run lifecycle or build scripts (named or
   unnamed: `npm install`, `npm ci`, `pnpm i`, `yarn`, `pip install -r` / `-e .`, `uv sync`,
@@ -157,10 +158,11 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   can always attribute). Control: **OS permissions** and the sandbox's `denyWrite: ["~"]`.
 - **Exfiltration:** only obvious `curl`/`wget` uploads and pipes into `curl`/`nc` are flagged.
   Control: the **sandbox's default-deny network**.
-- **Hook timeout in Claude Code:** if the hook process itself is killed by Claude Code (its own
-  timeout), Claude Code treats that as a non-blocking error and the call proceeds. The guard's
-  own watchdog answers in 10 s to stay well inside it. Control: the sandbox.
-- **Tools other than Bash, Edit, Write and MultiEdit** (MCP servers, notebooks). Control:
+- **Claude Code older than 2.1.295:** the guard is registered with `onFailure: "block"`, so a hook
+  that can't start, exits with an error or hits Claude Code's own timeout blocks the call. Older
+  versions don't have that setting, and there such a failure lets the call through; the guard's own
+  watchdog still answers in 10 s. Control: update Claude Code; the sandbox.
+- **Tools other than Bash, PowerShell, Edit, Write and MultiEdit** (MCP servers, notebooks). Control:
   permission rules and MCP allowlists.
 - **Whether the session is sandboxed at all** (see section 5). Control: settings, checked by
   `/craftsman:doctor`, and the owner.

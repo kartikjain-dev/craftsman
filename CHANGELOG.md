@@ -119,6 +119,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- The dependency guard no longer lets protected calls through when it can't run or doesn't
+  recognise the spelling. It now covers the PowerShell tool, blocks when the hook can't start, fails
+  or times out (`onFailure: "block"`, Claude Code 2.1.295 or later), and `run-hook.cmd` blocks
+  guarded calls when no bash is found, where it used to exit 0. **On Windows without Git Bash this
+  blocks every Bash, PowerShell, Edit and Write call.** It also catches installs and runners written as
+  `npm -g install`, `npm isntall`, `npm create`, `pip --quiet install`, `python -I -m pip`,
+  `bash -lc`, `timeout … npx`, `find -exec`, `cmd /c` and `powershell -Command`, flags that turn
+  install scripts back on, Windows spellings of protected paths, links to them, and deleting the
+  remote-tracking base branch.
 - The prompt router lost the feature nudge whenever an earlier shape matched first ("implement X
   with tests" got only the testing nudge). The discovery line now rides along with any match on a
   build, add or integrate request.

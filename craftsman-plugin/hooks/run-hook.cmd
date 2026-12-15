@@ -20,26 +20,36 @@ if "%~1"=="" (
 
 set "HOOK_DIR=%~dp0"
 
-REM Try Git for Windows bash in standard locations
-if exist "C:\Program Files\Git\bin\bash.exe" (
-    "C:\Program Files\Git\bin\bash.exe" "%HOOK_DIR%%~1" %2 %3 %4 %5 %6 %7 %8 %9
-    exit /b %ERRORLEVEL%
-)
-if exist "C:\Program Files (x86)\Git\bin\bash.exe" (
-    "C:\Program Files (x86)\Git\bin\bash.exe" "%HOOK_DIR%%~1" %2 %3 %4 %5 %6 %7 %8 %9
-    exit /b %ERRORLEVEL%
-)
+REM The dependency guard is a boundary, not a hint: when it can't run, the call
+REM is blocked (exit 2). Claude Code lets a call through on any other non-zero
+REM exit, and on exit 0 with no output. Every other hook is advisory and skips.
+set "FAIL_CODE=0"
+if /i "%~1"=="pretooluse-dependency-guard" set "FAIL_CODE=2"
 
-REM Try bash on PATH (e.g. user-installed Git Bash, MSYS2, Cygwin)
-where bash >nul 2>nul
-if %ERRORLEVEL% equ 0 (
-    bash "%HOOK_DIR%%~1" %2 %3 %4 %5 %6 %7 %8 %9
-    exit /b %ERRORLEVEL%
-)
+REM Git for Windows bash in the standard locations, then bash on PATH. No
+REM parenthesised blocks: cmd expands %ERRORLEVEL% in one before bash runs.
+set "BASH_EXE=C:\Program Files\Git\bin\bash.exe"
+if exist "%BASH_EXE%" goto run
+set "BASH_EXE=C:\Program Files (x86)\Git\bin\bash.exe"
+if exist "%BASH_EXE%" goto run
+REM PATH only, never the current folder: a repository could ship a bash.exe.
+REM System32\bash.exe is WSL, which can't open a Windows script path.
+set "NoDefaultCurrentDirectoryInExePath=1"
+set "BASH_EXE="
+for /f "delims=" %%B in ('where $PATH:bash.exe 2^>nul') do if not defined BASH_EXE if /i not "%%~dpB"=="%SystemRoot%\System32\" set "BASH_EXE=%%B"
+if defined BASH_EXE goto run
 
-REM No bash found - exit silently rather than error
-REM (plugin still works, just without hook context injection)
-exit /b 0
+if "%FAIL_CODE%"=="0" exit /b 0
+echo craftsman dependency guard: no bash found, so this call could not be checked and is blocked. Install Git for Windows from https://gitforwindows.org >&2
+exit /b 2
+
+:run
+"%BASH_EXE%" "%HOOK_DIR%%~1" %2 %3 %4 %5 %6 %7 %8 %9
+set "RC=%ERRORLEVEL%"
+if "%RC%"=="0" exit /b 0
+if "%FAIL_CODE%"=="0" exit /b %RC%
+echo craftsman dependency guard: the hook script failed (exit %RC%), so this call could not be checked and is blocked. >&2
+exit /b 2
 CMDBLOCK
 # Unix: run the named script directly. This file is stored with CRLF endings,
 # which cmd.exe needs (with LF it misreads the batch lines and echoes them into
@@ -49,4 +59,7 @@ CMDBLOCK
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)" #
 SCRIPT_NAME="$1" #
 shift #
-exec bash "${SCRIPT_DIR}/${SCRIPT_NAME}" "$@" #
+[ "$SCRIPT_NAME" = pretooluse-dependency-guard ] || exec bash "${SCRIPT_DIR}/${SCRIPT_NAME}" "$@" #
+bash "${SCRIPT_DIR}/${SCRIPT_NAME}" "$@" && exit 0 #
+echo "craftsman dependency guard: the hook script failed, so this call could not be checked and is blocked." >&2 #
+exit 2 #

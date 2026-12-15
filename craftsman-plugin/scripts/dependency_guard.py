@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Dependency guard for the craftsman hooks (integration-first skill). Stdlib only.
 
-    dependency_guard.py            hook JSON on stdin (PreToolUse: Bash, Edit, Write,
-                                   MultiEdit); prints hook JSON on stdout, or nothing
+    dependency_guard.py            hook JSON on stdin (PreToolUse: Bash, PowerShell, Edit,
+                                   Write, MultiEdit); prints hook JSON on stdout, or nothing
     dependency_guard.py validate-l1|validate-report|validate-decision FILE|-
     dependency_guard.py preflight [DIR] [--base REF]
     dependency_guard.py sandbox-status [DIR]
 
 It parses the hook JSON and the shell syntax of a Bash command (quotes, escapes,
-; && || | chains, $(...), backticks, <(...), bash -c, eval, Windows paths)
-before classifying anything.
+; && || | chains, $(...), backticks, <(...), bash -c, eval, cmd /c,
+powershell -Command, Windows paths) before classifying anything.
 
 1. Notifications, judged by the policy mode (D5: warn by default). A package
    install, a dependency an edit adds, a version or source change of an
@@ -78,11 +78,15 @@ RUNNERS = [
     (["yarn", "dlx"], "npm"), (["npm", "exec"], "npm"), (["npm", "x"], "npm"), (["uvx"], "pypi"),
     (["pipx", "run"], "pypi"), (["uv", "tool", "run"], "pypi"), (["uv", "tool", "install"], "pypi"),
     (["uv", "run"], "pypi"),  # only its --with packages are fetched
+    (["bun", "x"], "npm"),
+    # `create foo` / `init foo` fetch and run the package create-foo.
+    (["npm", "init"], "npm"), (["yarn", "create"], "npm"), (["pnpm", "create"], "npm"), (["bun", "create"], "npm"),
 ]
 RUNNER_PKG_FLAGS = {"npm": {"-p", "--package"},
                     "pypi": {"--from", "--spec", "--with", "--with-editable", "-w", "--with-requirements"}}
 RUNNER_VALUE_FLAGS = {"--python", "--index-url", "--registry", "--cache", "--userconfig", "--prefix", "-C",
-                      "--dir", "--project", "--directory", "--extra", "--group", "--env-file"}
+                      "--dir", "--project", "--directory", "--extra", "--group", "--env-file", "-w", "--workspace",
+                      "--scope"}
 REGISTRY_FLAGS = {"--registry", "--index-url", "--extra-index-url", "-i", "--index", "--default-index",
                   "--find-links", "-f", "--trusted-host"}
 MUTABLE_TAGS = {"latest", "next", "canary", "beta", "alpha", "nightly", "dev", "*", "x", ""}
@@ -98,12 +102,11 @@ HEX40 = re.compile(r"^[0-9a-f]{40}$")
 INSTALLERS = [
     (["npm", "install"], "npm"), (["npm", "i"], "npm"), (["npm", "add"], "npm"), (["npm", "ci"], "npm"),
     (["npm", "rebuild"], "npm"), (["npm", "install-test"], "npm"), (["npm", "it"], "npm"),
-    (["pnpm", "add"], "npm"), (["pnpm", "install"], "npm"), (["pnpm", "i"], "npm"), (["pnpm", "rebuild"], "npm"),
+    (["pnpm", "add"], "npm"), (["pnpm", "install"], "npm"), (["pnpm", "i"], "npm"), (["pnpm", "rebuild"], "npm"), (["pnpm", "it"], "npm"),
     (["yarn", "add"], "npm"), (["yarn", "install"], "npm"), (["bun", "add"], "npm"), (["bun", "install"], "npm"),
-    (["bun", "i"], "npm"),
-    (["pip", "install"], "pypi"), (["pip3", "install"], "pypi"),
-    (["python", "-m", "pip", "install"], "pypi"), (["python3", "-m", "pip", "install"], "pypi"),
-    (["py", "-m", "pip", "install"], "pypi"),
+    (["bun", "i"], "npm"), (["npm", "update"], "npm"), (["pnpm", "update"], "npm"), (["yarn", "upgrade"], "npm"),
+    (["bun", "update"], "npm"),
+    (["pip", "install"], "pypi"), (["pip", "wheel"], "pypi"), (["pip", "download"], "pypi"),
     (["uv", "add"], "pypi"), (["uv", "pip", "install"], "pypi"), (["uv", "pip", "sync"], "pypi"),
     (["uv", "sync"], "pypi"), (["poetry", "add"], "pypi"), (["poetry", "install"], "pypi"),
     (["pipenv", "install"], "pypi"), (["pipenv", "sync"], "pypi"), (["pdm", "install"], "pypi"),
@@ -135,11 +138,35 @@ VALUE_FLAGS = {
     "mcp": {"-s", "-e", "-H", "-t"},
     "gem": {"-v"},
 }
+# Other spellings of a subcommand, mapped to the one the tables above use.
+SUB_ALIASES = {
+    "npm": dict({a: "install" for a in ("in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall")},
+                **{a: "ci" for a in ("clean-install", "ic", "install-clean", "isntall-clean")},
+                **{a: "it" for a in ("cit", "install-ci-test", "clean-install-test", "sit")},
+                **{a: "update" for a in ("up", "upgrade", "udpate")}, rb="rebuild", create="init", innit="init"),
+    "pnpm": {"up": "update", "upgrade": "update", "rb": "rebuild", "install-test": "it"},
+    "yarn": {"up": "upgrade"},
+}
+# Subcommands that are no install; listed so a global flag before one isn't
+# mistaken for a flag that takes it as a value (`npm --silent run install`).
+OTHER_SUBS = {"run", "run-script", "test", "t", "start", "stop", "exec", "view", "info", "show", "list", "ls", "audit",
+              "outdated", "publish", "pack", "version", "config", "why", "build", "check", "lock", "freeze", "cache",
+              "uninstall", "remove", "rm", "search", "workspace", "workspaces", "tree", "login", "whoami", "doctor"}
+# Global flags that always take the next word, even one that looks like a subcommand.
+LEAD_VALUE_FLAGS = {"--prefix", "--cwd", "-C", "--dir", "--filter", "-F", "--registry", "--userconfig", "--loglevel",
+                    "--cache", "--directory", "--project", "--workspace", "--log", "--proxy", "--index-url", "--timeout"}
 PREFIX_WORDS = {"sudo", "env", "command", "then", "do", "else", "elif", "!", "{", "(", "time", "exec",
-                "if", "while", "until", "nohup", "nice", "builtin", "xargs", "doas", "stdbuf"}
-PREFIX_VALUE_FLAGS = {"sudo": {"-u", "-g", "-C", "-h", "-p", "-U"}, "doas": {"-u", "-C"},
-                      "xargs": {"-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a"}, "nice": {"-n"},
-                      "env": {"-u", "-C", "-S"}, "stdbuf": {"-i", "-o", "-e"}}
+                "if", "while", "until", "nohup", "nice", "builtin", "xargs", "doas", "stdbuf", "timeout", "gtimeout",
+                "setsid", "caffeinate", "ionice", "unbuffer", "chronic", "start", "start-process", "saps", "winpty"}
+PREFIX_VALUE_FLAGS = {"sudo": {"-u", "-g", "-C", "-h", "-p", "-U", "-D", "-R", "-T", "--user", "--group", "--chdir",
+                               "--host", "--prompt", "--chroot", "--other-user", "--close-from"}, "doas": {"-u", "-C"},
+                      "xargs": {"-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a", "--max-args", "--max-procs", "--replace",
+                                                            "--delimiter", "--arg-file"},
+                      "nice": {"-n", "--adjustment"}, "time": {"-f", "-o"},
+                      "env": {"-u", "-C", "--unset", "--chdir"}, "stdbuf": {"-i", "-o", "-e"}, "ionice": {"-c", "-n", "-p"},
+                      "timeout": {"-s", "--signal", "-k", "--kill-after"},
+                      "gtimeout": {"-s", "--signal", "-k", "--kill-after"}, "caffeinate": {"-t", "-w"},
+                      "start-process": {"-workingdirectory", "-verb", "-windowstyle", "-credential"}}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "ash", "busybox"}
 INTERPRETERS = SHELLS | {"python", "python3", "py", "node", "deno", "bun", "perl", "ruby", "php", "pwsh",
                          "powershell", "iex", "invoke-expression", "source", ".", "eval", "osascript", "lua"}
@@ -149,7 +176,15 @@ DECODERS = {"base64", "base32", "openssl", "xxd", "uudecode", "gunzip", "zcat", 
 READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "wc", "ls",
                   "stat", "file", "diff", "cmp", "sha256sum", "sha1sum", "shasum", "md5sum", "md5",
                   "test", "[", "[[", "realpath", "readlink", "dirname", "basename", "bat", "view", "nl",
-                  "jq", "yq", "echo", "printf"}
+                  "jq", "yq", "echo", "printf", "get-content", "gc", "type", "select-string", "sls", "test-path",
+                  "get-item", "gi", "get-childitem", "gci", "dir", "get-filehash", "write-output", "write-host"}
+# Harmless after a read-only command in a pipeline; their own file writes
+# (tee, sed -i, sort -o) are judged separately.
+FILTERS = {"sort", "uniq", "cut", "tr", "awk", "sed", "column", "tee", "fold", "paste", "measure-object", "select-object",
+           "sort-object", "out-string", "convertfrom-json", ".length", ".count", ".trim", ".split", ".tostring"}
+# Commands that only store or show what a heredoc feeds them.
+HEREDOC_SINKS = READ_ONLY_CMDS | {"tee", "git", "gh", "sort", "sed", "patch", "read"}
+MAX_DEPTH = 8
 READ_ONLY_GIT = {"diff", "log", "show", "status", "blame", "ls-files", "ls-tree", "grep", "cat-file",
                  "rev-parse", "whatchanged", "shortlog"}
 
@@ -177,13 +212,98 @@ def _balanced(cmd, i):
     return cmd[start:], n
 
 
-def shell_parts(cmd):
+OP = "\ue000"  # marks a real redirect operator, so a quoted ">" is never mistaken for one
+REDIRECT = re.compile(r"(?:\d+|&|\*)?(?:>>|>\||>&|<<<|<<-?|<>|<&|>|<)")
+
+
+def split_heredocs(cmd):
+    """(command text without heredoc bodies, [(text of the line that opens it,
+    delimiter quoted?, body)]). A body is data to the parser: one apostrophe in
+    it must not hide the commands after it. A delimiter that never comes
+    (or `<<` in arithmetic) leaves the text as it is."""
+    out, docs, pending, stack = [], [], [], []
+    i, n, q, start = 0, len(cmd), None, 0
+    while i < n:
+        c = cmd[i]
+        if q in ("'", "$'"):
+            if c == "\\" and q == "$'":
+                out.append(cmd[i:i + 2])
+                i += 2
+                continue
+            q = None if c == "'" else q
+        elif c == "\\":
+            out.append(cmd[i:i + 2])
+            i += 2
+            continue
+        elif c == "$" and cmd[i + 1:i + 3] == "((" or q is None and cmd[i:i + 2] == "((":
+            j = cmd.find("))", i)
+            if j > 0 and "\n" not in cmd[i:j]:
+                out.append(cmd[i:j + 2])
+                i = j + 2
+                continue
+        elif c == "$" and cmd[i + 1:i + 2] == "(":
+            stack.append((q, start))
+            out.append("$(")
+            i, q = i + 2, None
+            start = len(out)
+            continue
+        elif q == '"':
+            q = None if c == '"' else q
+        elif c == "$" and cmd[i + 1:i + 2] == "'":
+            out.append("$'")
+            i, q = i + 2, "$'"
+            continue
+        elif c in "'\"":
+            q = c
+        elif c == ")" and stack:
+            q, start = stack.pop()
+        elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;"):
+            j = cmd.find("\n", i)
+            j = n if j < 0 else j
+            out.append(cmd[i:j])
+            i = j
+            continue
+        elif c == "<" and cmd[i:i + 3] == "<<<":
+            out.append("<<<")
+            i += 3
+            continue
+        elif c == "<" and cmd[i:i + 2] == "<<":
+            m = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|(\\?[\w.-]+))").match(cmd, i)
+            if m:
+                word = m.group(2) or m.group(3) or m.group(4)
+                pending.append((m.group(1), word.lstrip("\\"), m.group(4) is None or word[0] == "\\"))
+                out.append(m.group(0))
+                i = m.end()
+                continue
+        elif c == "\n":
+            head = "".join(out[start:])
+            for dash, word, quoted in pending:
+                end = re.compile(r"^%s%s\r?$" % ("\t*" if dash else "", re.escape(word)), re.M).search(cmd, i + 1)
+                if end:
+                    docs.append((head, quoted, cmd[i + 1:end.start()]))
+                    i = end.end() - 1
+            pending = []
+            out.append("\n")
+            start = len(out)
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out), docs
+
+
+def shell_parts(cmd, powershell=False, state=None):
     """Parse shell syntax before anything is classified. Returns a list of
     pipelines; each pipeline is a list of (simple command text, [bodies of the
-    $(...), `...`, <(...) and >(...) inside it]). Splits on ; & && || | |& and
-    newlines only outside quotes; comments are dropped."""
+    $(...), `...`, <(...) and >(...) inside it]). Splits on ; & && || | |&, ( )
+    and newlines only outside quotes ({ } too in PowerShell); comments are
+    dropped and redirects are marked. state["open"] is set when a quote never
+    closes, so the text can't be trusted to mean what was parsed."""
     pipelines, pipe, cur, nested = [], [], [], []
     i, n, q = 0, len(cmd), None
+
+    def last():
+        return cur[-1][-1:] if cur else ""
 
     def flush_cmd():
         text = "".join(cur).strip()
@@ -231,6 +351,12 @@ def shell_parts(cmd):
                 q = None
             i += 1
             continue
+        if c == "$" and cmd[i + 1:i + 2] == "'" and not powershell:
+            m = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S).match(cmd, i)
+            if m:  # ANSI-C quoting: \' does not close it
+                cur.append("'%s'" % m.group(1).replace("\\'", ""))
+                i = m.end()
+                continue
         if c in "<>" and cmd[i + 1:i + 2] == "(":
             body, j = _balanced(cmd, i + 2)
             nested.append(body)
@@ -242,9 +368,14 @@ def shell_parts(cmd):
             cur.append(c)
             i += 1
             continue
-        if c == "#" and (not cur or "".join(cur)[-1:].isspace()):
+        if c == "#" and (not cur or last().isspace()):
             j = cmd.find("\n", i)
             i = n if j < 0 else j
+            continue
+        m = REDIRECT.match(cmd, i) if c in "<>&*" or c.isdigit() and (not cur or last().isspace()) else None
+        if m:
+            cur.append(" %s%s " % (OP, m.group(0)))
+            i = m.end()
             continue
         if c == "|":
             if cmd[i + 1:i + 2] == "|":
@@ -255,25 +386,27 @@ def shell_parts(cmd):
             i += 2 if cmd[i + 1:i + 2] == "&" else 1
             continue
         if c == "&":
-            prev = "".join(cur).rstrip()[-1:] if cur else ""
-            if cmd[i + 1:i + 2] == "&":
-                flush_pipe()
-                i += 2
-                continue
-            if prev in ("<", ">") and not "".join(cur)[-1:].isspace() or cmd[i + 1:i + 2] == ">":
-                cur.append(c)  # a redirect: 2>&1, &>
-                i += 1
-                continue
             flush_pipe()
+            i += 2 if cmd[i + 1:i + 2] == "&" else 1
+            continue
+        if c == "(":  # a subshell keeps its pipeline; after a word it starts a new command
+            if "".join(cur).strip():
+                flush_pipe()
             i += 1
             continue
-        if c in ";\n":
+        if c == ")":
+            flush_cmd()
+            i += 1
+            continue
+        if c in ";\n" or powershell and c in "{}":
             flush_pipe()
             i += 1
             continue
         cur.append(c)
         i += 1
     flush_pipe()
+    if state is not None:
+        state["open"] = q is not None
     return pipelines
 
 
@@ -306,6 +439,19 @@ def cmd_name(tok):
     return re.sub(r"^(python3|pip3)\.\d+$", r"\1", base)
 
 
+def split_redirects(toks):
+    """(words, [(operator, target)]): redirects may stand anywhere in a command."""
+    words, redirs, i = [], [], 0
+    while i < len(toks):
+        if toks[i].startswith(OP):
+            redirs.append((toks[i][1:], toks[i + 1] if i + 1 < len(toks) else ""))
+            i += 2
+            continue
+        words.append(toks[i])
+        i += 1
+    return words, redirs
+
+
 def strip_prefix(toks):
     """Drop env assignments, sudo/env/xargs and shell keywords (and their flags)."""
     toks = list(toks)
@@ -319,13 +465,77 @@ def strip_prefix(toks):
         takes_value = PREFIX_VALUE_FLAGS.get(word, set())
         while toks and toks[0].startswith("-") and toks[0] != "-":
             flag = toks.pop(0)
-            if flag in takes_value and toks:
+            split = re.match(r"^(?:-\w*S|--split-string=?)(.*)$", flag, re.S) if word == "env" else None
+            if split:  # env -S 'cmd args' is a command line of its own
+                toks = tokens_of(split.group(1) or (toks.pop(0) if toks else "")) + toks
+                break
+            if (flag if word != "start-process" else flag.lower()) in takes_value and toks:
                 toks.pop(0)
+        if word in ("start", "start-process", "saps"):
+            toks = [x for t in toks if not re.match(r"^-(argumentlist|args|wait|nonewwindow|passthru|filepath)$", t, re.I)
+                    for x in re.split(r"[,\s]+", t) if x]
         while word == "env" and toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
             assigns.append(toks.pop(0))
+        if word in ("timeout", "gtimeout") and toks:
+            toks.pop(0)  # the duration
     if toks:
         toks[0] = cmd_name(toks[0])
-    return toks, assigns
+    return canonical(toks), assigns
+
+
+def canonical(toks):
+    """One spelling for a package-manager call, so the tables match however it
+    is written: `python -I -m pip`, `npm -g install`, `npm --prefix x i`,
+    `pnpm -C dir add`, `yarn workspace web add`, `npm isntall`. Flags before the
+    subcommand move behind it, in --flag=value form when they take a value."""
+    if toks[:1] == ["busybox"]:
+        toks = toks[1:]
+    if not toks:
+        return toks
+    if re.match(r"^(python[\d.]*|py)$", toks[0]):
+        i = 1
+        while i < len(toks) and toks[i].startswith("-") and toks[i] != "-":
+            m = re.match(r"^-[A-Za-z]*?m(.*)$", toks[i])
+            if m and not toks[i].startswith("--"):
+                mod, rest = (m.group(1), toks[i + 1:]) if m.group(1) else ((toks[i + 1:] or [""])[0], toks[i + 2:])
+                return canonical([mod] + rest) if mod in MANAGERS else toks
+            if re.match(r"^-[A-Za-z]*c", toks[i]):
+                return toks
+            i += 2 if toks[i] in ("-W", "-X") else 1
+        return toks
+    toks = [re.sub(r"^pip[\d.]+$", "pip", toks[0])] + toks[1:]
+    tool = toks[0]
+    if tool not in MANAGERS:
+        return toks
+    if tool == "yarn" and toks[1:2] == ["global"]:
+        toks = [tool] + toks[2:]
+    elif tool == "yarn" and toks[1:2] == ["workspace"]:
+        toks = [tool] + toks[3:]
+    elif tool == "yarn" and toks[1:3] == ["workspaces", "foreach"]:
+        toks = [tool] + toks[3:]
+    aliases = SUB_ALIASES.get(tool, {})
+    subs = {p[1] for p, _ in INSTALLERS + RUNNERS if p[0] == tool and len(p) > 1} | set(aliases) | OTHER_SUBS
+    lead, i = [], 1
+    while i < len(toks) and re.match(r"^[-+]\S", toks[i]):
+        flag, i = toks[i], i + 1
+        if flag.startswith("-") and "=" not in flag and i < len(toks) and not toks[i].startswith("-") and \
+                (flag in LEAD_VALUE_FLAGS or toks[i] not in subs):
+            flag, i = "%s=%s" % (flag, toks[i]), i + 1
+        lead.append(flag if flag.startswith("-") else "-" + flag)  # cargo's +toolchain
+    if i >= len(toks):
+        return toks
+    sub = aliases.get(toks[i], toks[i])
+    if tool == "npm" and sub == "audit" and "fix" in toks[i + 1:]:
+        sub, toks = "update", [t for t in toks if t != "fix"]
+    rest = toks[i + 1:]
+    if [tool, sub] in (["uv", "pip"], ["uv", "tool"], ["flutter", "pub"], ["dart", "pub"], ["claude", "mcp"]):
+        j = next((k for k, t in enumerate(rest) if not t.startswith("-")), len(rest))
+        return [tool, sub] + rest[j:j + 1] + lead + rest[:j] + rest[j + 1:]
+    return [tool, sub] + lead + rest
+
+
+# Tools whose first word is not yet the whole command (npx and uvx already are).
+MANAGERS = {p[0] for p, _ in INSTALLERS + RUNNERS if len(p) > 1}
 
 
 def strip_version(eco, name):
@@ -347,10 +557,10 @@ def strip_version(eco, name):
 # an inline npm_config_ignore_scripts=true); substrings never count.
 SCRIPTED_PREFIXES = {
     ("npm", "install"), ("npm", "i"), ("npm", "add"), ("npm", "ci"), ("npm", "rebuild"), ("npm", "install-test"),
-    ("npm", "it"), ("pnpm", "add"), ("pnpm", "install"), ("pnpm", "i"), ("pnpm", "rebuild"), ("yarn", "add"),
-    ("yarn", "install"), ("yarn",), ("bun", "install"), ("bun", "i"),
-    ("pip", "install"), ("pip3", "install"), ("python", "-m", "pip", "install"), ("python3", "-m", "pip", "install"),
-    ("py", "-m", "pip", "install"), ("uv", "add"), ("uv", "pip", "install"), ("uv", "pip", "sync"), ("uv", "sync"),
+    ("npm", "it"), ("pnpm", "add"), ("pnpm", "install"), ("pnpm", "i"), ("pnpm", "rebuild"), ("pnpm", "it"), ("yarn", "add"),
+    ("yarn", "install"), ("yarn",), ("bun", "install"), ("bun", "i"), ("npm", "update"), ("pnpm", "update"),
+    ("yarn", "upgrade"), ("bun", "update"),
+    ("pip", "install"), ("pip", "wheel"), ("pip", "download"), ("uv", "add"), ("uv", "pip", "install"), ("uv", "pip", "sync"), ("uv", "sync"),
     ("poetry", "add"), ("poetry", "install"), ("pipenv", "install"), ("pipenv", "sync"), ("pdm", "install"),
     ("pdm", "sync"), ("pdm", "add"), ("pipx", "install"),
 }
@@ -359,6 +569,12 @@ SCRIPTED_PREFIXES = {
 def scripts_disabled(prefix, rest, assigns):
     """True only when install-time scripts are verifiably off for this command."""
     tool = prefix[0]
+    # A later flag can turn scripts or source builds back on.
+    if any(re.match(r"^--(no-ignore-scripts|ignore-scripts=(?!true$)|no-binary|only-binary=(?!:all:$))", t)
+           for t in rest) or any(
+            t == "--ignore-scripts" and rest[i + 1:i + 2] == ["false"] or
+            t == "--only-binary" and rest[i + 1:i + 2] != [":all:"] for i, t in enumerate(rest)):
+        return False
     if tool in ("npm", "pnpm", "yarn", "bun"):
         if any(re.match(r"^npm_config_ignore_scripts=(true|1)$", a, re.I) for a in assigns):
             return True
@@ -373,7 +589,7 @@ def scripts_disabled(prefix, rest, assigns):
     only_binary = any(t == "--only-binary=:all:" for t in rest) or any(
         rest[i] == "--only-binary" and rest[i + 1:i + 2] == [":all:"] for i in range(len(rest)))
     no_build = "--no-build" in rest
-    if tool in ("pip", "pip3", "python", "python3", "py"):
+    if tool == "pip":
         return only_binary and not local
     if prefix[:2] == ("uv", "sync"):
         return no_build and "--no-install-project" in rest
@@ -448,11 +664,25 @@ def git_subcommand(toks):
 def check_git(toks, scan):
     """Rewriting the refs or the remote that approvals are read from."""
     sub, args = git_subcommand(toks)
-    if sub in ("update-ref", "symbolic-ref") and any("refs/remotes/" in a for a in args):
+    if any(t == "-c" and re.match(r"(remote|url)\.", v, re.I) for t, v in zip(toks, toks[1:])) or \
+            sub == "config" and any(re.match(r"url\.", a, re.I) for a in args):
+        scan.floor("ask", "approval-source change: this git call sets remote.* or url.*, which changes where the "
+                          "base branch (and so every owner approval) comes from")
+    if sub == "replace" and any(a not in ("-l", "--list") for a in args) or \
+            sub == "update-ref" and "--stdin" in args:
+        scan.floor("deny", "approval-ref tampering: `git %s` can swap the commit approvals are read from" % sub)
+    args = [re.sub(r"refs/remotes/", "refs/remotes/", a, flags=re.I) for a in args]  # case-insensitive filesystems
+    if sub == "push" and any(":refs/remotes/" in a for a in args):
+        scan.floor("deny", "approval-ref tampering: `git push` with a refspec that writes refs/remotes/")
+    elif sub == "branch" and any(re.match(r"^-[a-zA-Z]*r|^--remotes$", a) for a in args) and \
+            any(re.match(r"^-[a-zA-Z]*[dDfmM]|^--(delete|force|move)$", a) for a in args):
+        scan.floor("deny", "approval-ref tampering: `git branch` deletes or moves a remote-tracking branch, "
+                           "which is where the policy floor and owner approvals are read from")
+    elif sub in ("update-ref", "symbolic-ref") and any("refs/remotes/" in a for a in args):
         scan.floor("deny", "approval-ref tampering: `git %s` rewrites a remote-tracking ref, which is "
                            "where owner approvals are read from" % sub)
-    elif sub == "fetch" and any(re.search(r":\+?refs/remotes/", a) or a.startswith("+refs/remotes/") or ":refs/remotes/" in a for a in args):
-        scan.floor("deny", "approval-ref tampering: `git fetch` with a refspec that writes refs/remotes/")
+    elif sub in ("fetch", "pull") and any(re.search(r":\+?refs/remotes/", a) or a.startswith("+refs/remotes/") or ":refs/remotes/" in a for a in args):
+        scan.floor("deny", "approval-ref tampering: `git %s` with a refspec that writes refs/remotes/" % sub)
     elif sub == "remote" and args[:1] == ["set-head"]:
         scan.floor("deny", "approval-ref tampering: `git remote set-head` moves origin/HEAD, the base "
                            "branch approvals are read from")
@@ -463,6 +693,89 @@ def check_git(toks, scan):
         scan.floor("ask", "approval-source change: `git config remote.origin.*` changes where the base "
                           "branch (and so every owner approval) comes from")
     return sub
+
+
+def shell_code(toks):
+    """What a POSIX shell runs: ("code", text) for -c (also -lc, -xec), else
+    ("stdin", None) when it reads its script from stdin, else ("file", None)."""
+    has_c = has_s = False
+    i, args = 1, toks[1:]
+    while i < len(toks):
+        t = toks[i]
+        if t == "--":
+            i += 1
+            break
+        if not re.match(r"^[-+]\S", t):
+            break
+        if t.startswith("--"):
+            i += 2 if t in ("--rcfile", "--init-file", "--emulate") else 1
+            continue
+        has_c = has_c or "c" in t[1:] and t[0] == "-"
+        has_s = has_s or "s" in t[1:] and t[0] == "-"
+        i += 2 if re.search(r"[oO]", t) else 1
+    rest = toks[i:]
+    if has_c:
+        return "code", rest[0] if rest else ""
+    if has_s or not rest or rest[0] in ("-", "/dev/stdin", "/dev/fd/63"):
+        return "stdin", None
+    if "-c" in toks:  # an option this parser doesn't know stood in the way
+        return "code", (toks[toks.index("-c") + 1:] or [""])[0]
+    return "file", None
+
+
+def windows_shell_code(toks):
+    """The same for `cmd /c ...` and `powershell -Command ...`. An
+    -EncodedCommand is ("encoded", None): decoded code is never readable here."""
+    args = toks[1:]
+    if toks[0] == "cmd":
+        for i, a in enumerate(args):
+            if re.match(r"^/+[ckr]$", a, re.I):
+                return "code", " ".join(args[i + 1:]).replace("^", "")
+        return ("stdin", None) if not args else ("file", None)
+    i = 0
+    while i < len(args):
+        name = re.match(r"^[-/]([A-Za-z]*)", args[i])
+        if not name:
+            return "code", " ".join(args[i:])  # Windows PowerShell runs it as a command
+        name, i = name.group(1).lower(), i + 1
+        if name and "command".startswith(name):
+            return ("stdin", None) if args[i:i + 1] == ["-"] else ("code", " ".join(args[i:]))
+        if name and ("encodedcommand".startswith(name) or name == "ec"):
+            return "encoded", None
+        if name and "file".startswith(name):
+            return ("stdin", None) if args[i:i + 1] == ["-"] else ("file", None)
+        if name in ("ep", "wd") or name and any(
+                f.startswith(name) for f in ("executionpolicy", "windowstyle", "inputformat", "outputformat", "version",
+                                             "workingdirectory", "settingsfile", "psconsolefile", "custompipename",
+                                             "configurationname", "configurationfile")):
+            i += 1
+    return "stdin", None
+
+
+def powershell_text(cmd):
+    """PowerShell (or cmd) text in the shape the POSIX parser reads: backtick is
+    an escape or a line continuation there, and a backslash only separates paths."""
+    cmd = re.sub(r"<#|#>", "\n", cmd)  # a block comment's text is scanned too, so none can hide a command
+    return re.sub(r"`(.)", r"\1", re.sub(r"`\r?\n", " ", cmd)).replace("\\", "/")
+
+
+def split_here_strings(cmd):
+    """(PowerShell text without @'...'@ and @"..."@ bodies, the bodies)."""
+    bodies, out, i = [], [], 0
+    opening = re.compile(r"@(['\"])[ \t]*\r?\n")
+    while True:
+        m = opening.search(cmd, i)
+        end = cmd.find("\n%s@" % m.group(1), m.end() - 1) if m else -1
+        if end < 0:
+            return "".join(out) + cmd[i:], bodies
+        out.append(cmd[i:m.start()] + "''")
+        bodies.append(cmd[m.end():end])
+        i = end + 3
+
+
+PS_RUNS_TEXT = re.compile(r"\b(iex|invoke-expression)\b|\[scriptblock\]::create|\binvokescript\b", re.I)
+PS_FETCHES = re.compile(r"\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod|start-bitstransfer)\b"
+                        r"|\.download(string|data|file)\b|frombase64string", re.I)
 
 
 def _kind_of(toks):
@@ -478,6 +791,10 @@ def _kind_of(toks):
         return "decode"
     if c == "xxd" and "-r" in toks or c in ("uudecode", "gunzip", "zcat"):
         return "decode"
+    if c in SHELLS:
+        return "code-from-stdin" if shell_code(toks)[0] == "stdin" else None
+    if c in ("powershell", "pwsh", "cmd"):
+        return "code-from-stdin" if windows_shell_code(toks)[0] == "stdin" else None
     if c in INTERPRETERS:
         args = toks[1:]
         if c in ("eval", "iex", "invoke-expression", "source", "."):
@@ -490,65 +807,151 @@ def _kind_of(toks):
     return None
 
 
+def simple(text):
+    """(words, inline assignments, redirects) of one simple command."""
+    words, redirs = split_redirects(tokens_of(text))
+    toks, assigns = strip_prefix(words)
+    return toks, assigns, redirs
+
+
 def _has_fetch_or_decode(body, depth):
-    for pipe in shell_parts(body):
-        for text, nested in pipe:
-            toks, _ = strip_prefix(tokens_of(text))
-            if _kind_of(toks) in ("fetch", "decode"):
-                return True
-            if depth < 3 and any(_has_fetch_or_decode(b, depth + 1) for b in nested):
+    if depth > MAX_DEPTH:
+        return True
+    return any(_kind_of(simple(text)[0]) in ("fetch", "decode") or any(_has_fetch_or_decode(b, depth + 1) for b in nested)
+               for pipe in shell_parts(split_heredocs(body)[0]) for text, nested in pipe)
+
+
+def uploads(toks, redirs, piped):
+    """True when a command sends local data out: a file or stdin as a request
+    body or upload (heuristic; the real control is the sandbox's network)."""
+    c, args = toks[0], toks[1:]
+    if c in ("nc", "ncat") and any(op.endswith("<") for op, _ in redirs):
+        return True
+    if c in ("curl", "wget", "nc", "ncat", "socat") and piped:
+        return True
+    if c not in ("curl", "wget"):
+        return False
+    for i, a in enumerate(args):
+        flag, eq, val = a.partition("=") if a.startswith("--") else (a, "", "")
+        val = val if eq else (args[i + 1] if i + 1 < len(args) else "")
+        if flag in ("--upload-file", "--post-file", "--body-file") or re.match(r"^-\w*T", a) and c == "curl":
+            return True
+        if flag.startswith("--data") and val.startswith("@") or flag == "--form" and re.search(r"=[@<]", val):
+            return True
+        m = re.match(r"^-\w*?([dF])(.*)$", a) if c == "curl" and not a.startswith("--") else None
+        if m:
+            v = m.group(2) or (args[i + 1] if i + 1 < len(args) else "")
+            if m.group(1) == "d" and v.startswith("@") or m.group(1) == "F" and re.search(r"=[@<]", v):
                 return True
     return False
 
 
-def packages_from_bash(cmd, scan=None, depth=0):
+OUTBOUND = "outbound transfer: this command sends local data (a file or piped output) to a network endpoint"
+
+
+def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan = scan if scan is not None else Scan()
-    # Sending local data out: a file or stdin as a request body or upload (heuristic, raw text).
-    if re.search(r"\b(curl|wget)\b[^|;&]*(\s-d\s*@|\s--data(-binary|-raw|-urlencode|-ascii)?[ =]@"
-                 r"|\s-T\s|\s--upload-file\b|\s-F\s*['\"]?[^\s=]+=@|\s--form\s*['\"]?[^\s=]+=@|\s--post-file[ =])", cmd) or \
-       re.search(r"\|\s*(curl|wget|nc|ncat|socat)\b", cmd) or re.search(r"\b(nc|ncat)\b[^|;&]*<\s*\S", cmd):
-        scan.floor("ask", "outbound transfer: this command sends local data (a file or piped output) to a "
-                          "network endpoint")
-    for pipe in shell_parts(cmd):
+    if depth > MAX_DEPTH:
+        scan.floor("deny", "nested too deeply to check: shells, eval or substitutions more than %d levels deep" % MAX_DEPTH)
+        return scan
+    cmd = cmd.replace(OP, "")
+    if powershell:
+        cmd, bodies = split_here_strings(cmd)
+        for body in bodies:
+            packages_from_bash(body, scan, depth + 1, powershell)
+        cmd = powershell_text(cmd)
+        if PS_RUNS_TEXT.search(cmd) and PS_FETCHES.search(cmd):
+            scan.floor("deny", "remote or decoded execution: this PowerShell command downloads or decodes text and "
+                               "runs it (Invoke-Expression or a script block)")
+        if re.search(r"\b(iwr|irm|invoke-webrequest|invoke-restmethod)\b", cmd, re.I) and (
+                re.search(r"-infile\b", cmd, re.I) or
+                re.search(r"-body\b", cmd, re.I) and re.search(r"\b(gc|get-content)\b", cmd, re.I)):
+            scan.floor("ask", OUTBOUND)
+    else:
+        cmd, docs = split_heredocs(cmd)
+        for head, quoted, body in docs:
+            cmds = [simple(t)[0] for pipe in shell_parts(head) for t, _ in pipe]
+            if any(c and c[0] not in HEREDOC_SINKS for c in cmds):
+                packages_from_bash(body, scan, depth + 1)  # it may be run
+            elif not quoted:  # data, but its substitutions run
+                for m in re.finditer(r"\$\((?!\()", body):
+                    packages_from_bash(_balanced(body, m.end())[0], scan, depth + 1)
+                for part in body.split("`")[1::2]:
+                    packages_from_bash(part, scan, depth + 1)
+    state, fetched = {}, False
+    for pipe in shell_parts(cmd, powershell, state):
         kinds = []
-        for text, nested in pipe:
-            toks, assigns = strip_prefix(tokens_of(text))
+        parsed = [(text, nested) + simple(text) for text, nested in pipe]
+        read_only_pipe = all(not toks or toks[0].lower() in READ_ONLY_CMDS | FILTERS or toks[0] == "git"
+                             for _, _, toks, _, _ in parsed)
+        for n, (text, nested, toks, assigns, redirs) in enumerate(parsed):
             kind = _kind_of(toks)
             # Remote or decoded code executed: fetch/decode | interpreter, or an
             # interpreter / eval / source over $(curl ...) or <(curl ...).
             if kind == "code-from-stdin" and any(k in ("fetch", "decode") for k in kinds):
                 scan.floor("deny", "remote or decoded execution: `%s` runs code piped in from a download or a "
                                    "decoder" % " | ".join(t.split()[0] for t, _ in pipe if t)[:120])
-            if toks and toks[0] in INTERPRETERS and nested and depth < 3 and \
+            elif kind == "code-from-stdin" and n and fetched:  # { curl ...; } | sh
+                scan.floor("deny", "remote or decoded execution: a shell runs piped code in a command that also "
+                                   "downloads or decodes something")
+            if nested and (toks and toks[0] in INTERPRETERS or re.match(r"""^["']?(\$\(|`)""", text)) and \
                     any(_has_fetch_or_decode(b, depth + 1) for b in nested):
                 scan.floor("deny", "remote or decoded execution: `%s` runs code from a download or a decoder "
-                                   "(command or process substitution)" % toks[0])
+                                   "(command or process substitution)" % (toks or ["$("])[0])
+            if toks and uploads(toks, redirs, n > 0):
+                scan.floor("ask", OUTBOUND)
             kinds.append(kind)
             for body in nested:  # substitutions run too
-                if depth < 3:
-                    packages_from_bash(body, scan, depth + 1)
-            if toks:
-                classify(toks, assigns, scan, depth)
+                packages_from_bash(body, scan, depth + 1, powershell)
+            if toks or redirs:
+                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe)
+        fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
+    if state["open"] and depth == 0:
+        scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
     return scan
 
 
-def classify(toks, assigns, scan, depth):
+def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     """One simple command (already tokenized, prefix stripped)."""
-    # Nested shells: look inside `bash -c "..."`, `eval "..."` and `npm exec -c "..."`.
-    if depth < 3 and toks[0] in SHELLS and "-c" in toks[1:]:
-        i = toks.index("-c")
-        if i + 1 < len(toks):
-            packages_from_bash(toks[i + 1], scan, depth + 1)
-        return
-    if depth < 3 and toks[0] in ("eval", "iex", "invoke-expression"):
+    # Nested shells: look inside `bash -c "..."`, `eval "..."` and `npm exec -c "..."`,
+    # then judge the outer command's own arguments and redirects.
+    if toks[0] in SHELLS:
+        how, body = shell_code(toks)
+        if how == "code":
+            packages_from_bash(body, scan, depth + 1)
+            toks = [t for t in toks if t != body]
+        for op, text in redirs:
+            if op == "<<<" and how == "stdin":
+                packages_from_bash(text, scan, depth + 1)
+    elif toks[0] in ("eval", "iex", "invoke-expression"):
         packages_from_bash(" ".join(toks[1:]), scan, depth + 1)
-        return
+        toks = toks[:1]
+    elif toks[0] in ("cmd", "powershell", "pwsh"):
+        how, body = windows_shell_code(toks)
+        if how == "encoded":
+            scan.floor("deny", "remote or decoded execution: `%s -EncodedCommand` hides what it runs" % toks[0])
+        elif how == "code":
+            packages_from_bash(body, scan, depth + 1, powershell=True)
+            toks = toks[:1]
+    elif toks[0] in ("find", "fd", "gfind"):  # find ... -exec CMD {} ;
+        for i, t in enumerate(toks):
+            if t in ("-exec", "-execdir", "-ok", "-okdir", "-x", "-X") and toks[i + 1:]:
+                inner, env = strip_prefix(toks[i + 1:])
+                if inner:
+                    classify(inner, env, scan, depth)
     sub = check_git(toks, scan) if toks[0] == "git" else ""
-    refs_policy = any(("integration-policy" in t.lower() or re.search(r"(^|[/\\])\.craftsman([/\\]|$)", t))
-                      for t in toks[1:])
-    refs_decisions = any(re.search(r"(^|[/\\])docs[/\\]decisions([/\\]|$)", t) for t in toks[1:])
-    writes = bash_write_targets(toks)
-    read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT)) and not writes
+    named = toks
+    if toks[0] in ("git", "gh"):  # prose, not paths
+        prose = {"-m", "--message", "--title", "-t", "--body", "-b", "--subject", "--notes", "-n"}
+        named = [t for i, t in enumerate(toks) if not (i and toks[i - 1] in prose) and
+                 not re.match(r"^(-m.|--(message|title|body|subject|notes)=)", t, re.S)]
+    named = named + [t for op, t in redirs if op != "<<<" and not op.startswith("<<")]
+    refs_policy = any(("integration-policy" in t.lower() or re.search(r"(^|[^\w.-])\.craftsman(/|$)", canon(t)))
+                      for t in named)
+    refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
+    writes = bash_write_targets(toks, redirs)
+    read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT)) and not writes \
+        and read_only_pipe
     if refs_policy and not read_only:
         scan.floor("deny", "policy tamper: `%s` touches the integration policy and may write or delete it. "
                            "Only the owner changes the policy, through the Edit/Write tools or by hand"
@@ -570,7 +973,8 @@ def classify(toks, assigns, scan, depth):
     if runner:
         parse_runner(toks, runner, scan, depth)
         return
-    if toks[:1] == ["yarn"] and (len(toks) == 1 or all(t.startswith("-") for t in toks[1:])):
+    if toks[:1] == ["yarn"] and all(t.startswith("-") for t in toks[1:]) and \
+            not {"--version", "-v", "--help", "-h"} & set(toks[1:]):
         prefix, eco = ["yarn"], "npm"   # bare `yarn` installs the project
     else:
         prefix, eco = next(((p, e) for p, e in INSTALLERS if toks[: len(p)] == p), (None, None))
@@ -583,11 +987,6 @@ def classify(toks, assigns, scan, depth):
     for i, t in enumerate(rest):
         if skip:
             skip = False
-            continue
-        if re.match(r"^(\d*(>>?|<)|&>)$", t):  # bare redirect: the next token is its target
-            skip = True
-            continue
-        if re.match(r"^\d*[<>]|^&", t):  # redirect with its target attached: 2>&1, >log
             continue
         if t.startswith("-"):
             base = t.split("=", 1)[0]
@@ -643,8 +1042,7 @@ def parse_runner(toks, runner, scan, depth):
         base, eq, val = t.partition("=")
         if base in ("-c", "--call") and eco == "npm":
             body = val if eq else (rest[i + 1] if i + 1 < len(rest) else "")
-            if depth < 3:
-                packages_from_bash(body, scan, depth + 1)
+            packages_from_bash(body, scan, depth + 1)
             skip = not eq
             continue
         if base in pkg_flags:
@@ -662,34 +1060,59 @@ def parse_runner(toks, runner, scan, depth):
         scan.runners.append((eco, strip_version(eco, spec), spec, "pkg"))
     if prefix == ["uv", "run"]:
         return
+    if prefix[1:] in (["init"], ["create"]) and positional and not positional.startswith((".", "/", "~")):
+        scan.runners.append((eco, "create-" + positional, positional + " (its create-* package)", "pkg"))
+        return
     if positional and not selected and not positional.startswith((".", "/", "~")):
         scan.runners.append((eco, strip_version(eco, positional), positional, "bin"))
 
 
-def bash_write_targets(toks):
+def bash_write_targets(toks, redirs=()):
     """Files a simple command writes: redirect targets, tee arguments, the file
-    operands of sed -i / perl -i, and the last operand of cp / mv."""
-    out = []
-    for i, t in enumerate(toks):
-        m = re.match(r"^\d*(>>?|>\|)(.*)$", t)
-        if m:
-            if m.group(2) and not m.group(2).startswith("&"):
-                out.append(m.group(2))
-            elif not m.group(2) and i + 1 < len(toks):
-                out.append(toks[i + 1])
-    cmd, args = toks[0], [a for a in toks[1:] if not re.match(r"^\d*[<>]", a)]
+    operands of sed -i / perl -i / yq -i, output options, and the last operand
+    of cp / mv."""
+    out = [t for op, t in redirs if ">" in op and t and not re.match(r"^(\d+|-)$", t)]
+    cmd, args = toks[0], toks[1:]
     plain = [a for a in args if not a.startswith("-")]
+    out += [a.split("=", 1)[1] for a in args if re.match(r"^(--output|--output-file|of)=", a)]
+    out += [v for a, v in zip(args, args[1:]) if a in ("-o", "--output") and cmd in ("sort", "git", "curl", "wget")
+            or a == "-O" and cmd == "wget"]
+    if cmd in ("yq", "jq") and any(re.match(r"^-\w*i|^--inplace", a) for a in args):
+        out += plain
     if cmd == "tee":
         out += plain
     elif cmd in ("sed", "gsed", "perl") and any(a.startswith("-i") or a == "--in-place" or re.match(r"^-\w*i", a) for a in args):
         out += plain[1:]  # the first operand is the script
-    elif cmd in ("cp", "mv", "install", "ln") and len(plain) >= 2:
+    elif cmd in ("cp", "mv", "install", "ln", "copy", "move", "copy-item", "move-item", "cpi", "mi") and len(plain) >= 2:
         out.append(plain[-1])
+    elif cmd in ("set-content", "sc", "add-content", "ac", "out-file", "tee-object", "new-item", "ni", "clear-content"):
+        out += [a for a in re.split(r"[:,]", " ".join(args).replace(" ", ","))
+                if manifest_kind(a) or is_policy_file(a) or is_decision_record(a)]
     return out
 
 
+def canon(path):
+    """A path as Windows and case-insensitive filesystems see it: one separator,
+    no `.`, `..` or empty segments, no trailing dots or spaces and no NTFS
+    stream (`package.json::$DATA` is package.json), lower case."""
+    out = []
+    for i, seg in enumerate(re.split(r"[\\/]+", path.strip())):
+        if not (i == 0 and re.match(r"^[A-Za-z]:$", seg)):
+            seg = seg.split(":", 1)[0] if ":" in seg and "=" not in seg else seg
+            if seg not in (".", ".."):
+                seg = seg.rstrip(". ")
+        if seg == "..":
+            if out and out[-1] not in ("", ".."):
+                out.pop()
+                continue
+        elif seg == "." or (seg == "" and i):
+            continue
+        out.append(seg)
+    return "/".join(out).lower()
+
+
 def _base(path):
-    return re.split(r"[\\/]", path)[-1]
+    return canon(path).rsplit("/", 1)[-1]
 
 
 def is_policy_file(path):
@@ -697,7 +1120,7 @@ def is_policy_file(path):
 
 
 def is_decision_record(path):
-    p = path.replace("\\", "/")
+    p = canon(path)
     return p.endswith(".md") and ("/docs/decisions/" in p or p.startswith("docs/decisions/"))
 
 
@@ -893,6 +1316,10 @@ def _gradle_deps(text):
     return out
 
 
+def protected(path):
+    return bool(is_policy_file(path) or is_decision_record(path) or manifest_kind(path))
+
+
 def eco_of(kind, path):
     base = _base(path).lower()
     return {"json": "composer" if base == "composer.json" else "npm", "mcp": "mcp", "pubspec": "pub",
@@ -1078,7 +1505,7 @@ def front_matter_text(text):
 
 def git(root, *args):
     import subprocess
-    return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, timeout=3)
+    return subprocess.run(["git", "--no-replace-objects", "-C", root] + list(args), capture_output=True, text=True, timeout=3)
 
 
 def _rev(root, ref):
@@ -1946,8 +2373,8 @@ def respond(decision, reason):
 _OUT_LOCK = threading.Lock()
 _DONE = [False]
 _STATE = {"mandatory": False}
-MANDATORY_HINT = re.compile(r"npx|bunx|pnpx|dlx|uvx|pipx|uv\s+(tool|run|sync)|npm\s+(exec|x)\b|install|\badd\b|\bci\b|"
-                            r"\b(npm|pnpm|yarn|bun)(\s+(i|it)\b|\s*\"|\s*$)|\bpip3?\b|"
+MANDATORY_HINT = re.compile(r"npx|powershell|pwsh|bunx|pnpx|dlx|uvx|pipx|uv\s+(tool|run|sync)|npm\s+(exec|x)\b|install|\badd\b|\bci\b|"
+                            r"\b(npm|pnpm|yarn|bun)\b|\bpip3?\b|\b(iex|iwr|irm|invoke-\w+)\b|encodedcommand|"
                             r"rebuild|curl|wget|base64|eval|update-ref|symbolic-ref|set-head|refs/remotes|"
                             r"integration-policy|\.craftsman|docs/decisions|\|\s*(ba|z|da|k)?sh\b", re.I)
 
@@ -1981,7 +2408,7 @@ def main():
     tool = d.get("tool_name") or ""
     ti = d.get("tool_input")
     cwd = d.get("cwd") or os.getcwd()
-    if tool not in ("Bash", "Edit", "Write", "MultiEdit"):
+    if tool not in ("Bash", "PowerShell", "Edit", "Write", "MultiEdit"):
         return
     if not isinstance(ti, dict) or not isinstance(cwd, str):
         respond("deny", "craftsman dependency guard: malformed tool arguments for %s; failing closed." % tool)
@@ -1989,13 +2416,13 @@ def main():
     delay = os.environ.get("CRAFTSMAN_GUARD_SELFTEST_SLEEP")
     if delay:  # test hook for the watchdog; it can only make the answer stricter
         time.sleep(min(float(delay), 30))
-    scan = Scan()
-    if tool == "Bash":
+    scan, shell = Scan(), tool in ("Bash", "PowerShell")
+    if shell:
         cmd = ti.get("command")
         if not isinstance(cmd, str):
-            respond("deny", "craftsman dependency guard: Bash command is not a string; failing closed.")
+            respond("deny", "craftsman dependency guard: %s command is not a string; failing closed." % tool)
             return
-        packages_from_bash(cmd, scan)
+        packages_from_bash(cmd, scan, powershell=tool == "PowerShell")
         what, start = "command", cwd
     else:
         path = ti.get("file_path")
@@ -2004,15 +2431,18 @@ def main():
             return
         if not os.path.isabs(path) and not re.match(r"^[A-Za-z]:[\\/]", path):
             path = os.path.join(cwd, path)
-        if not (is_policy_file(path) or is_decision_record(path) or manifest_kind(path)):
-            return  # an ordinary source edit: none of the guard's business
+        if not protected(path):
+            # A link or a Windows short name (INTEGR~1.YAM) to a protected file is that file.
+            path = os.path.realpath(path)
+            if not protected(path):
+                return  # an ordinary source edit: none of the guard's business
         what, start = "edit", re.split(r"[\\/](?=[^\\/]*$)", path)[0] if re.search(r"[\\/]", path) else cwd
-    if tool == "Bash" and not (scan.pkgs or scan.floors or scan.runners or scan.project_installs):
+    if shell and not (scan.pkgs or scan.floors or scan.runners or scan.project_installs):
         return
     root = find_root(start)
     pol = Policy(root)
     mode = pol.mode
-    if tool != "Bash":
+    if not shell:
         if not scan_edit(tool, ti, path, scan, pol):
             return
         what = "manifest edit" if manifest_kind(path) else "edit"
