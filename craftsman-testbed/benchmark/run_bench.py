@@ -412,6 +412,11 @@ def new_run_id(task, arm):
     return f"{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}-{task['id']}-{arm}-{uuid.uuid4().hex[:6]}"
 
 
+def machine_load():
+    """One-minute load average, so slow runs on a busy machine can be spotted; None where unsupported."""
+    return round(os.getloadavg()[0], 1) if hasattr(os, "getloadavg") else None
+
+
 def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha, run_id=None):
     run_id = run_id or new_run_id(task, arm)
     art = out_dir / "artifacts" / run_id
@@ -421,7 +426,9 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha, run_id=N
         work, base_sha = prepare_workdir(task, root)
         before, _ = run_hidden(args, task, work, root, "before")
         visible_before = run_visible_tests(args, task, work)
+        load_before = machine_load()
         status, seconds = run_agent(args, arm, task, work, root, art)
+        load_after = machine_load()
         after, check_err = run_hidden(args, task, work, root, "after")
         visible_after = run_visible_tests(args, task, work)
         added, deleted, files, unrelated, diff_error = diff_stats(work, base_sha, art, task["relevant_files"])
@@ -476,6 +483,7 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha, run_id=N
             "timestamp_utc": f"{dt.datetime.utcnow():%Y-%m-%dT%H:%M:%SZ}",
             "harness_sha": harness_sha,
             "os": f"{sys.platform} {os.uname().release}" if hasattr(os, "uname") else sys.platform,
+            "load_average": {"before": load_before, "after": load_after},
             "budget_usd": args.max_budget_usd,
             "timeout_seconds": args.timeout,
             "seed": None,
