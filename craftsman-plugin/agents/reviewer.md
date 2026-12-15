@@ -46,19 +46,33 @@ Do not treat it as blocking: the responsive gate is advisory unless the owner ap
 
 For each finding:
 ```
-[SEVERITY] file.ext:line — Short title
+[SEVERITY] [confidence: high|medium|low] file.ext:line — Short title
 Detail: what is wrong and why it matters.
 Fix: concrete description of the correction (do not write the fixed code — describe it).
 ```
 
-Group findings by severity (CRITICAL first), then by file.
+Group findings by severity (CRITICAL first), then by file. Every finding carries exactly one
+severity and one confidence. High- and medium-confidence findings go in **Findings**;
+low-confidence findings of any severity go in a separate **Possible issues** list after them,
+using the same format.
 
-End with a one-line **Summary**: `X CRITICAL, Y HIGH, Z MEDIUM, W LOW findings.`
+End with these two lines, in this order:
+```
+Summary: X CRITICAL, Y HIGH, Z MEDIUM, W LOW findings; P possible issues.
+BLOCKING: N
+```
+`Summary` counts **Findings** only; the possible issues are counted in `P`. `N` is the number of
+CRITICAL or HIGH findings at high or medium confidence. If a handoff block is requested, its
+`STATUS` is `FAIL` whenever `N` is above 0.
 
 If a section is clean, include: `[PASS] No issues found in <area>.`
 
 ## Constraints
-- Only report issues you are confident about — no speculation.
+- Report every finding you see, each with a confidence: **high** (you can point to the failing
+  input or line), **medium** (likely, but it depends on context you could not fully trace),
+  **low** (worth a look). Don't drop a finding because you are unsure; label it and let the caller
+  filter.
 - Do not praise code or pad with positives unless asked.
-- If you cannot determine whether something is a bug without runtime context, say so explicitly rather than filing it as a finding.
+- If you cannot determine whether something is a bug without runtime context, file it as low
+  confidence and say what runtime context would settle it.
 - Do not flag issues that are already covered by an existing test (the test IS the documentation of intent).

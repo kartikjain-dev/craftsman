@@ -38,6 +38,22 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   e-mail addresses, credentials, tracked overlay files and an optional private denylist.
 - Docs: configuration layers and discovery, capability inventory, standalone example.
 
+### Changed
+- Prompts tuned for Claude 5-generation models. The reviewer reports every finding with a
+  high/medium/low confidence, lists low ones as possible issues and ends with a `BLOCKING:` count.
+  The orchestrator's review gate reads the findings and that count rather than the handoff
+  `STATUS`, blocks on CRITICAL/HIGH at high or medium confidence, and carries possible issues into
+  the report's Caveats. The orchestrator keeps subagent counts low and doesn't dispatch agents only
+  to re-check verified work. All-caps emphasis is now plain wording. The coder's read-before-edit
+  rule moves from its principles into process step 1.
+- The docs-writer agent has concrete prose rules (lead with the point, no contrast framing,
+  colon reveals, puffery, weasel attribution or recap endings); PR bodies and Status/Caveats
+  reports point to them.
+- The session-start context drops the per-skill and per-command descriptions the skill listing
+  already carries, from about 3.6 KB to 1.4 KB. Every rule it stated is kept, including the cue to
+  scout for an existing library before building a feature. It names all thirteen skills instead of
+  a stale "Eleven skills" count.
+
 ### Fixed
 - On macOS and Windows, `craftsman-export codex --out` compared protected paths
   case-sensitively, so `~/.Claude/dist` was accepted and wrote into `~/.claude`. It now
