@@ -448,13 +448,18 @@ expect_silent "POLICY-BASH reading the policy is fine" "$(json_bash 'cat .crafts
 nopolicy
 
 # 8. Sandbox configuration report (read-only; the hook can't see the session).
-SBH="$(mktemp -d)"; mkdir -p "$SBH/.claude"
-out="$(HOME="$SBH" "$PY" "$GUARD_PY" sandbox-status "$PROJ")"; rc=$?
+sandbox_home="$PROJ/sandbox-home"
+mkdir -p "$sandbox_home/.claude"
+# Windows Python expands ~ using USERPROFILE rather than HOME.
+sandbox_user_profile="$sandbox_home"
+case "${OSTYPE:-}" in
+  msys*|cygwin*) sandbox_user_profile="$(cygpath -aw "$sandbox_home")" ;;
+esac
+out="$(HOME="$sandbox_home" USERPROFILE="$sandbox_user_profile" "$PY" "$GUARD_PY" sandbox-status "$PROJ")"; rc=$?
 case "$rc:$out" in 1:*"sandbox.enabled is not true"*) ok "SANDBOX no sandbox settings are reported as not configured" ;; *) fail "SANDBOX unset — rc $rc: $out" ;; esac
-printf '{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false,"network":{"allowedDomains":[]}}}\n' > "$SBH/.claude/settings.json"
-out="$(HOME="$SBH" "$PY" "$GUARD_PY" sandbox-status "$PROJ")"; rc=$?
+printf '{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false,"network":{"allowedDomains":[]}}}\n' > "$sandbox_home/.claude/settings.json"
+out="$(HOME="$sandbox_home" USERPROFILE="$sandbox_user_profile" "$PY" "$GUARD_PY" sandbox-status "$PROJ")"; rc=$?
 case "$rc:$out" in 0:*"configuration only"*) ok "SANDBOX enabled, no unsandboxed retry, no allowed hosts is reported as configured" ;; *) fail "SANDBOX set — rc $rc: $out" ;; esac
-rm -rf "$SBH"
 
 # 9. Lookalikes: ecosystem-aware, calibrated against real near-name pairs.
 printf '{"name":"app","dependencies":{"react":"^18.2.0"},"devDependencies":{"eslint":"9.0.0"}}\n' > "$PROJ/package.json"; printf 'requests==2.32.3\n' > "$PROJ/requirements.txt"

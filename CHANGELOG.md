@@ -98,10 +98,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   colon reveals, puffery, weasel attribution or recap endings); PR bodies and Status/Caveats
   reports point to them.
 - The session-start context drops the per-skill and per-command descriptions the skill listing
-  already carries, from about 3.6 KB to 1.4 KB. Every rule it stated is kept, including the cue to
-  scout for an existing library before building a feature. It names all thirteen skills instead of
-  a stale "Eleven skills" count.
-
+  already carries. The prompt still calls out reuse and repository discovery before building.
 - `smallest-change-first` step 5 hands a missing capability to `integration-first` instead of
   straight to `github-repo-scout`, which is now one L2 evidence source.
 - Every genuinely new capability needs L2, including one the standard library alone can build
