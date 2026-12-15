@@ -10,6 +10,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
+- Draft optimization profiles (`cw.profile.v1`): `economy`, `balanced`, `deep` and `local-first`, as
+  versioned data in `craftsman-plugin/profiles/`, with `scripts/profiles.py` to validate them and
+  show what a host keeps under one. A profile can only remove tools; denials and approval gates
+  pass through. Nothing loads or activates a profile, and no savings are claimed.
 - `integration-first` skill: a recorded **L1 reuse check** (≤ 2 min, no web) on every build or
   change request, and a read-only **L2 discovery gate** (15-minute timebox) for a new capability,
   dependency, SaaS/API, MCP tool, infrastructure or duplicated subsystem. L2 compares reuse /
