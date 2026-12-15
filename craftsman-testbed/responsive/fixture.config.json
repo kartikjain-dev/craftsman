@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "routes": [
+    {
+      "name": "catalog-fixed",
+      "path": "catalog-fixed.html",
+      "purpose": "catalog",
+      "contentSelector": ".page",
+      "gridSelector": ".grid"
+    },
+    {
+      "name": "catalog-fluid",
+      "path": "catalog-fluid.html",
+      "purpose": "catalog",
+      "contentSelector": ".page",
+      "gridSelector": ".grid",
+      "variants": [
+        {
+          "name": "long-text",
+          "actions": [
+            {
+              "stressText": ".card p",
+              "repeat": 6
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reading",
+      "path": "reading.html",
+      "purpose": "reading",
+      "contentSelector": "article"
+    },
+    {
+      "name": "broken",
+      "path": "broken.html",
+      "purpose": "form"
+    }
+  ],
+  "exceptions": [
+    {
+      "route": "catalog-fixed",
+      "check": "underused-width",
+      "minWidth": 3000,
+      "reason": "Fixture: proves intentional exceptions are applied and reported, not dropped."
+    }
+  ],
+  "suites": {
+    "smoke": {
+      "widths": [
+        320,
+        390,
+        1920,
+        3840
+      ],
+      "themes": [
+        "light"
+      ],
+      "themeWidths": [],
+      "zooms": [
+        50,
+        100
+      ],
+      "zoomBaseWidths": [
+        1440
+      ],
+      "textScales": [],
+      "textScaleWidths": [],
+      "landscapeWidths": [],
+      "axeWidths": [],
+      "keyboardWidths": [
+        1280
+      ],
+      "stateWidths": [
+        390
+      ]
+    }
+  }
+}

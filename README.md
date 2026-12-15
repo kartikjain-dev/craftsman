@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./craftsman-logo.png" alt="craftsman" width="240">
+  <img src="./craftsman-icon.svg" alt="craftsman" width="240">
 </p>
 
-# craftsman — Claude Code plugin marketplace
+# Craftsman — engineering discipline for AI coding agents
 
 <p align="center">
   <a href="https://github.com/kartikjain-dev/craftsman/actions/workflows/validate.yml"><img src="https://github.com/kartikjain-dev/craftsman/actions/workflows/validate.yml/badge.svg" alt="validate"></a>
@@ -13,12 +13,14 @@
 
 **craftsman** makes engineering discipline the default in [Claude Code](https://code.claude.com):
 the smallest correct change, no fix without a root cause, and an honest report of what was
-actually verified. It bundles fifteen agents, thirteen skills, nine slash commands, and a cross-platform
+actually verified. It bundles fifteen agents, fifteen skills, ten slash commands, and a cross-platform
 hook system — installable in two commands.
 
 <p align="center">
   <img src="./craftsman-demo.svg" alt="Terminal demo: the craftsman orchestrator runs the bugfix pipeline — debugger finds the root cause via graphify, coder ships a +4 −1 diff with a passing build, tester adds a regression test, and the run ends with a Verified / Assumed / Not covered status block" width="780">
 </p>
+
+[Official website](https://kartikjain-dev.github.io/craftsman/) · [Getting started](https://kartikjain-dev.github.io/craftsman/quickstart.html) · [Community discussions](https://github.com/kartikjain-dev/craftsman/discussions)
 
 ## Install
 
@@ -36,6 +38,14 @@ Or from inside a Claude Code session:
 
 Restart Claude Code (or start a new session) after installing, then run `/craftsman:init` in any
 project to get started.
+
+## Try it in five minutes
+
+Use a disposable checkout or a small project with a known bug. Run `/craftsman:doctor` to check the installation, then `/craftsman:init` to review proposed project setup. Try `/craftsman:quick` for a narrow fix or `/craftsman:orchestrate` for a multi-step task. Inspect the diff, run the tests yourself, and compare the final status to the actual output.
+
+Craftsman is native to Claude Code; a Codex CLI export is documented in the [plugin reference](./craftsman-plugin/README.md). Other agent integrations are not claimed as supported.
+
+[Safety and permissions](./docs/safety.md) · [Benchmark protocol](./docs/benchmark-protocol.md) · [Report a problem](https://github.com/kartikjain-dev/craftsman/issues)
 
 ## What you get
 
@@ -82,6 +92,10 @@ the project, the `debugger` agent queries it before grepping and checks new bugs
 re-deriving it. See
 [use case #2](./docs/use-cases.md#2-the-same-bug-keeps-getting-filed-as-a-new-one).
 
+## Open-source launch and adoption
+
+Use `/craftsman:launch audit` or the `open-source-launch` skill to audit a public repository, prepare GitHub Pages and onboarding, plan reproducible benchmarks, and draft ethical distribution campaigns. Public posting and repository settings changes remain owner-gated.
+
 ## Documentation
 
 - [Full plugin reference](./craftsman-plugin/README.md) — agents, skills, commands, hooks,
@@ -98,5 +112,5 @@ re-deriving it. See
 ---
 
 <p align="center">
-  If craftsman saves you a debugging session, a ⭐ helps others find it.
+  If Craftsman saves you a debugging session, a GitHub star helps others find it. Feedback and reproducible bug reports are just as welcome.
 </p>

@@ -21,7 +21,7 @@ escape_for_json() {
 # converts actual newline bytes to \n exactly once. Embedding literal \n text
 # directly in this string would get its backslash doubled by escape_for_json's
 # backslash pass, producing a broken double-escaped \\n in the JSON output.
-reminder=$'You have the craftsman plugin.\n\nThese skills back its agents. Invoke them with the Skill tool whenever their description applies, without waiting for an agent to reference them: ideation-first, smallest-change-first, github-repo-scout, logging-tradeoffs, environment-memory, caveats-and-status, ui-craft, graphify-recurring-bugs, implicit-state-machines, commit-craft, reverse-engineer, youtube-research and instagram-research. Two of them hold for every task: a completed nontrivial task ends with separate Status and Caveats sections (caveats-and-status), and commits, pushes and PRs happen only when asked (commit-craft). Before building a feature a maintained library or repo might already provide, scout for one with github-repo-scout.\n\nNine slash commands: /craftsman:init, /craftsman:orchestrate, /craftsman:discover, /craftsman:quick, /craftsman:doctor, /craftsman:review, /craftsman:security, /craftsman:state-machines and /craftsman:models. /craftsman:init always shows the proposed CLAUDE.md/KNOWN_ISSUES.md content and asks before writing.\n\nAt the start of any task, proactively: check ~/.claude/craftsman-memory/environment-quirks.md before retrying a command or approach that failed, and if graphify-out/graph.json exists prefer graphify for navigation over raw browsing.\n\nHard rule across every agent in this plugin: never add a file, dependency, or code beyond the literal request without asking first.'
+reminder=$'You have the craftsman plugin.\n\nThese skills back its agents. Invoke them with the Skill tool whenever their description applies, without waiting for an agent to reference them: ideation-first, smallest-change-first, github-repo-scout, logging-tradeoffs, environment-memory, caveats-and-status, ui-craft, graphify-recurring-bugs, implicit-state-machines, commit-craft, reverse-engineer, youtube-research, instagram-research, workspace-overlays and open-source-launch. Two of them hold for every task: a completed nontrivial task ends with separate Status and Caveats sections (caveats-and-status), and commits, pushes and PRs happen only when asked (commit-craft). Before building a feature a maintained library or repo might already provide, scout for one with github-repo-scout.\n\nTen slash commands: /craftsman:init, /craftsman:orchestrate, /craftsman:discover, /craftsman:quick, /craftsman:doctor, /craftsman:review, /craftsman:security, /craftsman:state-machines, /craftsman:models and /craftsman:launch. /craftsman:init always shows the proposed CLAUDE.md/KNOWN_ISSUES.md content and asks before writing.\n\nAt the start of any task, proactively: check ~/.claude/craftsman-memory/environment-quirks.md before retrying a command or approach that failed, and if graphify-out/graph.json exists prefer graphify for navigation over raw browsing.\n\nHard rule across every agent in this plugin: never add a file, dependency, or code beyond the literal request without asking first.'
 
 # A plugin update replaces the agent files, dropping a saved model profile;
 # put it back. The re-applied models take effect from the next session.
@@ -42,6 +42,13 @@ for pybin in python3 python; do
         audit_note="$("$pybin" "${PLUGIN_ROOT}/scripts/state_audit.py" due "${cwd:-$PWD}" 2>/dev/null || true)"
         if [ -n "$audit_note" ]; then
             reminder="${reminder}"$'\n\n'"${audit_note}"
+        fi
+        # Private layered workspace configuration (skills/workspace-overlays):
+        # only the list of overlay files is injected, never their contents, and
+        # nothing at all when no overlay applies to this repository.
+        overlay_note="$("$pybin" -B "${PLUGIN_ROOT}/skills/workspace-overlays/scripts/resolve.py" index "${cwd:-$PWD}" 2>/dev/null || true)"
+        if [ -n "$overlay_note" ]; then
+            reminder="${reminder}"$'\n\n'"${overlay_note}"
         fi
         break
     fi

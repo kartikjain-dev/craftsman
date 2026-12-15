@@ -13,6 +13,30 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - Generate a versioned Codex distribution from canonical Craftsman skills and agents,
   and check installed skill drift without modifying the target.
 - Report installed Craftsman versions and skill drift with a read-only local command.
+- `craftsman-version-report --config-dir DIR` (repeatable) reports Claude configuration
+  directories outside `~/.claude*`.
+- `CRAFTSMAN_PROTECTED_DIRS` lists extra directories that `craftsman-export codex --out`
+  refuses to write into, separated by the platform path separator.
+- `workspace-overlays` skill: layered private configuration (framework defaults → personal →
+  workspace/group → repository) in `.craftsman/overlay.{md,json}` files outside the framework.
+  Worktrees resolve to their main checkout and sibling repositories stay isolated. Safety and
+  approval settings can only be tightened, and layers that contain credentials are excluded. The
+  SessionStart hook lists the applicable files for Claude Code; `resolve.py codex` wires the same
+  list into Codex.
+- `ui-craft` responsive standard v1.0.0 (`responsive/STANDARD.md`): page purpose decides
+  between full width and a capped measure, with region rules, zoom and text-scaling rules, and a
+  14-width, 8-zoom test matrix.
+- Responsive layout harness (`ui-craft/responsive/harness.mjs`): smoke and extended suites over
+  widths, simulated zoom, themes, text scale, orientation, states and views. It measures
+  overflow, sideways-scrolling panels, clipping, overlap, touch targets, line length, unused
+  width and keyboard focus, runs optional axe-core and visual diffs, and labels the zoom method.
+  Playwright is resolved from the project, `CRAFTSMAN_PLAYWRIGHT_DIR` or
+  `~/.cache/craftsman-responsive-tools`, and not bundled. Advisory by default.
+- `ui-designer` runs the harness smoke suite for layout changes; `reviewer` flags a layout
+  diff without a responsive report as a MEDIUM, non-blocking finding.
+- `craftsman-testbed/privacy_scan.py` checks tracked files and export output for home paths,
+  e-mail addresses, credentials, tracked overlay files and an optional private denylist.
+- Docs: configuration layers and discovery, capability inventory, standalone example.
 
 ### Changed
 - Prompts tuned for Claude 5-generation models. The reviewer reports every finding with a
@@ -31,6 +55,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   a stale "Eleven skills" count.
 
 ### Fixed
+- On macOS and Windows, `craftsman-export codex --out` compared protected paths
+  case-sensitively, so `~/.Claude/dist` was accepted and wrote into `~/.claude`. It now
+  ignores case on those platforms, and trims spaces around `CRAFTSMAN_PROTECTED_DIRS` entries.
 - Loading the state-machine audit skill no longer refreshes whole-project audit freshness.
   The explicit `complete` action updates the existing three-column TSV. Claude follows the
   skill to establish scope and success before calling it. The Skill hook records a partial

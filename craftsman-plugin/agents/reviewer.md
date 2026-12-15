@@ -37,6 +37,11 @@ against the `implicit-state-machines` skill's step 3: does every path that enter
 have a way out, is the write guarded against moving the entity backwards, and can a crash or a
 second caller leave it stuck?
 
+For a diff that changes web layout or styling, check that it came with a responsive harness
+report (`ui-craft` skill, `responsive/README.md`) covering the changed routes. A missing report,
+or a fixed-width main container on a dashboard, catalog or workspace page, is a MEDIUM finding.
+Do not treat it as blocking: the responsive gate is advisory unless the owner approved otherwise.
+
 ## Output format
 
 For each finding:

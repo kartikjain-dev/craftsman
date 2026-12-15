@@ -50,6 +50,8 @@ case "$low" in
     emit "Reverse-engineering request: apply craftsman:reverse-engineer — scope check first, cheapest source first (code, docs, then runtime observation via chrome-devtools, then static analysis), grade every claim observed/inferred/guessed with evidence, and have tester pin behaviour with characterization tests before any rewrite. Ask before installing analysis tools. Close with Status + Caveats." ;;
   *crash*|*" bug"*|*"is broken"*|*"not working"*|*"wrong behavior"*|*"fix the "*)
     emit "Bug-shaped request: establish root cause first with the debugger agent; if graphify-out/graph.json exists, use craftsman:graphify-recurring-bugs before raw grep. Close with Status + Caveats." ;;
+  *"github pages"*|*"github stars"*|*"launch readiness"*|*"launch-readiness"*|*"repository discoverability"*|*"plugin directory"*|*"promote this open-source"*|*"promote this open source"*|*"open-source launch"*|*"open source launch"*)
+    emit "Open-source launch request: apply craftsman:open-source-launch or /craftsman:launch. Read-only by default; public posting, settings and deployment require scoped approval." ;;
   *" test"*|*"tests"*|*coverage*|*regression*)
     emit "Testing-shaped request: the tester agent finds gaps, writes the tests, and runs the suite; it never edits production code." ;;
   *readme*|*"document "*|*"docs for"*|*changelog*)

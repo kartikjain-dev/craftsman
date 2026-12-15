@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/kartikjain-dev/craftsman/main/craftsman-logo.png" alt="craftsman" width="240">
+  <img src="https://raw.githubusercontent.com/kartikjain-dev/craftsman/main/craftsman-icon.svg" alt="craftsman" width="240">
 </p>
 
 # craftsman
@@ -12,8 +12,8 @@
 </p>
 
 A Claude Code plugin that makes engineering discipline the default: the smallest correct change,
-no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, thirteen
-skills, nine slash commands, and a cross-platform hook system. Agents run on Claude by default,
+no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, fifteen
+skills, ten slash commands, and a cross-platform hook system. Agents run on Claude by default,
 with opt-in Fable, other providers behind a gateway, or an export to Codex CLI (see *Models and providers*).
 
 ## Why craftsman
@@ -54,7 +54,7 @@ craftsman-plugin/
 ├── .claude-plugin/plugin.json    Plugin manifest
 ├── .mcp.json                     Bundled MCP servers (see MCP servers)
 ├── agents/                       Fifteen agents (see Agents reference)
-├── skills/                       Thirteen skills (see Skills reference)
+├── skills/                       Fifteen skills (see Skills reference)
 ├── commands/
 │   ├── init.md                   /craftsman:init — project scaffolder
 │   ├── orchestrate.md            /craftsman:orchestrate — full pipeline, end to end
@@ -64,6 +64,7 @@ craftsman-plugin/
 │   ├── review.md                 /craftsman:review — direct reviewer routing
 │   ├── security.md               /craftsman:security — direct security audit routing
 │   ├── state-machines.md         /craftsman:state-machines — map and audit implicit state machines
+│   ├── launch.md               /craftsman:launch — open-source readiness and adoption
 │   └── models.md                 /craftsman:models — model profiles, providers, Codex export
 ├── scripts/
 │   ├── craftsman-models          Applies a model profile to the agents
@@ -146,7 +147,7 @@ Or from inside a session: `/plugin marketplace add kartikjain-dev/craftsman` the
 `/plugin install craftsman@craftsman`.
 
 Restart Claude Code (or start a new session) after installing. Verify with `claude plugin list`
-and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 13 skill files + 9 command files = 22 under the skills heading, and 4 hook events
+and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 15 skill files + 10 command files = 25 under the skills heading, and 4 hook events
 (SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (roughly 1.2k tokens per session); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
 
 ### Option C — install from a local marketplace checkout
@@ -174,6 +175,10 @@ metadata** (tools, model, description), which disables the component in ways tha
 notice.
 
 ## Commands reference
+
+### `/craftsman:launch [audit|website|seo|competitors|distribute|evidence|growth|status]`
+
+Read-only launch assessment by default. Uses the open-source-launch skill and a local presence-only inventory helper. External actions require scoped approval. In Codex, invoke the exported skill directly; slash commands are not exported.
 
 ### `/craftsman:init`
 
@@ -377,8 +382,8 @@ conflicts and removals; `--uninstall` removes exactly what the export wrote.
 
 On macOS and Linux, `scripts/craftsman-export codex --out DIR` builds a portable
 distribution in a new or empty directory. To protect additional paths from
-distribution writes, set `CRAFTSMAN_PROTECTED_DIRS` to a colon-separated list
-of directories.
+distribution writes, set `CRAFTSMAN_PROTECTED_DIRS` to a list of directories
+separated by the platform path separator (`:` on macOS and Linux, `;` on Windows).
 
 On macOS and Linux, `scripts/craftsman-version-report` uses Python 3.11 or newer
 to report installed versions and skill drift for Claude Code and Codex. It
@@ -443,9 +448,11 @@ directly.
 | `logging-tradeoffs` | When taking a deliberate shortcut, investigating a possibly-logged bug, or resolving an entry. Defines the `KNOWN_ISSUES.md` format: what changed / ceiling / upgrade trigger / status. |
 | `environment-memory` | Before retrying anything that failed once; after discovering an OS/shell/tool quirk. Reads/appends `~/.claude/craftsman-memory/environment-quirks.md`. |
 | `caveats-and-status` | When reporting any nontrivial task complete. Fixed closing block: Verified / Assumed / Not covered. |
-| `ui-craft` | Before writing or changing any UI, in any framework. Design-token discipline (design-system/MASTER.md → theme layer → conventions), accessibility (contrast, touch targets, semantics), responsive layout, state-driven UI. Target rules for desktop web, mobile web and native apps. Motion tokens, a transition per navigation relationship, reduced motion. Rendering and startup performance per stack. An audit-first path for modernizing an existing UI. Referenced by `ui-designer`. |
+| `ui-craft` | Before writing or changing any UI, in any framework. Design-token discipline (design-system/MASTER.md → theme layer → conventions), accessibility (contrast, touch targets, semantics), responsive layout, state-driven UI. Target rules for desktop web, mobile web and native apps. Motion tokens, a transition per navigation relationship, reduced motion. Rendering and startup performance per stack. An audit-first path for modernizing an existing UI. A versioned responsive standard (`responsive/STANDARD.md`: page purpose decides full width versus a capped measure; 14 widths from 320 to 5120px, zoom 50–400%, themes, text scaling, states) and a Playwright harness (`responsive/harness.mjs`) with smoke and extended suites, axe-core, keyboard checks, screenshots and visual diffs. The harness is advisory by default. Referenced by `ui-designer` and `reviewer`. |
+| `workspace-overlays` | At the start of work in any repository, and when setting up personal, team or per-repository instructions. Resolves layered private configuration (framework defaults → personal → workspace/group → repository) from `.craftsman/overlay.{md,json}` files outside the framework; worktrees resolve to their main checkout; sibling repositories stay isolated. Safety and approval settings can only be tightened, and layers containing credentials are excluded. The SessionStart hook lists the applicable files for Claude; `resolve.py codex` wires the same list into Codex. |
 | `graphify-recurring-bugs` | During bug investigation **only when** `graphify-out/graph.json` exists; complete no-op otherwise. See next section. |
 | `github-repo-scout` | When asked for the GitHub repo of the day/week/month, trending or top-starred repos, "is there a repo for X", or whether a repo is maintained. Bundled `scripts/scout.py` (stdlib Python, read-only): reads GitHub Trending, searches by relevance or stars, and vets candidates (not archived/fork, licensed, pushed within a year, adoption, verified org, star-spike flags). Heuristic, not a security audit. |
+| `open-source-launch` | Launch and adoption audits, GitHub Pages and documentation readiness, reproducible evidence, directory submissions and genuine community growth. Public settings, deployment and posting require scoped owner approval. |
 | `instagram-research` | When asked to summarize an Instagram Reel link or a named Saved collection. Uses OpenCLI for signed-in collections and yt-dlp with local Whisper for Reel audio. Reports whether each summary comes from the caption, speech, or visuals. |
 | `youtube-research` | When asked to summarize a YouTube video, Short, or playlist. Reads available captions, falls back to local Whisper when needed, and includes timestamps when available. |
 | `implicit-state-machines` | When asked to find or audit state machines or lifecycles, and when a review or bug touches a status/state column, lifecycle enum or busy flag. Sweeps database constraints, domain enums, back-end jobs, client busy/optimistic flags, on-device storage and leftover files (with a `busy_flags.py` helper); traces every writer to `file:line`; flags **stuck**, **dead**, **unguarded**, **stale** and **racy** states. Read-only. Run it with `/craftsman:state-machines [area]`. |
@@ -462,7 +469,7 @@ plugin) and fires only when a real signal matches, so quiet turns stay quiet.
 
 | Hook (event) | Fires when | Nudges toward |
 |---|---|---|
-| `userpromptsubmit-task-router` (UserPromptSubmit) | Your prompt matches a task shape (bug, feature, refactor, security, release, CI, testing, docs, version-control) | The matching agent + skill for that shape; at most one primary nudge per prompt |
+| `userpromptsubmit-task-router` (UserPromptSubmit) | Your prompt matches a task shape (bug, feature, refactor, security, release, CI, testing, docs, launch, version-control) | The matching agent + skill for that shape; at most one primary nudge per prompt |
 | `pretooluse-git-guard` (PreToolUse: Bash) | A `git commit`/`push`/`tag` or `gh pr` command is about to run | `commit-craft` conventions |
 | `pretooluse-edit-guard` (PreToolUse: Edit/Write/MultiEdit) | Editing a special file — `KNOWN_ISSUES.md`, a test file, or a CI workflow; or an edit that writes a status value, status constraint, lifecycle enum or busy flag (first one per session) | `logging-tradeoffs` / tester discipline / cicd-debugger / `implicit-state-machines`. Also drops the session markers the Stop hook reads |
 | `pretooluse-skill-state-audit` (PreToolUse: Skill) | `implicit-state-machines` is requested | Records a start event silently |
@@ -578,6 +585,11 @@ Some parts talk to other services, and only when you use them:
 - **`youtube-research`** fetches requested metadata and captions from YouTube. When audio
   transcription is needed, it uses local tools by default.
 - `/craftsman:models` with a non-Claude preset sends agent traffic to the gateway you configure.
+- **`workspace-overlays`** reads overlay files in `~/.config/craftsman/` and `.craftsman/` folders
+  above your repository, and writes nothing except the marked block in `~/.codex/AGENTS.md` when you
+  run `resolve.py codex`. Sessions receive the overlay file paths, not their contents.
+- **The responsive harness** (`ui-craft`) loads the URLs in your harness config in a local browser
+  and writes its report where you point it.
 
 ## License
 
