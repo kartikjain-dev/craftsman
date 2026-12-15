@@ -1,6 +1,6 @@
 ---
 name: debugger
-description: "Finds a bug's root cause, then hands off the cause, fix location and reproduction. Read-only; never edits code or patches symptoms. Use for: debug, why is this failing, root cause, test is failing, crash, unexpected behavior, this used to work."
+description: "Finds a bug's root cause and hands the cause, fix location and reproduction to coder. Read-only; never edits code or patches symptoms. Use for: debug, why is this failing, root cause, test is failing, crash, unexpected behavior, this used to work."
 tools:
   - Read
   - Glob

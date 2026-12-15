@@ -1,6 +1,6 @@
 ---
 name: refactor-agent
-description: "Does a refactor when restructuring is the explicit task (coder avoids unrequested refactors). Finds all callers first and builds before and after each step. Use for: refactor, extract method, rename, restructure, move to a separate file, clean up this module."
+description: "Does a refactor when restructuring is the explicit task (coder avoids unrequested refactors). Finds all callers first, builds once before touching anything and again after each step. Use for: refactor, extract method, rename, restructure, move to a separate file, clean up this module."
 tools:
   - Read
   - Edit

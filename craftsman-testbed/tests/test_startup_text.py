@@ -52,9 +52,9 @@ TRIGGERS = {
 
 # Limits and hand-offs a caller needs before choosing the agent.
 BOUNDARIES = {
-    "cicd-debugger": ["Read-only", "flaky steps", "coder"],
+    "cicd-debugger": ["Read-only", "flaky steps", "hands the fix location to coder"],
     "coder": ["smallest possible diff", "no unrelated cleanup or refactoring"],
-    "debugger": ["Read-only", "never edits code or patches symptoms", "root cause"],
+    "debugger": ["Read-only", "never edits code or patches symptoms", "root cause", "reproduction to coder"],
     "dependency-auditor": ["Read-only", "known-vulnerable", "PASS/FAIL/SKIP"],
     "docs-writer": ["grounded only in what the code does now"],
     "orchestrator": ["when you want it managed automatically", "security gates", "small, explicitly-scoped changes straight to coder"],
@@ -73,7 +73,7 @@ HOOK_RULES = [
     "Invoke its skills with the Skill tool whenever their description applies, without waiting for an agent",
     "End a completed nontrivial task with separate Status and Caveats sections",
     "Commit, push and open PRs only when asked",
-    "Hard rule, every agent included: never add a file, dependency, or code beyond the literal request without asking first",
+    "Hard rule across every agent in this plugin: never add a file, dependency, or code beyond the literal request without asking first",
     "record the integration-first L1 reuse check",
     "A new capability needs L2 before building",
     "use github-repo-scout to find repositories",
@@ -118,7 +118,29 @@ class StartupText(unittest.TestCase):
         for skill in (PLUGIN / "skills").glob("*/SKILL.md"):
             self.assertRegex(text, rf"(?<![\w-]){re.escape(skill.parent.name)}(?![\w-])")
 
+    def test_only_universal_rules_sit_under_every_task(self):
+        always, conditional = reminder().split("For every task:", 1)[1].split("When it applies:", 1)
+        for rule in HOOK_RULES[1:4]:
+            self.assertIn("\n- " + rule, always)
+        for rule in ("For build or change requests, record", "Before retrying a command"):
+            self.assertIn("\n- " + rule, conditional)
+
+    def test_rules_dropped_here_still_live_where_they_apply(self):
+        homes = {
+            "commands/init.md": ["asks for confirmation before writing", "Do not write anything until the user confirms"],
+            "agents/orchestrator.md": ["Maximum 2 repairs per gate"],
+            "agents/security.md": ["Git history scan"],
+            "agents/debugger.md": ["systematic-debugging"],
+            "agents/refactor-agent.md": ["Run the build/test suite first"],
+        }
+        for path, rules in homes.items():
+            text = (PLUGIN / path).read_text(encoding="utf-8")
+            for rule in rules:
+                self.assertIn(rule, text, path)
+
     def test_text_stays_small(self):
+        for name, text in descriptions().items():
+            self.assertLess(len(text), 620, name)
         self.assertLess(sum(map(len, descriptions().values())), 4600)
         self.assertLess(len(reminder()), 1900)
 

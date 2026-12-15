@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: "Reviews code for correctness bugs, logic errors, API misuse, missing error handling and needless reinvention. Read-only; CRITICAL/HIGH/MEDIUM/LOW findings. Use for: review, check this code, look for bugs in, PR review, check this diff, or before merging any change."
+description: "Reviews code for correctness bugs, logic errors, API misuse, missing error handling and needless reinvention of existing code. Read-only; CRITICAL/HIGH/MEDIUM/LOW findings. Use for: review, check this code, look for bugs in, PR review, check this diff, or before merging any change."
 tools:
   - Read
   - Glob
