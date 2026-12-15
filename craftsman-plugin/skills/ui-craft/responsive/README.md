@@ -27,8 +27,15 @@ node <craftsman>/skills/ui-craft/responsive/harness.mjs \
 ```
 
 `<craftsman>` is the plugin directory (Claude Code) or `~/.agents/skills` (Codex export). When the
-project does not want Playwright as a dependency, install it once in a tool directory and set
-`CRAFTSMAN_PLAYWRIGHT_DIR` to it.
+project does not want Playwright as a dependency, install it once in the default tool directory,
+which the harness finds without any setting:
+
+```sh
+npm --prefix ~/.cache/craftsman-responsive-tools i playwright-core axe-core
+node ~/.cache/craftsman-responsive-tools/node_modules/playwright-core/cli.js install chromium
+```
+
+A different tool directory can be named with `CRAFTSMAN_PLAYWRIGHT_DIR`.
 
 | Option | Meaning |
 |---|---|

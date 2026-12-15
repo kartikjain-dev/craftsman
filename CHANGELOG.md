@@ -30,7 +30,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   widths, simulated zoom, themes, text scale, orientation, states and views. It measures
   overflow, sideways-scrolling panels, clipping, overlap, touch targets, line length, unused
   width and keyboard focus, runs optional axe-core and visual diffs, and labels the zoom method.
-  Playwright is resolved from the project and not bundled. Advisory by default.
+  Playwright is resolved from the project, `CRAFTSMAN_PLAYWRIGHT_DIR` or
+  `~/.cache/craftsman-responsive-tools`, and not bundled. Advisory by default.
 - `ui-designer` runs the harness smoke suite for layout changes; `reviewer` flags a layout
   diff without a responsive report as a MEDIUM, non-blocking finding.
 - `craftsman-testbed/privacy_scan.py` checks tracked files and export output for home paths,
