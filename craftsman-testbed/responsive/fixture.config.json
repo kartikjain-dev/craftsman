@@ -45,5 +45,36 @@
       "minWidth": 3000,
       "reason": "Fixture: proves intentional exceptions are applied and reported, not dropped."
     }
-  ]
+  ],
+  "suites": {
+    "smoke": {
+      "widths": [
+        320,
+        390,
+        1920,
+        3840
+      ],
+      "themes": [
+        "light"
+      ],
+      "themeWidths": [],
+      "zooms": [
+        50,
+        100
+      ],
+      "zoomBaseWidths": [
+        1440
+      ],
+      "textScales": [],
+      "textScaleWidths": [],
+      "landscapeWidths": [],
+      "axeWidths": [],
+      "keyboardWidths": [
+        1280
+      ],
+      "stateWidths": [
+        390
+      ]
+    }
+  }
 }
