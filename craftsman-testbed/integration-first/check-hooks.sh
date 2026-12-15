@@ -17,7 +17,15 @@ ROUTER="$HOOKS/userpromptsubmit-task-router"
 GUARD_PY="${CRAFTSMAN_GUARD_PY_UNDER_TEST:-$HOOKS/../scripts/dependency_guard.py}"
 PASS=0; FAIL=0
 ok()   { echo "PASS: $*"; PASS=$((PASS+1)); }
-fail() { echo "FAIL: $*"; FAIL=$((FAIL+1)); }
+fail() {
+  echo "FAIL: $*"
+  FAIL=$((FAIL+1))
+  # A mutation run only needs the first failure in its expected check family.
+  if [[ -n "${CRAFTSMAN_EXPECTED_FAILURE_PATTERN:-}" &&
+        "$*" =~ $CRAFTSMAN_EXPECTED_FAILURE_PATTERN ]]; then
+    exit 1
+  fi
+}
 
 PY=""
 for p in python3 python; do

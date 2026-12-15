@@ -28,9 +28,9 @@ mutant() {
 # expect_caught <name> <dir> <family substring> — the family's checks must fail
 expect_caught() {
   local out fails
-  out="$(CRAFTSMAN_GUARD_UNDER_TEST="$2/hooks/pretooluse-dependency-guard" CRAFTSMAN_GUARD_PY_UNDER_TEST="$2/scripts/dependency_guard.py" bash "$HERE/check-hooks.sh" 2>&1)"
+  out="$(CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$3" CRAFTSMAN_GUARD_UNDER_TEST="$2/hooks/pretooluse-dependency-guard" CRAFTSMAN_GUARD_PY_UNDER_TEST="$2/scripts/dependency_guard.py" bash "$HERE/check-hooks.sh" 2>&1)"
   fails="$(printf '%s\n' "$out" | grep -cE '^FAIL:.*('"$3"')')"
-  if [ "$fails" -gt 0 ]; then ok "$1 is caught: $fails '$3' checks fail ($(printf '%s\n' "$out" | grep -c '^FAIL:') total)"; else fail "$1 is NOT caught by any '$3' check"; fi
+  if [ "$fails" -gt 0 ]; then ok "$1 is caught by a '$3' check"; else fail "$1 is NOT caught by any '$3' check"; fi
 }
 
 edit='import sys,re
