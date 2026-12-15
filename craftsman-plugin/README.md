@@ -13,7 +13,7 @@
 
 A Claude Code plugin that makes engineering discipline the default: the smallest correct change,
 no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, fifteen
-skills, nine slash commands, and a cross-platform hook system. Agents run on Claude by default,
+skills, ten slash commands, and a cross-platform hook system. Agents run on Claude by default,
 with opt-in Fable, other providers behind a gateway, or an export to Codex CLI (see *Models and providers*).
 
 ## Why craftsman
@@ -64,6 +64,7 @@ craftsman-plugin/
 │   ├── review.md                 /craftsman:review — direct reviewer routing
 │   ├── security.md               /craftsman:security — direct security audit routing
 │   ├── state-machines.md         /craftsman:state-machines — map and audit implicit state machines
+│   ├── launch.md               /craftsman:launch — open-source readiness and adoption
 │   └── models.md                 /craftsman:models — model profiles, providers, Codex export
 ├── scripts/
 │   ├── craftsman-models          Applies a model profile to the agents
@@ -146,7 +147,7 @@ Or from inside a session: `/plugin marketplace add kartikjain-dev/craftsman` the
 `/plugin install craftsman@craftsman`.
 
 Restart Claude Code (or start a new session) after installing. Verify with `claude plugin list`
-and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 15 skill files + 9 command files = 24 under the skills heading, and 4 hook events
+and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 15 skill files + 10 command files = 25 under the skills heading, and 4 hook events
 (SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (roughly 1.2k tokens per session); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
 
 ### Option C — install from a local marketplace checkout
@@ -174,6 +175,10 @@ metadata** (tools, model, description), which disables the component in ways tha
 notice.
 
 ## Commands reference
+
+### `/craftsman:launch [audit|website|seo|competitors|distribute|evidence|growth|status]`
+
+Read-only launch assessment by default. Uses the open-source-launch skill and a local presence-only inventory helper. External actions require scoped approval. In Codex, invoke the exported skill directly; slash commands are not exported.
 
 ### `/craftsman:init`
 
@@ -464,7 +469,7 @@ plugin) and fires only when a real signal matches, so quiet turns stay quiet.
 
 | Hook (event) | Fires when | Nudges toward |
 |---|---|---|
-| `userpromptsubmit-task-router` (UserPromptSubmit) | Your prompt matches a task shape (bug, feature, refactor, security, release, CI, testing, docs, version-control) | The matching agent + skill for that shape; at most one primary nudge per prompt |
+| `userpromptsubmit-task-router` (UserPromptSubmit) | Your prompt matches a task shape (bug, feature, refactor, security, release, CI, testing, docs, launch, version-control) | The matching agent + skill for that shape; at most one primary nudge per prompt |
 | `pretooluse-git-guard` (PreToolUse: Bash) | A `git commit`/`push`/`tag` or `gh pr` command is about to run | `commit-craft` conventions |
 | `pretooluse-edit-guard` (PreToolUse: Edit/Write/MultiEdit) | Editing a special file — `KNOWN_ISSUES.md`, a test file, or a CI workflow; or an edit that writes a status value, status constraint, lifecycle enum or busy flag (first one per session) | `logging-tradeoffs` / tester discipline / cicd-debugger / `implicit-state-machines`. Also drops the session markers the Stop hook reads |
 | `pretooluse-skill-state-audit` (PreToolUse: Skill) | `implicit-state-machines` is requested | Records a start event silently |

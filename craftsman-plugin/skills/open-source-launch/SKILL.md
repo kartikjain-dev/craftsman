@@ -18,6 +18,10 @@ Keep account identifiers, private product names, unpublished plans, campaign lis
 - Reuse github-repo-scout to identify comparable public projects and learn from their onboarding. Check current official sources and community rules; do not copy branding or claims.
 - Produce a prioritized gap table with evidence, impact, effort, dependencies and owner actions. Reuse an existing site or documentation stack before introducing a new one.
 
+### Local inventory helper
+
+Run `python3 <skill base directory>/scripts/audit.py .` from the intended repository (or use an available Python executable). This standard-library helper performs only fixed-path presence checks, does not read file contents, run repository code, write files or contact a network. It reports `observed`, `missing` or `unknown`; observed means presence, not quality or readiness. Review content and public metadata separately. If Python is unavailable, perform equivalent read-only checks and mark unverified fields unknown. Do not send the report to an external service without authorization.
+
 ## 2. Make the project usable
 
 - Improve the README with a clear problem, audience, supported platforms, exact installation, a short reproducible example, documentation, license and contribution links. Prefer outcome-led descriptions over keyword stuffing.
@@ -49,6 +53,10 @@ Keep account identifiers, private product names, unpublished plans, campaign lis
 ## 6. Measure and iterate
 
 Report a baseline and repeatable measurement plan: genuine stars, forks, external contributions, issue quality, referral traffic and installs only if available and appropriately collected. Use existing aggregate analytics where authorized; distinguish targets from forecasts. Schedule monitoring only on explicit request. Prioritize onboarding problems and actual user feedback over vanity metrics.
+
+## Structured report
+
+Use one row per finding with: check ID, priority (P0/P1/P2 or unassigned), status (observed/missing/unknown/not applicable), evidence and observation date, impact, recommended action, effort estimate if justified, and owner approval needed. For a local helper result, preserve its original presence-only scope; distinguish later verified runtime and public observations. Unknown is not failure or zero. Do not collapse the report into an unsupported numerical readiness score.
 
 ## Required closeout
 
