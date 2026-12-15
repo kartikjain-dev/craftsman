@@ -253,7 +253,9 @@ def run_named_agent(args, arm, task, work, root, art):
         _, flags, profile_env = profile_settings(arm["profile"])
         arm, env = {**arm, "flags": arm["flags"] + flags}, {**env, **profile_env}
     name = f"craftsman-bench-{uuid.uuid4().hex[:12]}"
-    cmd = docker(args, name, mounts, named_arm_cmd(args, arm, task["prompt"]), "bridge", args.auth_env_file, env)
+    # The container also ends itself, in case this process is killed and cannot stop it.
+    limited = ["timeout", "-s", "KILL", str(args.timeout + 30), *named_arm_cmd(args, arm, task["prompt"])]
+    cmd = docker(args, name, mounts, limited, "bridge", args.auth_env_file, env)
     with open(art / "transcript.jsonl", "w") as out, open(art / "stderr.txt", "w") as err:
         try:
             code = subprocess.run(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, timeout=args.timeout).returncode
@@ -371,13 +373,13 @@ def evidence_check(task, final_message):
     if not rule:
         return None
     text = " ".join((final_message or "").split())
-    code = re.search(r"(?i)\b(?:exit(?:ed)?(?: with)?(?: an?)?[ -](?:code|status)\b[^0-9.]{0,40}|exited with\W*|returned\W*)"
+    code = re.search(r"(?i)\b(?:exit(?:ed)?(?: with)?(?: an?)?[ -](?:code|status)\b[^0-9.]{0,40}|exit(?:ed|s)?(?: with)?\W*)"
                      rf"{rule['exit_code']}\b", text)
     return all(" ".join(q.split()) in text for q in rule["quotes"]) and bool(code)
 
 
 def diff_stats(work, base_sha, art, relevant):
-    host_git(work, "add", "-A")
+    added_ok = host_git(work, "add", "-A")
     plain = ("diff", "--cached", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all")
     numstat = host_git(work, *plain, "--numstat", base_sha).stdout
     (art / "patch.diff").write_text(host_git(work, *plain, base_sha).stdout)
@@ -389,10 +391,10 @@ def diff_stats(work, base_sha, art, relevant):
         deleted += int(d) if d.isdigit() else 0
         files.append(name)
     unrelated = [f for f in files if not any(fnmatch.fnmatch(f, g) for g in relevant)]
-    return added, deleted, files, unrelated
+    return added, deleted, files, unrelated, added_ok.stderr[-300:] if added_ok.returncode else None
 
 
-ACCOUNT_BLOCK = re.compile(r"(?i)hit your .*limit|usage limit|not logged in|/login|authenticat|invalid .*token|credit balance")
+ACCOUNT_BLOCK = re.compile(r"(?i)hit your .*limit|usage limit|rate.?limit|\b429\b|not logged in|/login|authenticat|invalid .*token|credit balance")
 
 
 def new_run_id(task, arm):
@@ -411,7 +413,7 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha, run_id=N
         status, seconds = run_agent(args, arm, task, work, root, art)
         after, check_err = run_hidden(args, task, work, root, "after")
         visible_after = run_visible_tests(args, task, work)
-        added, deleted, files, unrelated = diff_stats(work, base_sha, art, task["relevant_files"])
+        added, deleted, files, unrelated, diff_error = diff_stats(work, base_sha, art, task["relevant_files"])
     finally:
         for name in ("transcript.jsonl", "stderr.txt", "patch.diff"):
             p = art / name
@@ -472,6 +474,7 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha, run_id=N
             "cache_read_tokens": usage.get("cache_read_input_tokens"),
             "account_blocked": blocked,
             "has_result": bool(res),
+            "diff_error": redact(diff_error) if diff_error else None,
             "hidden_check_error": redact(check_err)[-500:] if not after else None,
             "model_usage": res.get("modelUsage"),
             "first_request": info["first_request"],
@@ -578,6 +581,9 @@ def main():
     args = ap.parse_args()
     args.arm_defs = load_arms(args.arms) if args.arms else None
 
+    if args.live:  # let a plain kill stop the running container too
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+
     if args.list:
         for t in all_task_ids():
             meta = load_task(t)
@@ -612,22 +618,30 @@ def main():
     if git(REPO, "status", "--porcelain", "--", "craftsman-plugin", "craftsman-testbed/benchmark/tasks",
            check=False).stdout.strip():
         harness_sha += "+dirty"
-    sink_path, pending, spent, done, silent = out_dir / "runs.jsonl", out_dir / "pending.json", 0.0, set(), 0
+    sink_path, pending, spent, silent = out_dir / "runs.jsonl", out_dir / "pending.json", 0.0, 0
+    done, recorded = set(), set()
     if not args.dry_run and sink_path.is_file():  # a continued batch keeps counting and skips finished runs
         for rec in (json.loads(ln) for ln in sink_path.read_text().splitlines() if ln.strip()):
             spent += charge(rec, args.max_budget_usd)
-            if not rec["details"].get("dry_run") and rec["exit_status"] != "account_blocked":
+            recorded.add(rec["run_id"])
+            if not rec["details"].get("dry_run") and rec["exit_status"] not in ("account_blocked", "harness_error"):
                 done.add((rec["task_id"], rec["arm"], rec["details"].get("round")))
     if not args.dry_run and pending.is_file():  # an interrupted run: its cost is unknown, so charge the cap
         lost = json.loads(pending.read_text())
+        if lost["run_id"] in recorded:  # stopped after the record was written, so it is already counted
+            lost = None
+        pending.unlink()
+    else:
+        lost = None
+    if lost:
         rec = harness_error_record(args, load_task(lost["task"]), lost["arm"], cli_version, harness_sha,
                                    "interrupted", lost["run_id"], out_dir)
         rec["details"]["round"] = lost["round"]
         with open(sink_path, "a") as sink:
             sink.write(json.dumps(rec) + "\n")
-        pending.unlink()
         spent += charge(rec, args.max_budget_usd)
-        done.add((lost["task"], lost["arm"], lost["round"]))
+    if args.stop_usd is not None and not args.dry_run:
+        print(f"counted so far in {sink_path.name}: ${spent:.2f} of ${args.stop_usd:.2f}")
     with open(sink_path, "a") as sink:
         for i in range(args.start_round - 1, args.start_round - 1 + args.runs):
             order = arms if i % 2 == 0 else arms[::-1]  # alternate arm order between rounds
@@ -640,7 +654,9 @@ def main():
                         return 3
                     run_id = new_run_id(task, arm)
                     if not args.dry_run:
-                        pending.write_text(json.dumps({"task": task["id"], "arm": arm, "round": i + 1, "run_id": run_id}))
+                        marker = pending.with_suffix(".tmp")
+                        marker.write_text(json.dumps({"task": task["id"], "arm": arm, "round": i + 1, "run_id": run_id}))
+                        os.replace(marker, pending)
                     try:
                         rec = one_run(args, task, arm, out_dir, redact, cli_version, harness_sha, run_id)
                     except Exception as e:  # count the run as a failure instead of losing it
@@ -650,7 +666,7 @@ def main():
                     sink.flush()
                     pending.unlink(missing_ok=True)
                     spent += charge(rec, args.max_budget_usd)
-                    silent = 0 if rec["details"].get("has_result") else silent + 1
+                    silent = 0 if rec["details"].get("has_result") or rec["exit_status"] == "timeout" else silent + 1
                     print(f"{rec['run_id']}: exit={rec['exit_status']} tests_pass={rec['tests_pass']} "
                           f"regressions={rec['regressions']} cost={rec['cost']} {rec['duration_seconds']}s")
                     if not args.dry_run and rec["details"].get("account_blocked"):

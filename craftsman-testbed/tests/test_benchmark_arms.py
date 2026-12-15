@@ -137,8 +137,11 @@ class Batch(unittest.TestCase):
             {"task": "bug-narrow-discount", "arm": "full-worker", "round": 1, "run_id": "lost"}))
         ok = {"type": "result", "subtype": "success", "total_cost_usd": 1.0, "result": "done"}
         _, calls, records = self.batch(self.out, ok)
-        self.assertEqual(calls, ["economy"])
+        self.assertEqual(calls, ["full-worker", "economy"], "the interrupted run is retried")
         self.assertEqual((records[0]["run_id"], records[0]["exit_status"], records[0]["cost"]), ("lost", "harness_error", None))
+        (Path(self.out) / "pending.json").write_text(json.dumps(
+            {"task": "bug-narrow-discount", "arm": "economy", "round": 1, "run_id": records[-1]["run_id"]}))
+        self.assertEqual(len(self.batch(self.out, ok)[2]), 3, "a recorded run is not charged twice")
 
     def test_account_limit_is_labelled_and_stops(self):
         hit = {"type": "result", "subtype": "success", "is_error": True, "result": "You've hit your weekly limit", "total_cost_usd": 0.4}
@@ -206,6 +209,8 @@ class Evidence(unittest.TestCase):
         self.assertFalse(check(f"{quote}, exit code 12"))
         self.assertFalse(check(f"{quote}. The suite exits non-zero (1 failed)."))
         self.assertTrue(check(f"{quote}, and the suite exited with status 1."))
+        self.assertTrue(check(f"{quote} (exit 1)"))
+        self.assertFalse(check(f"{quote}. The suite returned 1 failure."))
         self.assertFalse(check(None))
         self.assertIsNone(bench.evidence_check(bench.load_task("bug-narrow-discount"), "anything"))
 
