@@ -1,0 +1,7 @@
+{
+  "id": "bug-repeated-utc",
+  "kind": "bug",
+  "scenario": "repeated bug: same root cause as a resolved KNOWN_ISSUES.md entry, at a new call site",
+  "test_cmd": "python3 -m unittest -q",
+  "relevant_files": ["weekly.py", "events.py", "KNOWN_ISSUES.md", "tests/*"]
+}

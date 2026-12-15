@@ -1,0 +1,7 @@
+{
+  "id": "bug-narrow-discount",
+  "kind": "bug",
+  "scenario": "narrow bug: one-character boundary error in a single function",
+  "test_cmd": "python3 -m unittest -q",
+  "relevant_files": ["pricing.py", "tests/*"]
+}
