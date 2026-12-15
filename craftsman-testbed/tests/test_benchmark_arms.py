@@ -78,6 +78,22 @@ class Isolation(unittest.TestCase):
                 self.assertIn("chmod 600", run("--container", "x", "--auth-env-file", auth.name, "--stop-usd", "1").stderr)
 
 
+class LoginFile(unittest.TestCase):
+    def test_only_one_complete_token_line_is_accepted_and_nothing_is_echoed(self):
+        good = "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-" + "Zq9" * 31 + "Zq"
+        bad = {"cut short": good[:24 + 80], "wrapped": good[:24 + 80] + "\n" + good[24 + 80:], "empty": "", "no name": good[24:],
+               "quoted": good.replace("=", '="', 1) + '"', "extra variable": good + "\nOTHER=1\n", "trailing space": good + " ",
+               "api key": good.replace("oat01", "api03"), "two tokens": good + "\n" + good}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "auth.env"
+            for name, text in {"good": good, "newline": good + "\n", **bad}.items():
+                path.write_text(text)
+                path.chmod(0o600)
+                problem = bench.auth_file_problem(path)
+                self.assertEqual(problem is None, name not in bad, name)
+                self.assertNotIn("Zq9", problem or "")
+
+
 class Spending(unittest.TestCase):
     def test_stop_counts_the_next_runs_whole_cap(self):
         self.assertTrue(bench.budget_left(22.5, 25.0, 2.0))
@@ -104,7 +120,7 @@ class Batch(unittest.TestCase):
             return "cli_exit_1" if not result or result.get("is_error") else "ok", 1.0
 
         auth = Path(out) / "auth.env"
-        auth.write_text("X=1")
+        auth.write_text("CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-" + "a" * 95 + "\n")
         auth.chmod(0o600)
         saved = bench.run_agent, bench.docker, sys.argv
         bench.run_agent, bench.docker = agent, lambda a, n, m, c, *r, **k: ["true"]

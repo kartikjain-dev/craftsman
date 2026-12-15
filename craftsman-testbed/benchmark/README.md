@@ -119,7 +119,8 @@ python3 run_bench.py --live --arms arms/stage1.json --container craftsman-bench 
 ```
 
 - The login file holds one line, `CLAUDE_CODE_OAUTH_TOKEN=...` (create it with `claude setup-token`).
-  Keep it outside the repository with mode 600. The runner passes the path to Docker and never reads it.
+  That command can wrap the token over two lines; join them. Keep the file outside the repository
+  with mode 600. The runner checks the format, never prints it, and passes the path to Docker.
 - Only the agent's container gets network access and the login. The agent can read that token, so
   use a token you can revoke and run only these fixtures. Tests and hidden checks run in separate
   containers with no network and no login.

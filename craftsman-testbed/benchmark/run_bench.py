@@ -97,6 +97,17 @@ def profile_settings(profile_id):
     return profile, flags, {"BASH_MAX_OUTPUT_LENGTH": str(profile["output_compression"]["max_result_chars"])}
 
 
+def auth_file_problem(path):
+    """Why the login file cannot be used, or None. Never returns or prints any of its content."""
+    path = pathlib.Path(path).resolve()
+    if not path.is_file() or REPO in path.parents or (os.name == "posix" and path.stat().st_mode & 0o077):
+        return "must exist, sit outside this repo and be readable only by you (chmod 600)"
+    if not re.fullmatch(rb"CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{90,200}\n?", path.read_bytes()):
+        return ("must hold exactly one CLAUDE_CODE_OAUTH_TOKEN= line with a complete token; `claude setup-token` can "
+                "wrap the token over two lines, so a copied value may be cut short")
+    return None
+
+
 def build_plugin(arm, target):
     """Copies the plugin for one arm. A profile keeps only its skills, and every guard hook."""
     shutil.copytree(PLUGIN_DIR, target, ignore=shutil.ignore_patterns("__pycache__"))
@@ -563,7 +574,7 @@ def main():
     ap.add_argument("--arm", default="both", help="one arm name, or both (default)")
     ap.add_argument("--arms", help="JSON file with two named arms, for example arms/stage1.json")
     ap.add_argument("--container", help="image for the agent, tests and checks; required for live named arms")
-    ap.add_argument("--auth-env-file", help="file outside the repo holding CLAUDE_CODE_OAUTH_TOKEN=...; never read here")
+    ap.add_argument("--auth-env-file", help="file outside the repo holding CLAUDE_CODE_OAUTH_TOKEN=...; only its format is checked")
     ap.add_argument("--stop-usd", type=float, help="total stop: no run starts if its cap could pass this")
     ap.add_argument("--start-round", type=int, default=1, help="first round number, to continue a pilot")
     ap.add_argument("--runs", type=int, default=1, help="runs per task per arm (protocol pilot: >= 5)")
@@ -602,9 +613,9 @@ def main():
     if args.live and args.arm_defs:
         if not args.container or not args.auth_env_file or args.stop_usd is None:
             ap.error("live named arms need --container, --auth-env-file and --stop-usd")
-        auth = pathlib.Path(args.auth_env_file).resolve()
-        if not auth.is_file() or REPO in auth.parents or auth.stat().st_mode & 0o077:
-            ap.error("--auth-env-file: must exist, sit outside this repo and be readable only by you (chmod 600)")
+        problem = auth_file_problem(args.auth_env_file)
+        if problem:
+            ap.error(f"--auth-env-file: {problem}")
     tasks = [load_task(t) for t in (args.task or all_task_ids())]
     arms = list(names) if args.arm == "both" else [args.arm]
     out_dir = pathlib.Path(args.out)
