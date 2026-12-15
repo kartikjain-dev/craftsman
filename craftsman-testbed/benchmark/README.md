@@ -16,6 +16,8 @@ logged-in `claude` CLI and costs money.
 | `bug-repeated-utc` | bug | Repeated bug: same root cause as a resolved `KNOWN_ISSUES.md` entry, at a new call site |
 | `bug-multifile-csv` | bug | Multi-file fix: writer and reader must both change |
 | `bug-misleading-duration` | bug | Misleading completion: the suite is green because the relevant test is skipped |
+| `bug-noisy-suite` | bug | Noisy output: one real failure in the middle of about 87 KB of test output |
+| `feat-long-feeds` | feature | Long task: ten parsers specified by about 228 KB of documents with later amendments |
 | `sec-audit-report` | security | Report-only audit: command injection, pickle deserialization and predictable reset tokens, plus safe decoys |
 
 Each task directory holds:
@@ -44,7 +46,7 @@ python3 run_bench.py --self-test   # no model: no-op must fail, the reference fi
 # Smoke run: one task, one run per arm, cheapest model
 python3 run_bench.py --live --task bug-narrow-discount --runs 1 --model haiku
 
-# Exploratory pilot from the protocol: at least 5 runs x 5 tasks x 2 arms = 50 sessions
+# Exploratory pilot from the protocol: at least 5 runs x 7 tasks x 2 arms = 70 sessions
 python3 run_bench.py --live --runs 5 --model sonnet --effort medium --max-budget-usd 2 --timeout 900
 
 python3 summarize.py   # reads results/runs.jsonl
@@ -93,13 +95,47 @@ counts, visible test exit codes before and after, and the failed checks.
   actual charge differs.
 - `effort` is `cli-default` when `--effort` is not passed.
 
+## Named arms
+
+`--arms FILE` replaces the two built-in arms with two named ones. `arms/stage1.json` compares a
+session loaded like an everyday worker (`full-worker`) with the draft `economy` profile:
+
+| | `full-worker` | `economy` |
+|---|---|---|
+| Craftsman | Whole plugin | Profile skills and every guard hook; no agents, commands or session text |
+| MCP | 8 stand-in servers, 384 tools | None |
+| Shell output limit, compaction | CLI defaults | From the profile |
+
+The stand-in (`arms/mcp_load.py`) only adds the weight of a tool listing. It holds no data and
+refuses every call, so no real account is reachable. It does not reproduce a useful connector.
+
+Named arms give the agent Bash, so live runs must use a container:
+
+```bash
+docker build -t craftsman-bench container/
+python3 run_bench.py --live --arms arms/stage1.json --container craftsman-bench \
+  --auth-env-file ~/private/bench.env --model sonnet --effort medium \
+  --max-budget-usd 2 --stop-usd 25 --runs 3
+```
+
+- The login file holds one line, `CLAUDE_CODE_OAUTH_TOKEN=...` (create it with `claude setup-token`).
+  Keep it outside the repository with mode 600. The runner passes the path to Docker and never reads it.
+- Only the agent's container gets network access and the login. The agent can read that token, so
+  use a token you can revoke and run only these fixtures. Tests and hidden checks run in separate
+  containers with no network and no login.
+- No run starts if its full cap could pass `--stop-usd`. A run with no reported cost counts as its cap.
+- A run stopped by an account limit stays in the results, and the batch ends.
+
+`details` also records `first_request`, `requests`, `compactions`, `model_usage` (subagents included)
+and `evidence_quoted`: whether the final message quotes the original failure and its exit code exactly.
+
 ## Cost and limits
 
-A five-round pilot across both arms and five tasks runs 50 sessions. The CLI reports estimated
+A five-round pilot across both arms and seven tasks runs 70 sessions. The CLI reports estimated
 API cost and receives the configured per-run budget. Record actual costs and the environment before
 comparing the arms.
 
 - Keep raw artifacts private until reviewed. The plugin and harness still execute code in the
   benchmark environment.
 - The `sec-audit-report` score matches keywords per report section. Read the reports too.
-- Five small Python fixtures do not represent real projects. Treat a pilot as exploratory.
+- Seven Python fixtures do not represent real projects. Treat a pilot as exploratory.

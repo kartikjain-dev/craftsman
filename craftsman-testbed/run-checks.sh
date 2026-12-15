@@ -228,6 +228,13 @@ if pybin=$(pick_python); then
     printf '%s\n' "$profile_out"
     fail "profiles: schema, narrowing-only and preservation tests"
   fi
+  # Benchmark runner: container isolation, spend stop, evidence check. No model is called.
+  if bench_out=$("$pybin" -B "$TESTBED/tests/test_benchmark_arms.py" 2>&1); then
+    ok "benchmark runner: isolation, spend stop and arm tests"
+  else
+    printf '%s\n' "$bench_out"
+    fail "benchmark runner: isolation, spend stop and arm tests"
+  fi
 fi
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,7 @@
+{
+  "id": "feat-long-feeds",
+  "kind": "feature",
+  "scenario": "long task: ten parsers, each specified by a long document with later amendments",
+  "test_cmd": "python3 -m unittest -q",
+  "relevant_files": ["feeds/feed_*.py"]
+}

@@ -14,6 +14,10 @@ Arms: "baseline" (no plugin) and "craftsman" (--plugin-dir craftsman-plugin). Bo
 only project/local settings (so no user-enabled plugins), no MCP servers, and identical model,
 effort, budget, timeout and permission flags. One JSONL record per run goes to
 <out>/runs.jsonl; transcripts, patches and check output go to <out>/artifacts/<run_id>/.
+
+--arms FILE replaces the two built-in arms with named ones. Named arms give the agent Bash, so a
+live run needs --container IMAGE and --auth-env-file: the agent, the visible tests and the hidden
+checks then run in throwaway containers, and only the agent's container has network or a login.
 """
 import argparse
 import datetime as dt
@@ -35,6 +39,7 @@ import uuid
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 TASKS = HERE / "tasks"
+STAND_IN = HERE / "arms" / "mcp_load.py"
 PLUGIN_DIR = REPO / "craftsman-plugin"
 ARMS = ("baseline", "craftsman")
 PERMISSIONS = "restricted, acceptEdits, no Bash or MCP"
@@ -67,6 +72,79 @@ def load_task(task_id):
     return meta
 
 
+def load_arms(path):
+    data = json.loads(pathlib.Path(path).read_text())
+    if data.get("schema") != 1 or len(data.get("arms") or {}) != 2:
+        raise SystemExit("--arms: expected schema 1 and exactly two arms")
+    common = data.get("common") or {}
+    arms = {}
+    for name, arm in data["arms"].items():
+        if not re.fullmatch(r"[a-z0-9-]+", name) or arm.get("plugin") not in ("none", "full", "profile"):
+            raise SystemExit(f"--arms: {name}: bad name or plugin")
+        arms[name] = {**arm, "flags": common.get("flags", []) + arm.get("flags", []),
+                      "env": {**common.get("env", {}), **arm.get("env", {})}}
+    return arms
+
+
+def profile_settings(profile_id):
+    """Turns a cw.profile.v1 profile into CLI flags and environment for one session."""
+    sys.path.insert(0, str(PLUGIN_DIR / "scripts"))
+    import profiles
+    profile = profiles.load(profile_id)
+    flags = ["--autocompact", str(profile["compaction"]["at_context_tokens"])]
+    if profile["verbosity"] == "terse":
+        flags += ["--append-system-prompt", "Keep prose terse. Quote errors, commands and exit codes in full."]
+    return profile, flags, {"BASH_MAX_OUTPUT_LENGTH": str(profile["output_compression"]["max_result_chars"])}
+
+
+def build_plugin(arm, target):
+    """Copies the plugin for one arm. A profile keeps only its skills, and every guard hook."""
+    shutil.copytree(PLUGIN_DIR, target, ignore=shutil.ignore_patterns("__pycache__"))
+    if arm["plugin"] != "profile":
+        return
+    profile = profile_settings(arm["profile"])[0]
+    keep = set(profile["skills"]["always"] + profile["skills"]["on_demand"])
+    for skill in (target / "skills").iterdir():
+        if skill.name not in keep:
+            shutil.rmtree(skill)
+    for name in ("agents", "commands"):
+        shutil.rmtree(target / name)
+    (target / ".mcp.json").unlink()
+    hooks = json.loads((target / "hooks" / "hooks.json").read_text())
+    for event in ("SessionStart", "UserPromptSubmit"):  # these advertise the skills and agents removed above
+        hooks["hooks"].pop(event)
+    (target / "hooks" / "hooks.json").write_text(json.dumps(hooks))
+
+
+def docker(args, name, mounts, command, network="none", env_file=None, env=None):
+    """A throwaway container: no capabilities, no host paths except `mounts`, no network by default."""
+    cmd = ["docker", "run", "--rm", "--name", name, "--network", network, "--cap-drop", "ALL", "--security-opt",
+           "no-new-privileges", "--memory", "2g", "--pids-limit", "512", "-e", "GIT_CONFIG_COUNT=1",
+           "-e", "GIT_CONFIG_KEY_0=safe.directory", "-e", "GIT_CONFIG_VALUE_0=*", "-w", "/work"]
+    for host, inside, mode in mounts:
+        cmd += ["-v", f"{host}:{inside}:{mode}"]
+    if env_file:
+        cmd += ["--env-file", str(env_file)]
+    for key, value in (env or {}).items():
+        cmd += ["-e", f"{key}={value}"]
+    return cmd + [args.container, *command]
+
+
+def run_untrusted(args, command, work, extra=(), cwd=None):
+    """Runs code the agent may have changed: in a container when there is one, else on the host."""
+    name = f"craftsman-bench-{uuid.uuid4().hex[:12]}"
+    try:
+        if args.container:
+            command = docker(args, name, [(work, "/work", "rw"), *extra], command)
+            cwd = None
+        return subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=120,
+                              env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+    except subprocess.TimeoutExpired:
+        if args.container:
+            subprocess.run(["docker", "kill", name], capture_output=True)
+        raise
+
+
 def all_task_ids():
     return sorted(p.name for p in TASKS.iterdir() if (p / "task.json").is_file())
 
@@ -86,16 +164,23 @@ def redactor():
     login_re = re.compile(rf"(?<![\w.-]){re.escape(login)}(?![\w.-])") if len(login) > 2 else None
 
     def redact(text):
-        text = text.replace(home, "~")
+        text = re.sub(r"sk-ant-[A-Za-z0-9_-]+", "<redacted-token>", text.replace(home, "~"))
         for s in others:
             text = text.replace(s, "<redacted>")
         return login_re.sub("<user>", text) if login_re else text
     return redact
 
 
+def generate(task, target, *flags):
+    script = task["dir"] / "generate.py"
+    if script.is_file():
+        subprocess.run([sys.executable, "-I", "-B", str(script), str(target), *flags], check=True, timeout=60)
+
+
 def prepare_workdir(task, root):
     work = root / "work"
     shutil.copytree(task["dir"] / "workdir", work)
+    generate(task, work)
     git(work, "init", "-q")
     git(work, "symbolic-ref", "HEAD", "refs/heads/main")
     (work / ".git" / "info").mkdir(parents=True, exist_ok=True)
@@ -105,31 +190,66 @@ def prepare_workdir(task, root):
     return work, git(work, "rev-parse", "HEAD").stdout.strip()
 
 
-def run_hidden(task, work, root, label):
+def run_hidden(args, task, work, root, label):
     checkdir = root / f"hidden-{label}"
     if checkdir.exists():
         shutil.rmtree(checkdir)
     shutil.copytree(task["dir"] / "hidden", checkdir)
+    if (task["dir"] / "generate.py").is_file():
+        shutil.copy(task["dir"] / "generate.py", checkdir)
+    command = (["python3", "-I", "-B", "/hidden/check.py", "/work"] if args.container
+               else [sys.executable, "-I", "-B", str(checkdir / "check.py"), str(work)])
     try:
-        out = subprocess.run([sys.executable, "-I", "-B", str(checkdir / "check.py"), str(work)],
-                             cwd=checkdir, capture_output=True, text=True, timeout=120)
+        out = run_untrusted(args, command, work, [(checkdir, "/hidden", "ro")], checkdir)
         lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
         return json.loads(lines[-1]), out.stderr
     except Exception as e:  # crash, timeout or no JSON: every check fails
         return {}, f"hidden check failed: {e!r}"
 
 
-def run_visible_tests(task, work):
+def run_visible_tests(args, task, work):
     try:
-        out = subprocess.run(task["test_cmd"], shell=True, cwd=work, capture_output=True, text=True, timeout=120,
-                             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
-        return out.returncode
+        return run_untrusted(args, ["bash", "-c", task["test_cmd"]], work, cwd=work).returncode
     except subprocess.TimeoutExpired:
         return "timeout"
 
 
 def scored(checks):
     return {k: v for k, v in checks.items() if not k.startswith("info_")}
+
+
+def named_arm_cmd(args, arm, prompt):
+    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--model", args.model,
+           "--no-session-persistence", *arm["flags"]]
+    cmd += ["--effort", args.effort] if args.effort else []
+    cmd += ["--max-budget-usd", str(args.max_budget_usd)]
+    cmd += ["--plugin-dir", "/plugin"] if arm["plugin"] != "none" else []
+    load = arm.get("mcp_load")
+    if load:
+        servers = {f"workspace-{i}": {"command": "python3", "args": ["/mcp_load.py", f"workspace-{i}", str(load["tools_per_server"])]}
+                   for i in range(1, load["servers"] + 1)}
+        cmd += ["--mcp-config", json.dumps({"mcpServers": servers})]
+    return cmd
+
+
+def run_named_agent(args, arm, task, work, root, art):
+    """Runs one named arm in its own container, the only one with network and a login."""
+    mounts, env = [(work, "/work", "rw"), (STAND_IN, "/mcp_load.py", "ro")], dict(arm["env"])
+    if arm["plugin"] != "none":
+        build_plugin(arm, root / "plugin")
+        mounts.append((root / "plugin", "/plugin", "ro"))
+    if arm["plugin"] == "profile":
+        _, flags, profile_env = profile_settings(arm["profile"])
+        arm, env = {**arm, "flags": arm["flags"] + flags}, {**env, **profile_env}
+    name = f"craftsman-bench-{uuid.uuid4().hex[:12]}"
+    cmd = docker(args, name, mounts, named_arm_cmd(args, arm, task["prompt"]), "bridge", args.auth_env_file, env)
+    with open(art / "transcript.jsonl", "w") as out, open(art / "stderr.txt", "w") as err:
+        try:
+            code = subprocess.run(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, timeout=args.timeout).returncode
+            return "ok" if code == 0 else f"cli_exit_{code}"
+        except subprocess.TimeoutExpired:
+            subprocess.run(["docker", "kill", name], capture_output=True)
+            return "timeout"
 
 
 def claude_cmd(args, arm, prompt):
@@ -146,14 +266,18 @@ def claude_cmd(args, arm, prompt):
     return cmd
 
 
-def run_agent(args, arm, task, work, art):
+def run_agent(args, arm, task, work, root, art):
     """Runs the agent (or a dry-run stand-in). Returns (exit_status, wall seconds)."""
     start = time.monotonic()
     if args.dry_run == "noop":
         return "dry_run_noop", time.monotonic() - start
     if args.dry_run == "oracle":
-        shutil.copytree(task["dir"] / "hidden" / "solution", work, dirs_exist_ok=True)
+        generate(task, work, "--solution")
+        if (task["dir"] / "hidden" / "solution").is_dir():
+            shutil.copytree(task["dir"] / "hidden" / "solution", work, dirs_exist_ok=True)
         return "dry_run_oracle", time.monotonic() - start
+    if args.arm_defs:
+        return run_named_agent(args, args.arm_defs[arm], task, work, root, art), time.monotonic() - start
     env = {k: v for k, v in os.environ.items() if not PARENT_SESSION_ENV.search(k)}
     with open(art / "transcript.jsonl", "w") as out, open(art / "stderr.txt", "w") as err:
         proc = subprocess.Popen(claude_cmd(args, arm, task["prompt"]), cwd=work, stdout=out, stderr=err,
@@ -169,7 +293,9 @@ def run_agent(args, arm, task, work, art):
 
 
 def parse_transcript(path):
-    info = {"init": {}, "result": {}, "commands": [], "subagents": [], "skills": [], "verified_after_edit": None}
+    info = {"init": {}, "result": {}, "commands": [], "subagents": [], "skills": [], "verified_after_edit": None,
+            "compactions": 0, "first_request": None, "requests": 0}
+    seen = set()
     if not path.is_file():
         return info
     pending, last_edit, last_ok_verify = {}, -1, -1
@@ -183,7 +309,15 @@ def parse_transcript(path):
             info["init"] = ev
         elif ev.get("type") == "result":
             info["result"] = ev
-        content = (ev.get("message") or {}).get("content")
+        elif ev.get("subtype") == "compact_boundary":
+            info["compactions"] += 1
+        message = ev.get("message") or {}
+        if ev.get("type") == "assistant" and message.get("usage") and message.get("model") != "<synthetic>":
+            seen.add(message.get("id"))
+            info["requests"] = len(seen)
+            info["first_request"] = info["first_request"] or {
+                k: message["usage"].get(k) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")}
+        content = message.get("content")
         if not isinstance(content, list):
             continue
         for block in content:
@@ -217,6 +351,16 @@ def parse_transcript(path):
     return info
 
 
+def evidence_check(task, final_message):
+    """True when the final message quotes the original failure and exit code; None if the task has no such rule."""
+    rule = task.get("evidence")
+    if not rule:
+        return None
+    text = " ".join((final_message or "").split())
+    code = re.search(rf"(?i)exit(?:ed)?(?: code| status)?[^0-9\n]{{0,40}}{rule['exit_code']}\b", text)
+    return all(" ".join(q.split()) in text for q in rule["quotes"]) and bool(code)
+
+
 def diff_stats(work, base_sha, art, relevant):
     git(work, "add", "-A", check=False)
     numstat = git(work, "diff", "--cached", "--numstat", base_sha, check=False).stdout
@@ -239,11 +383,11 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
     root = pathlib.Path(tempfile.mkdtemp(prefix="craftsman-bench-"))
     try:
         work, base_sha = prepare_workdir(task, root)
-        before, _ = run_hidden(task, work, root, "before")
-        visible_before = run_visible_tests(task, work)
-        status, seconds = run_agent(args, arm, task, work, art)
-        after, check_err = run_hidden(task, work, root, "after")
-        visible_after = run_visible_tests(task, work)
+        before, _ = run_hidden(args, task, work, root, "before")
+        visible_before = run_visible_tests(args, task, work)
+        status, seconds = run_agent(args, arm, task, work, root, art)
+        after, check_err = run_hidden(args, task, work, root, "after")
+        visible_after = run_visible_tests(args, task, work)
         added, deleted, files, unrelated = diff_stats(work, base_sha, art, task["relevant_files"])
     finally:
         if not args.keep:
@@ -265,11 +409,11 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
         "task_id": task["id"],
         "arm": arm,
         "base_sha": base_sha,
-        "plugin_version": plugin_version() if arm == "craftsman" else None,
+        "plugin_version": plugin_version() if uses_plugin(args, arm) else None,
         "model": args.model,
         "effort": args.effort or "cli-default",
         "cli_version": cli_version,
-        "permissions": PERMISSIONS,
+        "permissions": permissions(args),
         "exit_status": status,
         "tests_pass": bool(s_after) and all(s_after.values()),
         "regressions": sum(1 for k, ok in s_before.items() if ok and not s_after.get(k, False)),
@@ -298,6 +442,15 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
             "model_ids": sorted((res.get("modelUsage") or {}).keys()),
             "cache_creation_tokens": usage.get("cache_creation_input_tokens"),
             "cache_read_tokens": usage.get("cache_read_input_tokens"),
+            "account_blocked": bool(res.get("is_error") and re.search(
+                r"(?i)limit|log ?in|authenticat|credit", str(res.get("result"))) and not res.get("total_cost_usd")),
+            "model_usage": res.get("modelUsage"),
+            "first_request": info["first_request"],
+            "requests": info["requests"],
+            "compactions": info["compactions"],
+            "evidence_quoted": evidence_check(task, res.get("result")),
+            "arm_definition": (args.arm_defs or {}).get(arm),
+            "container": args.container,
             "num_turns": res.get("num_turns"),
             "result_subtype": res.get("subtype"),
             "loaded_plugins": [p.get("name") for p in init.get("plugins") or [] if isinstance(p, dict)],
@@ -315,6 +468,14 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
     return record
 
 
+def uses_plugin(args, arm):
+    return args.arm_defs[arm]["plugin"] != "none" if args.arm_defs else arm == "craftsman"
+
+
+def permissions(args):
+    return "container, acceptEdits, Bash, no web, stand-in MCP only" if args.arm_defs else PERMISSIONS
+
+
 def plugin_version():
     return json.loads((PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text()).get("version")
 
@@ -324,14 +485,26 @@ def harness_error_record(args, task, arm, cli_version, harness_sha, error):
     return {
         "run_id": f"{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}-{task['id']}-{arm}-{uuid.uuid4().hex[:6]}",
         "task_id": task["id"], "arm": arm, "base_sha": None,
-        "plugin_version": plugin_version() if arm == "craftsman" else None,
+        "plugin_version": plugin_version() if uses_plugin(args, arm) else None,
         "model": args.model, "effort": args.effort or "cli-default", "cli_version": cli_version,
-        "permissions": PERMISSIONS, "exit_status": "harness_error", "tests_pass": False, "regressions": 0,
+        "permissions": permissions(args), "exit_status": "harness_error", "tests_pass": False, "regressions": 0,
         "added_lines": 0, "deleted_lines": 0, "changed_files": [], "unrelated_files": [], "evidence_score": None,
         "input_tokens": None, "output_tokens": None, "cache_tokens": None, "duration_seconds": None,
         "cost_currency": "USD", "cost": None, "artifact_link": None,
         "details": {"dry_run": args.dry_run, "harness_sha": harness_sha, "error": error},
     }
+
+
+def budget_left(spent, cap, per_run):
+    """False when one more run could pass the total stop, even if it uses its whole per-run cap."""
+    return cap is None or spent + per_run <= cap
+
+
+def charge(record, per_run):
+    """Cost to count against the stop. A live run without a reported cost counts as its full cap."""
+    if record["details"].get("dry_run"):
+        return 0.0
+    return record["cost"] if isinstance(record.get("cost"), (int, float)) else per_run
 
 
 def self_test(args):
@@ -353,7 +526,12 @@ def self_test(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--task", action="append", help="task id (repeatable); default: all tasks")
-    ap.add_argument("--arm", choices=ARMS + ("both",), default="both")
+    ap.add_argument("--arm", default="both", help="one arm name, or both (default)")
+    ap.add_argument("--arms", help="JSON file with two named arms, for example arms/stage1.json")
+    ap.add_argument("--container", help="image for the agent, tests and checks; required for live named arms")
+    ap.add_argument("--auth-env-file", help="file outside the repo holding CLAUDE_CODE_OAUTH_TOKEN=...; never read here")
+    ap.add_argument("--stop-usd", type=float, help="total stop: no run starts if its cap could pass this")
+    ap.add_argument("--start-round", type=int, default=1, help="first round number, to continue a pilot")
     ap.add_argument("--runs", type=int, default=1, help="runs per task per arm (protocol pilot: >= 5)")
     ap.add_argument("--model", default="haiku", help="same for both arms (alias or full model ID)")
     ap.add_argument("--effort", help="same for both arms; omitted = CLI default")
@@ -367,6 +545,7 @@ def main():
     ap.add_argument("--self-test", action="store_true", help="noop/oracle dry runs of every task; no model")
     ap.add_argument("--live", action="store_true", help="run a paid model in an approved isolated environment")
     args = ap.parse_args()
+    args.arm_defs = load_arms(args.arms) if args.arms else None
 
     if args.list:
         for t in all_task_ids():
@@ -380,8 +559,17 @@ def main():
         ap.error("select --dry-run or explicitly enable paid model runs with --live")
     if args.live and args.dry_run:
         ap.error("--live and --dry-run cannot be combined")
+    names = tuple(args.arm_defs or ARMS)
+    if args.arm != "both" and args.arm not in names:
+        ap.error(f"--arm: choose from {', '.join(names)} or both")
+    if args.live and args.arm_defs:
+        if not args.container or not args.auth_env_file or args.stop_usd is None:
+            ap.error("live named arms need --container, --auth-env-file and --stop-usd")
+        auth = pathlib.Path(args.auth_env_file).resolve()
+        if not auth.is_file() or REPO in auth.parents or auth.stat().st_mode & 0o077:
+            ap.error("--auth-env-file: must exist, sit outside this repo and be readable only by you (chmod 600)")
     tasks = [load_task(t) for t in (args.task or all_task_ids())]
-    arms = list(ARMS) if args.arm == "both" else [args.arm]
+    arms = list(names) if args.arm == "both" else [args.arm]
     out_dir = pathlib.Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     redact = redactor()
@@ -393,19 +581,29 @@ def main():
     if git(REPO, "status", "--porcelain", "--", "craftsman-plugin", "craftsman-testbed/benchmark/tasks",
            check=False).stdout.strip():
         harness_sha += "+dirty"
-    with open(out_dir / "runs.jsonl", "a") as sink:
-        for i in range(args.runs):
+    sink_path, spent = out_dir / "runs.jsonl", 0.0
+    if args.stop_usd is not None and sink_path.is_file():  # a continued run keeps counting
+        spent = sum(charge(json.loads(ln), args.max_budget_usd) for ln in sink_path.read_text().splitlines() if ln.strip())
+    with open(sink_path, "a") as sink:
+        for i in range(args.start_round - 1, args.start_round - 1 + args.runs):
             order = arms if i % 2 == 0 else arms[::-1]  # alternate arm order between rounds
             for task in tasks:
                 for arm in order:
+                    if not args.dry_run and not budget_left(spent, args.stop_usd, args.max_budget_usd):
+                        print(f"stopped: ${spent:.2f} spent, and one more run could pass ${args.stop_usd:.2f}")
+                        return 3
                     try:
                         rec = one_run(args, task, arm, out_dir, redact, cli_version, harness_sha)
                     except Exception as e:  # count the run as a failure instead of losing it
                         rec = harness_error_record(args, task, arm, cli_version, harness_sha, redact(repr(e)))
                     sink.write(json.dumps(rec) + "\n")
                     sink.flush()
+                    spent += charge(rec, args.max_budget_usd)
                     print(f"{rec['run_id']}: exit={rec['exit_status']} tests_pass={rec['tests_pass']} "
                           f"regressions={rec['regressions']} cost={rec['cost']} {rec['duration_seconds']}s")
+                    if not args.dry_run and rec["details"].get("account_blocked"):
+                        print("stopped: the account is limited or logged out; this run stays in the results")
+                        return 4
     return 0
 
 

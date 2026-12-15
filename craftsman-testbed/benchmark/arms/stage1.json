@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "common": {
+    "flags": ["--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "acceptEdits",
+              "--allowedTools", "Bash", "--disallowedTools", "WebFetch,WebSearch"],
+    "env": {"ENABLE_CLAUDEAI_MCP_SERVERS": "false", "ENABLE_TOOL_SEARCH": "true"}
+  },
+  "arms": {
+    "full-worker": {"plugin": "full", "mcp_load": {"servers": 8, "tools_per_server": 48}},
+    "economy": {"plugin": "profile", "profile": "economy"}
+  }
+}

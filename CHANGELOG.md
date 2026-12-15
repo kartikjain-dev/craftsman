@@ -14,6 +14,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   versioned data in `craftsman-plugin/profiles/`, with `scripts/profiles.py` to validate them and
   show what a host keeps under one. A profile can only remove tools; denials and approval gates
   pass through. Nothing loads or activates a profile, and no savings are claimed.
+- Benchmark runner: named arms (`--arms`), a disposable container for agents that use Bash, a total
+  spend stop, an exact-evidence check, and two fixtures (noisy output, long specifications).
 - `integration-first` skill: a recorded **L1 reuse check** (≤ 2 min, no web) on every build or
   change request, and a read-only **L2 discovery gate** (15-minute timebox) for a new capability,
   dependency, SaaS/API, MCP tool, infrastructure or duplicated subsystem. L2 compares reuse /
