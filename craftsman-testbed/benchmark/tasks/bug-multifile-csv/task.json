@@ -1,0 +1,7 @@
+{
+  "id": "bug-multifile-csv",
+  "kind": "bug",
+  "scenario": "multi-file fix: writer and reader must both change for a round trip to work",
+  "test_cmd": "python3 -m unittest -q",
+  "relevant_files": ["csvio/writer.py", "csvio/reader.py", "csvio/__init__.py", "contacts.py", "tests/*"]
+}

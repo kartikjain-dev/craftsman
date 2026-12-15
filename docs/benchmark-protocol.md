@@ -33,4 +33,6 @@ Publish per-task outcomes, raw sanitized artifacts, medians and ranges; avoid st
 
 Record: run_id, task_id, arm, base_sha, plugin_version, model, effort, cli_version, permissions, exit_status, tests_pass, regressions, added_lines, deleted_lines, changed_files, unrelated_files, evidence_score, input_tokens, output_tokens, cache_tokens, duration_seconds, cost_currency, cost, artifact_link.
 
+A runnable harness for this protocol (fixtures, hidden checks, runner and summarizer) is in [craftsman-testbed/benchmark](https://github.com/kartikjain-dev/craftsman/tree/main/craftsman-testbed/benchmark); it reports no results by itself.
+
 Start with the existing [testbed](https://github.com/kartikjain-dev/craftsman/tree/main/craftsman-testbed) where applicable. A local validation script is not itself a model benchmark.
