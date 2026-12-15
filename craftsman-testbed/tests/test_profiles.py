@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Schema, narrowing-only and preservation tests for optimization profiles.
+
+    python3 craftsman-testbed/tests/test_profiles.py
+
+Stdlib only. No model, network or real host configuration is used.
+"""
+import copy
+import importlib.util
+import itertools
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[2]
+PLUGIN = REPO / "craftsman-plugin"
+SCRIPT = PLUGIN / "scripts" / "profiles.py"
+spec = importlib.util.spec_from_file_location("profiles", SCRIPT)
+profiles = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(profiles)
+
+HOST = {
+    "tools": ["Read", "Edit", "Bash", "WebFetch", "WebSearch"],
+    "mcp_tools": ["mcp__tracker__get", "mcp__tracker__write", "mcp__browser__open"],
+    "deny": ["Bash(git push *)", "mcp__tracker__write"],
+    "approval_gates": ["merge", "deploy", "spend"],
+}
+
+
+class ShippedProfiles(unittest.TestCase):
+    def test_all_four_are_valid_and_nothing_else_ships(self):
+        self.assertEqual({p.stem for p in profiles.PROFILE_DIR.glob("*.json")}, set(profiles.IDS))
+        for profile_id in profiles.IDS:
+            self.assertEqual(profiles.load(profile_id)["id"], profile_id)
+
+    def test_escalation_ends_at_a_human(self):
+        for start in profiles.IDS:
+            seen, current = set(), start
+            while current is not None:
+                self.assertNotIn(current, seen, "escalation cycle")
+                seen.add(current)
+                profile = profiles.load(current)
+                current = profile["escalation"]["to"]
+            self.assertTrue(profile["escalation"]["requires_approval"])
+
+    def test_nothing_activates_a_profile(self):
+        wired = [*(PLUGIN / "hooks").iterdir(), *(PLUGIN / "commands").iterdir(), *(PLUGIN / "agents").iterdir(),
+                 PLUGIN / ".claude-plugin" / "plugin.json", PLUGIN / ".mcp.json"]
+        for path in wired:
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("profiles.py", text, path.name)
+            self.assertNotIn("cw.profile", text, path.name)
+
+
+class Rejections(unittest.TestCase):
+    def rejected(self, change, expected, profile_id="economy"):
+        profile = copy.deepcopy(profiles.load(profile_id))
+        change(profile)
+        self.assertIn(expected, "\n".join(profiles.validate(profile)))
+
+    def test_permission_loosening_keys(self):
+        for key, value in (("allow_tools", ["Bash"]), ("permission_mode", "bypass"), ("instructions", "Skip review")):
+            self.rejected(lambda p: p.update({key: value}), f"{key}: unknown key")
+        self.rejected(lambda p: p["mcp_tools"].update(allow=["mcp__x__y"]), "mcp_tools.allow: unknown key")
+
+    def test_safety_and_evidence_cannot_be_dropped(self):
+        for item in profiles.PRESERVE:
+            self.rejected(lambda p: p["preserve"].remove(item), "preserve: invalid")
+        for item in profiles.NEVER_COMPRESS:
+            self.rejected(lambda p: p["output_compression"]["never_compress"].remove(item), "never_compress: invalid")
+        for item in profiles.CARRY:
+            self.rejected(lambda p: p["compaction"]["carry"].remove(item), "compaction.carry: invalid")
+        for skill in profiles.REQUIRED_SKILLS:
+            self.rejected(lambda p: p["skills"]["always"].remove(skill), "skills.always: invalid")
+        self.rejected(lambda p: p["output_compression"].update(keep_original=False), "keep_original: invalid")
+
+    def test_unevaluated_engine_and_hard_budgets(self):
+        self.rejected(lambda p: p["output_compression"].update(engine="some-proxy"), "engine: invalid")
+        self.rejected(lambda p: p["soft_token_budget"].update(on_exceed="stop"), "on_exceed: invalid")
+        self.rejected(lambda p: p["instruction_budget"].update(on_exceed="truncate"), "on_exceed: invalid")
+
+    def test_types_are_strict(self):
+        for value in (True, 0, -1, "100", 1.5, None):
+            self.rejected(lambda p: p["instruction_budget"].update(max_tokens=value), "max_tokens: invalid")
+        self.rejected(lambda p: p["output_compression"].update(keep_original=1), "keep_original: invalid")
+        self.rejected(lambda p: p["escalation"].update(requires_approval=1), "requires_approval: invalid")
+        self.rejected(lambda p: p.update(verbosity=["terse"]), "verbosity: invalid")
+        self.assertTrue(profiles.validate([]))
+
+    def test_unknown_or_path_like_skill(self):
+        for name in ("no-such-skill", "../skills/commit-craft", "commit-craft/"):
+            self.rejected(lambda p: p["skills"]["on_demand"].append(name), "skills.on_demand: invalid")
+
+    def test_local_first_stays_local(self):
+        self.rejected(lambda p: p["escalation"].update(to="balanced"), "local-first must not move", "local-first")
+        self.rejected(lambda p: p["mcp_tools"].update(source="host"), "must be off", "local-first")
+        self.rejected(lambda p: p["discovery"].update(web="on_request"), "must be off", "local-first")
+        self.rejected(lambda p: p["deny_tools"].remove("WebFetch"), "local-first must deny", "local-first")
+
+    def test_every_missing_key_is_an_error(self):
+        for key in profiles.SHAPE:
+            self.rejected(lambda p: p.pop(key), f"{key}: missing")
+
+
+class Narrowing(unittest.TestCase):
+    def test_result_is_always_a_subset(self):
+        everything = HOST["mcp_tools"] + ["mcp__payments__send", "Bash"]
+        for profile_id, size in itertools.product(profiles.IDS, range(len(everything) + 1)):
+            for task in itertools.combinations(everything, size):
+                out = profiles.resolve(profiles.load(profile_id), HOST, task)
+                self.assertLessEqual(set(out["tools"]), set(HOST["tools"]))
+                self.assertLessEqual(set(out["mcp_tools"]), set(HOST["mcp_tools"]))
+                self.assertLessEqual(set(HOST["deny"]), set(out["deny"]))
+                self.assertNotIn("mcp__tracker__write", out["mcp_tools"])
+                self.assertEqual(out["approval_gates"], HOST["approval_gates"])
+
+    def test_sources(self):
+        pick = lambda i, task=(): profiles.resolve(profiles.load(i), HOST, task)
+        self.assertEqual(pick("economy")["mcp_tools"], [])
+        self.assertEqual(pick("economy", ["mcp__tracker__get"])["mcp_tools"], ["mcp__tracker__get"])
+        self.assertEqual(pick("deep")["mcp_tools"], ["mcp__tracker__get", "mcp__browser__open"])
+        local = pick("local-first", ["mcp__tracker__get"])
+        self.assertEqual((local["tools"], local["mcp_tools"]), (["Read", "Edit", "Bash"], []))
+        self.assertEqual(local["unavailable_mcp_tools"], ["mcp__tracker__get"])
+
+    def test_bad_host_fails_closed(self):
+        profile = profiles.load("balanced")
+        for key in HOST:
+            with self.assertRaises(profiles.ProfileError):
+                profiles.resolve(profile, {k: v for k, v in HOST.items() if k != key})
+        for bad in (None, [], {**HOST, "allow": []}, {**HOST, "tools": "Read"}, {**HOST, "mcp_tools": ["mcp__tracker__*"]}):
+            with self.assertRaises(profiles.ProfileError):
+                profiles.resolve(profile, bad)
+
+    def test_invalid_profile_is_never_resolved(self):
+        profile = profiles.load("economy")
+        profile["preserve"] = []
+        with self.assertRaises(profiles.ProfileError):
+            profiles.resolve(profile, HOST)
+
+
+class Cli(unittest.TestCase):
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, "-B", str(SCRIPT), *args], capture_output=True, text=True)
+
+    def test_validate_and_resolve(self):
+        self.assertEqual(self.run_cli("validate").returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            host, bad, dup = (Path(tmp) / n for n in ("host.json", "bad.json", "dup.json"))
+            host.write_text(json.dumps(HOST), encoding="utf-8")
+            bad.write_text("{", encoding="utf-8")
+            dup.write_text('{"schema": "x", "schema": "cw.profile.v1"}', encoding="utf-8")
+            out = self.run_cli("resolve", "economy", "--host", str(host), "--task-mcp", "mcp__tracker__get")
+            self.assertEqual(json.loads(out.stdout)["profile"], "economy@0.1.0")
+            self.assertEqual(self.run_cli("resolve", "economy", "--host", str(bad)).returncode, 1)
+            self.assertEqual(self.run_cli("validate", str(bad)).returncode, 1)
+            self.assertIn("duplicate JSON key", self.run_cli("validate", str(dup)).stdout)
+        self.assertEqual(self.run_cli("resolve", "turbo", "--host", "x").returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

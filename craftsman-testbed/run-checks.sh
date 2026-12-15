@@ -217,6 +217,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# profiles/ + scripts/profiles.py
+# Proves: shipped profiles are valid, unsafe edits are rejected, and resolving
+# a profile never adds a tool or drops a denial or approval gate
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if profile_out=$("$pybin" -B "$TESTBED/tests/test_profiles.py" 2>&1); then
+    ok "profiles: schema, narrowing-only and preservation tests"
+  else
+    printf '%s\n' "$profile_out"
+    fail "profiles: schema, narrowing-only and preservation tests"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
 # skills/workspace-overlays + privacy scan
 # Proves: layered config precedence, isolation, malformed/secret handling,
 # Claude hook and Codex bootstrap discovery; no private data in tracked files
