@@ -22,3 +22,60 @@ escape_for_json() {
 # directly in this string would get its backslash doubled by escape_for_json's
 # backslash pass, producing a broken double-escaped \\n in the JSON output.
 reminder=$'You have the craftsman plugin.\n\nThese skills back its agents. Invoke them with the Skill tool whenever their description applies, without waiting for an agent to reference them: ideation-first, smallest-change-first, github-repo-scout, logging-tradeoffs, environment-memory, caveats-and-status, ui-craft, graphify-recurring-bugs, implicit-state-machines, commit-craft, reverse-engineer, youtube-research, instagram-research, workspace-overlays, open-source-launch and integration-first. Two of them hold for every task: a completed nontrivial task ends with separate Status and Caveats sections (caveats-and-status), and commits, pushes and PRs happen only when asked (commit-craft). For build or change requests, record the integration-first L1 reuse check. A new capability needs L2 before building. Use github-repo-scout as a source for repository discovery.\n\nTen slash commands: /craftsman:init, /craftsman:orchestrate, /craftsman:discover, /craftsman:quick, /craftsman:doctor, /craftsman:review, /craftsman:security, /craftsman:state-machines, /craftsman:models and /craftsman:launch. /craftsman:init always shows the proposed CLAUDE.md/KNOWN_ISSUES.md content and asks before writing.\n\nAt the start of any task, proactively: check ~/.claude/craftsman-memory/environment-quirks.md before retrying a command or approach that failed, and if graphify-out/graph.json exists prefer graphify for navigation over raw browsing.\n\nHard rule across every agent in this plugin: never add a file, dependency, or code beyond the literal request without asking first.'
+
+# A plugin update replaces the agent files, dropping a saved model profile;
+# put it back. The re-applied models take effect from the next session.
+models_note="$("${PLUGIN_ROOT}/scripts/craftsman-models" apply --quiet 2>/dev/null || true)"
+if [ -n "$models_note" ]; then
+    reminder="${reminder}"$'\n\n'"${models_note}"
+fi
+
+# Regular state-machine audits: when this project's last
+# completed whole-project audit is older than CRAFTSMAN_STATE_AUDIT_DAYS
+# (default 30), add a one-line reminder to offer one. At most once a week per
+# project; scripts/state_audit.py keeps the dates.
+input=""
+[ -t 0 ] || input="$(cat 2>/dev/null || true)"
+for pybin in python3 python; do
+    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1; then
+        cwd="$(printf '%s' "$input" | "$pybin" -c "import json,sys; print(json.load(sys.stdin).get('cwd') or '')" 2>/dev/null || true)"
+        audit_note="$("$pybin" "${PLUGIN_ROOT}/scripts/state_audit.py" due "${cwd:-$PWD}" 2>/dev/null || true)"
+        if [ -n "$audit_note" ]; then
+            reminder="${reminder}"$'\n\n'"${audit_note}"
+        fi
+        # Private layered workspace configuration (skills/workspace-overlays):
+        # only the list of overlay files is injected, never their contents, and
+        # nothing at all when no overlay applies to this repository.
+        overlay_note="$("$pybin" -B "${PLUGIN_ROOT}/skills/workspace-overlays/scripts/resolve.py" index "${cwd:-$PWD}" 2>/dev/null || true)"
+        if [ -n "$overlay_note" ]; then
+            reminder="${reminder}"$'\n\n'"${overlay_note}"
+        fi
+        break
+    fi
+done
+
+# A graphify graph older than the last commit misleads navigation; say so once.
+proj="${cwd:-$PWD}"
+if [ -f "${proj}/graphify-out/graph.json" ]; then
+    graph_time="$(date -r "${proj}/graphify-out/graph.json" +%s 2>/dev/null || stat -c %Y "${proj}/graphify-out/graph.json" 2>/dev/null || true)"
+    commit_time="$(git -C "$proj" log -1 --format=%ct 2>/dev/null || true)"
+    if [ -n "$graph_time" ] && [ -n "$commit_time" ] && [ "$graph_time" -lt "$commit_time" ]; then
+        reminder="${reminder}"$'\n\n'"graphify-out/graph.json is older than this repo's last commit, so it may miss recent code. Offer to rebuild it (graphify .) before relying on it, and confirm any graph answer against the files."
+    fi
+fi
+
+reminder_escaped=$(escape_for_json "$reminder")
+session_context="<IMPORTANT>\n${reminder_escaped}\n</IMPORTANT>"
+
+# Cursor hooks expect additional_context (snake_case).
+# Claude Code hooks expect hookSpecificOutput.additionalContext (nested).
+# Copilot CLI and others expect additionalContext (top-level, SDK standard).
+if [ -n "${CURSOR_PLUGIN_ROOT:-}" ]; then
+  printf '{\n  "additional_context": "%s"\n}\n' "$session_context" | cat
+elif [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${COPILOT_CLI:-}" ]; then
+  printf '{\n  "hookSpecificOutput": {\n    "hookEventName": "SessionStart",\n    "additionalContext": "%s"\n  }\n}\n' "$session_context" | cat
+else
+  printf '{\n  "additionalContext": "%s"\n}\n' "$session_context" | cat
+fi
+
+exit 0
