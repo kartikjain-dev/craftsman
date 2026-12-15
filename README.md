@@ -13,7 +13,7 @@
 
 **craftsman** makes engineering discipline the default in [Claude Code](https://code.claude.com):
 the smallest correct change, no fix without a root cause, and an honest report of what was
-actually verified. It bundles fifteen agents, fifteen skills, nine slash commands, and a cross-platform
+actually verified. It bundles fifteen agents, fifteen skills, ten slash commands, and a cross-platform
 hook system — installable in two commands.
 
 <p align="center">
@@ -94,7 +94,7 @@ re-deriving it. See
 
 ## Open-source launch and adoption
 
-Use the `open-source-launch` skill to audit a public repository, prepare GitHub Pages and onboarding, plan reproducible benchmarks, and draft ethical distribution campaigns. Public posting and repository settings changes remain owner-gated.
+Use `/craftsman:launch audit` or the `open-source-launch` skill to audit a public repository, prepare GitHub Pages and onboarding, plan reproducible benchmarks, and draft ethical distribution campaigns. Public posting and repository settings changes remain owner-gated.
 
 ## Documentation
 

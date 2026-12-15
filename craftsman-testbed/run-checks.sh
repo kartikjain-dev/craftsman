@@ -210,6 +210,21 @@ else
   fail "distribution and version report fixtures (requires Python 3.11 or newer)"
 fi
 
+if pybin=$(pick_python); then
+  launch_bash="$BASH"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) launch_bash="$(cygpath -aw "$BASH")" ;;
+  esac
+  if launch_out=$(CRAFTSMAN_TEST_BASH="$launch_bash" "$pybin" -B "$TESTBED/tests/test_open_source_launch.py" 2>&1); then
+    ok "open-source launch: local inventory and routing tests"
+  else
+    printf '%s\n' "$launch_out"
+    fail "open-source launch tests"
+  fi
+else
+  fail "open-source launch: no working Python"
+fi
+
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed."
 [[ $FAIL -eq 0 ]]
