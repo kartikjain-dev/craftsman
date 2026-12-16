@@ -64,15 +64,15 @@ hook_mutant() { run_mutant hook "$@"; }
 
 # The harness itself: a mutant that can't be built must count as a failure.
 self_check() { # <name> <guard|hook> <old> <new>
-  local before=$FAIL
+  local before=$FAIL passed=$PASS
   run_mutant "$2" "$1" "guard" "$3" "$4" >/dev/null
   if [ "$FAIL" -eq $((before+1)) ]; then FAIL=$before; echo "OK: harness rejects $1"
   else echo "FAIL: harness accepts $1"; FAIL=$((before+1)); fi
+  PASS=$passed  # only the controls below count
 }
 self_check "a snippet that is gone" guard '"no such line in the guard"' '""'
 self_check "a guard that does not compile" guard '"def main():"' '"def main(:"'
 self_check "a hook script that does not parse" hook '"looks_protected() {"' '"looks_protected() { ("'
-PASS=0
 
 py_mutant "mandatory boundaries removed" "MANDATORY|ADV" \
   '"    def floor(self, decision, msg):\n"' '"    def floor(self, decision, msg):\n        return\n"'
@@ -163,6 +163,7 @@ hook_mutant "manifest writes not recognised without python (Codex 1)" "FALLBACK-
 hook_mutant "Windows suffixes and quotes not recognised without python (Codex 1)" "FALLBACK-SUFFIX" \
   "'yarn(\\\\.[a-z0-9]+)?'" "'yarn'"
 hook_mutant "no deadline outside python (Codex 2)" "DEADLINE" "' -t \"\$left\"'" "''"
+hook_mutant "no limit on the check without python (Codex 2)" "DEADLINE a deeply" "'  run_limited looks_protected\\n'" "'  looks_protected; rc=\$?\\n'"
 py_mutant "git replace objects honoured (Codex 3)" "GIT-OBJECTS" '"\"--no-replace-objects\", "' '""'
 py_mutant "object ids not verified (Codex 3)" "GIT-OBJECTS" '").hexdigest() == oid"' '").hexdigest() != \"\""'
 py_mutant "git environment trusted (Codex 3)" "GIT-OBJECTS" '" if k.upper() not in GIT_REDIRECTS"' '""'

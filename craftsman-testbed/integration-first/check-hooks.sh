@@ -774,6 +774,12 @@ if wanted "DEADLINE a busy regex"; then
   out="$(json_bash 'npm ci' | CRAFTSMAN_GUARD_DEADLINE_S=2 bash "$FAIL_DIR/hooks/guard" 2>/dev/null)"
   case "$out" in *'"deny"'*"timed out"*) ok "DEADLINE a busy regex in the helper is cut off" ;; *) fail "DEADLINE a busy regex — got: $out" ;; esac
 fi
+if wanted "DEADLINE a deeply nested"; then
+  # Slow to parse in bash, so this needs the limit on the fallback too.
+  big="$("$PY" -c 'n = 12000; print("{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\",\"x\":" + "[" * n + "]" * n + "}}")')"
+  out=""; exec 4< <(exec 2>/dev/null; ulimit -t 40; no_python "$big"); IFS= read -r -t 15 out <&4; exec 4<&-
+  case "$out" in *'"deny"'*) ok "DEADLINE a deeply nested input is denied in time without python" ;; *) fail "DEADLINE a deeply nested input — got: $out" ;; esac
+fi
 rm -rf "$FAIL_DIR"
 
 # Finding 3: the base commit's own bytes, whatever git has been told to serve.

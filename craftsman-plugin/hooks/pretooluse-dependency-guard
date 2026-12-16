@@ -30,21 +30,31 @@ decide() { # <deny|ask> <reason>
 # Glob patterns, in variables because bash versions disagree on inline escapes.
 TWO_BACKSLASHES='\\\\' ESCAPED_QUOTE='\\"' QUOTES="[\\'\\\`^]"
 
-# The whole input is one JSON object, as far as bash can tell: take the strings
-# out, then fold values, arrays and objects until one is left.
+# The whole input is one JSON object, as far as bash can tell. Splitting drops the
+# escape pairs and then the strings in one pass each; what is left is folded
+# (values, arrays, objects) until a single value remains.
 well_formed() {
-  local s="$input" obj='\{(@:@(,@:@)*)?\}' arr='\[(@(,@)*)?\]' str='"[^"]*"' num='-?[0-9][0-9.eE+-]*|true|false|null' mark=$'\002'
-  [[ "$s" =~ ^[[:space:]]*\{ && "$s" =~ \}[[:space:]]*$ ]] || return 1
-  [ "${#s}" -le 65536 ] || return 0  # too slow in bash; looks_protected decides
-  case "$s" in *"$mark"*) return 1 ;; esac
-  s="${s//$TWO_BACKSLASHES/}"; s="${s//$ESCAPED_QUOTE/}"
-  while [[ "$s" =~ $str ]]; do s="${s/"${BASH_REMATCH[0]}"/$mark}"; done
-  case "$s" in *@*|*'"'*) return 1 ;; esac
-  s="${s//$mark/@}"
-  while [[ "$s" =~ $num ]]; do s="${s/"${BASH_REMATCH[0]}"/@}"; done
-  s="${s//[[:space:]]/}"
-  while [[ "$s" =~ $obj || "$s" =~ $arr ]]; do s="${s/"${BASH_REMATCH[0]}"/@}"; done
-  [ "$s" = "@" ]
+  local piece parts s="" escaped="" t="" inside="" obj='\{(@:@(,@:@)*)?\}' arr='\[(@(,@)*)?\]' num='-?[0-9][0-9.eE+-]*|true|false|null'
+  [[ "$input" =~ ^[[:space:]]*\{ && "$input" =~ \}[[:space:]]*$ ]] || return 1
+  IFS='\' read -r -d '' -a parts <<<"$input"
+  for piece in "${parts[@]}"; do
+    if [ -n "$escaped" ]; then
+      [ -n "$piece" ] || { escaped=""; continue; }  # an escaped backslash: the next piece is plain
+      piece="${piece:1}"
+    fi
+    s+="$piece"; escaped=1
+  done
+  IFS='"' read -r -d '' -a parts <<<"$s"
+  for piece in "${parts[@]}"; do
+    if [ -n "$inside" ]; then t+="@"; inside=""; continue; fi
+    case "$piece" in *@*) return 1 ;; esac
+    t+="$piece"; inside=1
+  done
+  [ -n "$inside" ] || return 1  # an odd number of quotes
+  while [[ "$t" =~ $num ]]; do t="${t/"${BASH_REMATCH[0]}"/@}"; done
+  t="${t//[[:space:]]/}"
+  while [[ "$t" =~ $obj || "$t" =~ $arr ]]; do t="${t/"${BASH_REMATCH[0]}"/@}"; done
+  [ "$t" = "@" ]
 }
 
 # For a call nothing could check. bash's own matcher: a missing grep must not
@@ -60,7 +70,7 @@ looks_protected() {
   if [[ "$input" =~ $edit && "$input" =~ $file ]]; then
     shopt -s nocasematch
     [[ "${BASH_REMATCH[0]}" =~ $esc || "$input" =~ $PATH_RE ]]
-  elif [[ "$input" =~ $shell && "$input" =~ $command && "${#input}" -le 65536 ]]; then
+  elif [[ "$input" =~ $shell && "$input" =~ $command && "${#input}" -le 16384 ]]; then
     shopt -s nocasematch
     flat="${input//$ESCAPED_QUOTE/}"; flat="${flat//$QUOTES/}"
     [[ "$input" =~ $esc || "$input" =~ $MANDATORY_RE || "${flat//$TWO_BACKSLASHES/}" =~ $MANDATORY_RE ||
@@ -70,16 +80,16 @@ looks_protected() {
   fi
 }
 
-# The whole check must be answered before Claude Code gives up on the hook
-# (hooks.json: 30 s), and Python can't be trusted to watch itself: it may stall
-# before its own watchdog starts. The test override can only shorten this.
+# The call must be answered before Claude Code gives up on the hook (hooks.json:
+# 30 s): 15 s for Python, then 5 s for the fallback below. Python can't be
+# trusted to watch itself, since it may stall before its own watchdog starts. The test override can only shorten this.
 DEADLINE=15
 case "${CRAFTSMAN_GUARD_DEADLINE_S:-}" in [1-9]) DEADLINE="$CRAFTSMAN_GUARD_DEADLINE_S" ;; esac
 
-# run_py <command...>: the hook input on its stdin; sets out, and rc to its exit
+# run_limited <command...>: the hook input on its stdin; sets out, and rc to its exit
 # status or "timeout". Reads a pipe with a time limit instead of waiting, so an
 # answer never depends on being able to kill the process.
-run_py() {
+run_limited() {
   local left=$((DEADLINE - SECONDS)) pid="" raw=""
   out=""; rc=timeout
   [ "$left" -gt 0 ] || return 0
@@ -96,6 +106,13 @@ run_py() {
   return 0
 }
 
+# looks_protected under its own limit; running out of time counts as protected.
+is_protected() {
+  DEADLINE=$((SECONDS + 5))
+  run_limited looks_protected
+  [ "$rc" != 1 ]
+}
+
 if [ -z "$input" ]; then
   decide deny "craftsman integration-first: the dependency guard received no hook input, so this call could not be checked; it fails closed. Report this to the owner."
   exit 0
@@ -107,7 +124,7 @@ if [ -f "$helper" ]; then
     command -v "$pybin" >/dev/null 2>&1 || continue
     # Imported, not run as a script, so Python reuses its cached bytecode. The
     # scripts dir is appended to sys.path: the standard library still wins.
-    run_py "$pybin" -I -S -c 'import sys; sys.path.append(sys.argv[1]); import dependency_guard; dependency_guard.entry([])' "${helper%/*}"
+    run_limited "$pybin" -I -S -c 'import sys; sys.path.append(sys.argv[1]); import dependency_guard; dependency_guard.entry([])' "${helper%/*}"
     if [ "$rc" = 0 ]; then
       case "$out" in
         "") exit 0 ;;
@@ -118,7 +135,7 @@ if [ -f "$helper" ]; then
     # Windows Store stub) is not a guard failure: try the next one.
     if [ "$rc" != timeout ]; then
       failed="exit $rc"
-      run_py "$pybin" -c "import sys"
+      run_limited "$pybin" -c "import sys"
       case "$rc" in 0) ran="$failed"; break ;; timeout) ;; *) continue ;; esac
     fi
     ran="timed out after ${DEADLINE}s"
@@ -128,7 +145,7 @@ fi
 
 if [ -n "$ran" ]; then
   echo "craftsman dependency guard: the helper failed ($ran) or printed no valid hook JSON; failing closed." >&2
-  if looks_protected; then
+  if is_protected; then
     decide deny "craftsman integration-first: the dependency guard failed ($ran), so this call could not be checked. It looks like an install, package runner, download, manifest, policy, ref or decision-record change, or its input is malformed, so it is denied in every mode. Report this to the owner; do not work around it."
   else
     decide ask "craftsman integration-first: the dependency guard failed ($ran), so this call could not be checked. Confirm it only if you know what it does, and report the failure to the owner."
@@ -139,7 +156,7 @@ fi
 # No working python, or the helper is missing: nothing can be parsed. A call
 # that looks like a protected action fails closed in every mode; the rest pass.
 echo "craftsman dependency guard: no working python3/python (or scripts/dependency_guard.py is missing), so installs, runners and manifest/policy/decision changes are denied unchecked." >&2
-if looks_protected; then
+if is_protected; then
   decide deny "craftsman integration-first: the dependency guard needs python3 or python and its helper script, and none works here, so this call (a possible install, package runner, download, manifest, policy or decision-record change) cannot be checked. It fails closed in every mode. Report this to the owner; do not work around it."
 fi
 exit 0
