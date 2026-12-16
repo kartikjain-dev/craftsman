@@ -128,6 +128,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   `bash -lc`, `timeout … npx`, `find -exec`, `cmd /c` and `powershell -Command`, flags that turn
   install scripts back on, Windows spellings of protected paths, links to them, and deleting the
   remote-tracking base branch.
+- Findings of the 2026-12-16 independent review of the guard. Malformed input and manifest writes are
+  denied in every mode when the guard can't run, and the hook script enforces its own 15 s deadline.
+  Approvals are read from the base commit's verified objects (replace refs, `GIT_*` variables and
+  forged alternates are ignored), each install in a command is judged on its own, and an approval
+  counts only for the directory the install writes to. The command line beats
+  `npm_config_ignore_scripts`. `yarn --version` and reading a symbolic ref are no longer denied.
 - The prompt router lost the feature nudge whenever an earlier shape matched first ("implement X
   with tests" got only the testing nudge). The discovery line now rides along with any match on a
   build, add or integrate request.

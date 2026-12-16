@@ -61,7 +61,8 @@ dependency-guard hook are the two things standing in the way there.
 - `permissionDecision: ask` needs someone to answer it; in a headless run (`claude -p`) with no
   permission host it is denied. Use `deny` for headless enforcement.
 - If the hook can't start, fails or is killed by Claude Code's timeout, `onFailure: "block"` blocks
-  the call (Claude Code 2.1.295 or later); the guard's watchdog answers within 10 s either way.
+  the call (Claude Code 2.1.295 or later); the guard's watchdog answers within 10 s, and the
+  hook script within 15 s when Python stalls before that.
 - Subagent dispatch prompts do not pass through `UserPromptSubmit`, so the router nudge never
   reaches a subagent; the agent files carry the rule instead.
 
@@ -79,7 +80,9 @@ approvals without integrity or preflight, duplicate L1 fields, a report-wide unk
 uncalibrated or missing lookalike checks, a failed helper answered with silence, and the old
 raw-text prefilter), and one per boundary of the 2026-12-15 fail-open sweep (package-manager
 spellings, flags that re-enable scripts, combined `-c` flags, the PowerShell tool, path aliases,
-remote-tracking branch deletion). Each check label starts with the tag its mutant targets.
+remote-tracking branch deletion), and at least one per guard finding of the 2026-12-16 review
+(`Codex N` in the name). A mutant that can't be built, or a control that doesn't run, fails the
+script. Each check label starts with the tag its mutant targets.
 
 ## Running the agent scenarios
 

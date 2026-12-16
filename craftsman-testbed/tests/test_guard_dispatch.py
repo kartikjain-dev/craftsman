@@ -6,6 +6,7 @@ elsewhere they are reported as skipped. Stdlib only.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -31,6 +32,13 @@ class Registration(unittest.TestCase):
         self.assertTrue(self.entries)
         for _, hook in self.entries:
             self.assertEqual(hook.get("onFailure"), "block")
+
+
+    def test_the_guard_answers_before_claude_code_gives_up(self):
+        script = (HOOKS / GUARD).read_text(encoding="utf-8")
+        deadline = int(re.search(r"^DEADLINE=(\d+)$", script, re.M).group(1))
+        for _, hook in self.entries:
+            self.assertLessEqual(deadline + 10, hook["timeout"])
 
 
 class Dispatcher(unittest.TestCase):

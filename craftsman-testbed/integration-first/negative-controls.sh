@@ -18,12 +18,26 @@ for p in python3 python; do command -v "$p" >/dev/null 2>&1 && "$p" -c "import s
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
-# mutant <name> <python: edits the copy in place; gets paths as argv[1]=guard.py argv[2]=wrapper>
+# mutant <dir> <guard|hook> <old> <new> — copy the guard into <dir> and replace one
+# snippet (Python string literals). Fails, with the reason, when the snippet is
+# missing, the edit changes nothing or the result doesn't parse: such a mutant
+# tests nothing, and one that can't start is "caught" for the wrong reason.
 mutant() {
-  local d="$WORK/$1"; mkdir -p "$d/hooks" "$d/scripts"
-  cp "$PLUGIN/hooks/pretooluse-dependency-guard" "$d/hooks/"; cp "$PLUGIN/scripts/dependency_guard.py" "$d/scripts/"
-  "$PY" - "$d/scripts/dependency_guard.py" "$d/hooks/pretooluse-dependency-guard" <<<"$2" || { fail "$1: mutation did not apply"; return 1; }
-  echo "$d"
+  mkdir -p "$1/hooks" "$1/scripts"
+  cp "$PLUGIN/hooks/pretooluse-dependency-guard" "$1/hooks/"; cp "$PLUGIN/scripts/dependency_guard.py" "$1/scripts/"
+  local file="$1/scripts/dependency_guard.py"; [ "$2" = guard ] || file="$1/hooks/pretooluse-dependency-guard"
+  "$PY" - "$file" "$2" "$3" "$4" <<'EOF' || return 1
+import ast, sys
+path, kind, old, new = sys.argv[1], sys.argv[2], ast.literal_eval(sys.argv[3]), ast.literal_eval(sys.argv[4])
+s = open(path, encoding="utf-8", newline="").read()
+if old not in s or old == new:
+    sys.exit("the snippet to break is not in the %s" % kind)
+s = s.replace(old, new)
+if kind == "guard":
+    compile(s, path, "exec")
+open(path, "w", encoding="utf-8", newline="").write(s)
+EOF
+  bash -n "$1/hooks/pretooluse-dependency-guard"
 }
 # expect_caught <name> <dir> <family substring> — the family's checks must fail
 expect_caught() {
@@ -33,22 +47,32 @@ expect_caught() {
   if [ "$fails" -gt 0 ]; then ok "$1 is caught by a '$3' check"; else fail "$1 is NOT caught by any '$3' check"; fi
 }
 
-edit='import sys,re
-p=sys.argv[1]; s=open(p).read()
-OLD,NEW=%s
-assert OLD in s, "pattern missing"
-open(p,"w").write(s.replace(OLD,NEW))'
-
 d="$WORK/noop"; mkdir -p "$d/hooks" "$d/scripts"; cp "$PLUGIN/scripts/dependency_guard.py" "$d/scripts/"
 printf '#!/usr/bin/env bash\ncat >/dev/null\nexit 0\n' > "$d/hooks/pretooluse-dependency-guard"
 expect_caught "no-op guard (always silent)" "$d" "guard"
 
-# py_mutant <name> <family> <old> <new> — replace one exact snippet in the guard
-# and require the checks tagged <family> to fail.
-py_mutant() {
-  local d
-  d="$(mutant "$1" "$(printf "$edit" "$3, $4")")" && expect_caught "$1" "$d" "$2"
+# py_mutant / hook_mutant <name> <family> <old> <new> — break one snippet of the
+# Python guard / the hook script and require the checks tagged <family> to fail.
+MUTANTS=0
+run_mutant() {
+  local d err; MUTANTS=$((MUTANTS+1)); d="$WORK/m$MUTANTS"
+  if err="$(mutant "$d" "$1" "$4" "$5" 2>&1)"; then expect_caught "$2" "$d" "$3"; else fail "$2: the mutant was not built — $(printf '%s' "$err" | tail -1)"; fi
+  rm -rf "$d"
 }
+py_mutant() { run_mutant guard "$@"; }
+hook_mutant() { run_mutant hook "$@"; }
+
+# The harness itself: a mutant that can't be built must count as a failure.
+self_check() { # <name> <guard|hook> <old> <new>
+  local before=$FAIL
+  run_mutant "$2" "$1" "guard" "$3" "$4" >/dev/null
+  if [ "$FAIL" -eq $((before+1)) ]; then FAIL=$before; echo "OK: harness rejects $1"
+  else echo "FAIL: harness accepts $1"; FAIL=$((before+1)); fi
+}
+self_check "a snippet that is gone" guard '"no such line in the guard"' '""'
+self_check "a guard that does not compile" guard '"def main():"' '"def main(:"'
+self_check "a hook script that does not parse" hook '"looks_protected() {"' '"looks_protected() { ("'
+PASS=0
 
 py_mutant "mandatory boundaries removed" "MANDATORY|ADV" \
   '"    def floor(self, decision, msg):\n"' '"    def floor(self, decision, msg):\n        return\n"'
@@ -69,9 +93,9 @@ py_mutant "env ref trusted again (finding 1)" "TRUSTED-REF" \
 py_mutant "lifecycle exception before the binding (finding 2)" "LIFECYCLE-BINDING" \
   '"            lifecycle_ok = (fm and not problems and fm[\"_state\"] in LIFECYCLE_LEVELS"' '"            lifecycle_ok = (fm"'
 py_mutant "substring script suppression (finding 3)" "SCRIPT-FLAG" \
-  '"        if any(t in (\"--ignore-scripts\", \"--ignore-scripts=true\") for t in rest):"' '"        if \"--ignore-scripts\" in \" \".join(rest) or \"--ignore-scripts\" in \" \".join(assigns):"'
+  '"        if cli:\n            return all(cli)"' '"        if \"--ignore-scripts\" in \" \".join(rest) or \"--ignore-scripts\" in \" \".join(assigns):\n            return True"'
 py_mutant "unnamed installs allowed (finding 3)" "UNNAMED" \
-  '"    if scan.project_installs and not pol.trusted_flag(\"project_install_scripts\"):"' '"    if False:"'
+  '"    if unapproved:"' '"    if False:"'
 py_mutant "remote or decoded execution only notified (finding 3)" "REMOTE-EXEC" \
   '"            if kind == \"code-from-stdin\" and any(k in (\"fetch\", \"decode\") for k in kinds):"' '"            if False:"'
 py_mutant "a manifest declaration counts as an installed binary (finding 4)" "RUNNER-LOCAL" \
@@ -100,8 +124,8 @@ py_mutant "lookalike check removed (finding 12)" "LOOKALIKE a" \
 # US-189 fail-open sweep: one mutant per boundary added after e452d78.
 py_mutant "package-manager spellings not normalised" "SPELLING" \
   '"    return canonical(toks), assigns"' '"    return toks, assigns"'
-py_mutant "a later flag can re-enable scripts" "SPELLING npm i evil" \
-  '"    # A later flag can turn scripts or source builds back on.\n    if any("' '"    if False and any("'
+py_mutant "a later flag can re-enable source builds" "BYPASS" \
+  '"    if any(re.match(r\"^--(no-bi|"' '"    if False and any(re.match(r\"^--(no-bi|"'
 py_mutant "only a bare -c is a nested shell" "WRAPPED" \
   '"        has_c = has_c or \"c\" in t[1:] and t[0] == \"-\""' '"        has_c = has_c or t == \"-c\""'
 py_mutant "PowerShell tool ignored" "POWERSHELL" \
@@ -122,32 +146,50 @@ py_mutant "git replace allowed" "BYPASS" \
 
 # Hook-script mutants: a guard that answers a failed helper with silence, and
 # the old raw-text prefilter (findings 6 and 12).
-d="$(mutant helper-fail-silent "$(printf "$edit" '"x", "x"')")" && {
-  "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
-import sys
-p=sys.argv[1]; s=open(p).read()
-s=s.replace('if [ -n "$ran" ]; then', 'if [ -n "$ran" ]; then\n  exit 0', 1)
-open(p,"w").write(s)
-EOF
-  expect_caught "helper failure answered with silence (finding 6)" "$d" "HELPER-FAIL"; }
-d="$(mutant raw-prefilter "$(printf "$edit" '"x", "x"')")" && {
-  "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
-import sys
-p=sys.argv[1]; s=open(p).read()
-s=s.replace('ran=""\n', 'ran=""\nprintf \'%s\' "$input" | grep -qiE \'npx|npm|pip|curl|integration-policy|package\\.json\' || exit 0\n', 1)
-open(p,"w").write(s)
-EOF
-  expect_caught "raw-text prefilter in front of the parser (finding 6)" "$d" "QUOTED"; }
-d="$(mutant no-python-fails-open "$(printf "$edit" '"x", "x"')")" && {
-  "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
-import sys
-p=sys.argv[1]; s=open(p).read()
-i=s.rindex('if looks_protected; then')
-s=s[:i]+"exit 0\n"+s[i:]
-open(p,"w").write(s)
-EOF
-  expect_caught "fail-open without python" "$d" "no python"; }
+hook_mutant "helper failure answered with silence (finding 6)" "HELPER-FAIL" \
+  "'if [ -n \"\$ran\" ]; then'" "'if [ -n \"\$ran\" ]; then\\n  exit 0'"
+hook_mutant "raw-text prefilter in front of the parser (finding 6)" "QUOTED" \
+  "'ran=\"\"\\nif'" "'ran=\"\"\\nprintf \"%s\" \"\$input\" | grep -qiE \"npx|npm|pip|curl|integration-policy\" || exit 0\\nif'"
+hook_mutant "fail-open without python" "no python" \
+  "'are denied unchecked.\" >&2\\n'" "'are denied unchecked.\" >&2\\nexit 0\\n'"
+
+# Codex review of e452d78: one or more mutants per finding.
+hook_mutant "malformed input passes when nothing can parse it (Codex 1)" "FALLBACK-MALFORMED" \
+  "'  well_formed || return 0\\n'" "'  well_formed\\n'"
+py_mutant "the watchdog asks for a protected write (Codex 1)" "FALLBACK-WRITE hung" \
+  '"    _STATE[\"mandatory\"] = looks_protected(tool, ti, cwd)"' '"    _STATE[\"mandatory\"] = False"'
+hook_mutant "manifest writes not recognised without python (Codex 1)" "FALLBACK-(WRITE|MODE)" \
+  "'\"\$input\" =~ \$PATH_RE'" "'\"\$input\" =~ integration-policy'"
+hook_mutant "Windows suffixes and quotes not recognised without python (Codex 1)" "FALLBACK-SUFFIX" \
+  "'yarn(\\\\.[a-z0-9]+)?'" "'yarn'"
+hook_mutant "no deadline outside python (Codex 2)" "DEADLINE" "' -t \"\$left\"'" "''"
+py_mutant "git replace objects honoured (Codex 3)" "GIT-OBJECTS" '"\"--no-replace-objects\", "' '""'
+py_mutant "object ids not verified (Codex 3)" "GIT-OBJECTS" '").hexdigest() == oid"' '").hexdigest() != \"\""'
+py_mutant "git environment trusted (Codex 3)" "GIT-OBJECTS" '" if k.upper() not in GIT_REDIRECTS"' '""'
+py_mutant "packages judged once per name (Codex 4)" "PER-CALL" \
+  '"if (eco, name, spec, frozenset(flags), tuple(dirs)) in seen:"' '"if any(x[:2] == (eco, name) for x in seen):"'
+py_mutant "directory flags ignored (Codex 5)" "TARGET" '"    if named:\n        return [resolve"' '"    if False:\n        return [resolve"'
+py_mutant "global and workspace installs bound to the cwd (Codex 5)" "TARGET" '"flag_is(flag, ELSEWHERE_FLAGS) or re.match("' '"False and re.match("'
+py_mutant "a setting changed earlier in the command ignored (Codex 5)" "TARGET" '"any(sets_target(toks, assigns) for"' '"any(False for"'
+py_mutant "cd ignored (Codex 5)" "TARGET" '"            if toks and (toks[0] in CD_CMDS or"' '"            if False and (toks[0] in CD_CMDS or"'
+py_mutant "a cd that may have failed is trusted (Codex 5)" "TARGET" '"here = here if after else possible"' '"here = here"'
+py_mutant "a cd outlives its subshell (Codex 5)" "TARGET" '"joined = is_and and not closed"' '"joined = is_and"'
+py_mutant "loops read as one pass (Codex 5)" "TARGET" '"any(LOOP_FIRST.match(text) for text, _ in words)"' '"False"'
+py_mutant "the project above the cwd not looked up (Codex 5)" "TARGET" '"while here and tool in PROJECT_FILES:"' '"while False:"'
+py_mutant "only the root lockfile compared (Codex 5)" "TARGET-LOCK" '"for n in range(len(parts), -1, -1)"' '"for n in range(0, -1, -1)"'
+py_mutant "a repository exception covers other projects (Codex 5)" "TARGET-PROJECT" '"None if all(_rel(d, root) for d in dirs) else pol.user"' '"None"'
+py_mutant "any scripts-off flag is enough (Codex 6)" "SCRIPTS-EFFECTIVE" '"            return all(cli)"' '"            return any(cli)"'
+py_mutant "the environment beats the command line (Codex 6)" "SCRIPTS-EFFECTIVE" '"        if cli:\n"' '"        if cli and not assigns:\n"'
+py_mutant "yarn --version read as an install (Codex 7)" "READ-ONLY" '"not {\"--version\", \"-v\", \"--help\", \"-h\"} & set(toks[1:])"' '"True"'
+py_mutant "reading a symbolic ref denied (Codex 7)" "READ-ONLY" '"if sub == \"symbolic-ref\" and \"--xargs\""' '"if False and \"--xargs\""'
+py_mutant "every symbolic-ref call allowed (Codex 7)" "REF-WRITE" '"\"--no-recurse\") for a in args) == 1"' '"\"--no-recurse\") for a in args) >= 1"'
+py_mutant "a working-tree record approves (Codex 8)" "FORGED-RECORD ADV" \
+  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root), today)"'
+
+# Every control written above must have run and been counted once.
+DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
+[ $((PASS+FAIL)) -eq "$DECLARED" ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $DECLARED are declared"; FAIL=$((FAIL+1)); }
 
 echo ""
-echo "negative controls: $PASS caught, $FAIL not caught."
-[ "$FAIL" -eq 0 ]
+echo "negative controls: $PASS of $DECLARED caught, $FAIL failed."
+[ "$PASS" -eq "$DECLARED" ] && [ "$FAIL" -eq 0 ]

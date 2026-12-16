@@ -134,8 +134,14 @@ PowerShell tools. In every mode, warn and off included:
   `eval "$(curl …)"`), a policy downgrade (including deleting the file or the `mode` key) or an
   unknown mode, any Bash command that touches the policy file or `.craftsman/` and isn't read-only,
   rewriting remote-tracking refs, and guard failure (unreadable input, a helper crash, non-zero
-  exit, bad output or a timeout: deny when the call looks mandatory-class, ask otherwise; missing
-  Python: deny for protected actions);
+  exit, bad output or a timeout: deny malformed input and any call that looks mandatory-class or
+  writes a manifest, ask otherwise; missing Python: the same calls are denied, the rest run);
+- every invocation in a command is judged by its own flags, version and source. An approval counts
+  only for the directory the install writes to (`--prefix`, `-C`, `--cwd`, workspace and global
+  flags, a preceding `cd`, `npm_config_prefix`); when the text doesn't settle that directory, no
+  approval counts;
+- policy and approvals are read from the base commit's own objects: replace refs, grafts and `GIT_*`
+  redirections are ignored, and each object must hash to its id, so an alternate can't swap it;
 - ask (deny under `deny`): other policy edits, an unreadable or malformed policy file, writing an
   approved state into a decision record, Bash changes under `docs/decisions/`, changing `origin`,
   lookalike names, private names from a public index, non-default registries, direct URL installs,
@@ -152,6 +158,8 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), `npm pkg set`, vendored copies and
   unrecognised installers. Control: the **Claude Code sandbox** (default-deny network, no writes
   outside the project) so whatever runs can't fetch or exfiltrate.
+- **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
+  (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly. Control:
   **branch protection** on the remote plus **OS permissions** / sandbox `denyWrite` on `.git`.
 - **The user-level policy file and `~/.claude`** (deleting them is not a Bash command the guard
@@ -160,8 +168,9 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   Control: the **sandbox's default-deny network**.
 - **Claude Code older than 2.1.295:** the guard is registered with `onFailure: "block"`, so a hook
   that can't start, exits with an error or hits Claude Code's own timeout blocks the call. Older
-  versions don't have that setting, and there such a failure lets the call through; the guard's own
-  watchdog still answers in 10 s. Control: update Claude Code; the sandbox.
+  versions don't have that setting, and there such a failure lets the call through; the guard still
+  answers by itself: its watchdog after 10 s, and the hook script after 15 s if Python never gets
+  that far (Claude Code waits 30 s). Control: update Claude Code; the sandbox.
 - **Tools other than Bash, PowerShell, Edit, Write and MultiEdit** (MCP servers, notebooks). Control:
   permission rules and MCP allowlists.
 - **Whether the session is sandboxed at all** (see section 5). Control: settings, checked by

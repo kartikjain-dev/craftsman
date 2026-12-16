@@ -167,6 +167,9 @@ PREFIX_VALUE_FLAGS = {"sudo": {"-u", "-g", "-C", "-h", "-p", "-U", "-D", "-R", "
                       "timeout": {"-s", "--signal", "-k", "--kill-after"},
                       "gtimeout": {"-s", "--signal", "-k", "--kill-after"}, "caffeinate": {"-t", "-w"},
                       "start-process": {"-workingdirectory", "-verb", "-windowstyle", "-credential"}}
+# Prefix flags that change the directory; group 1 is an attached value.
+CHDIR_FLAGS = {"env": r"^(?:-C|--chdir=?)(.*)$", "sudo": r"^(?:-D|--chdir=?|-i$|--login$)(.*)$",
+               "start-process": r"^-workingdirectory()$"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "ash", "busybox"}
 INTERPRETERS = SHELLS | {"python", "python3", "py", "node", "deno", "bun", "perl", "ruby", "php", "pwsh",
                          "powershell", "iex", "invoke-expression", "source", ".", "eval", "osascript", "lua"}
@@ -298,9 +301,12 @@ def shell_parts(cmd, powershell=False, state=None):
     $(...), `...`, <(...) and >(...) inside it]). Splits on ; & && || | |&, ( )
     and newlines only outside quotes ({ } too in PowerShell); comments are
     dropped and redirects are marked. state["open"] is set when a quote never
-    closes, so the text can't be trusted to mean what was parsed."""
+    closes, so the text can't be trusted to mean what was parsed; state["and"]
+    says per pipeline whether it runs only after the one before it succeeded,
+    in the same shell."""
     pipelines, pipe, cur, nested = [], [], [], []
     i, n, q = 0, len(cmd), None
+    ands, joined, closed = [], False, False
 
     def last():
         return cur[-1][-1:] if cur else ""
@@ -311,10 +317,14 @@ def shell_parts(cmd, powershell=False, state=None):
             pipe.append((text, list(nested)))
         del cur[:], nested[:]
 
-    def flush_pipe():
+    def flush_pipe(is_and=False):
+        nonlocal joined, closed
         flush_cmd()
         if pipe:
             pipelines.append(list(pipe))
+            ands.append(joined)
+            joined = is_and and not closed  # a subshell's cd ends with it
+        closed = False
         del pipe[:]
 
     while i < n:
@@ -386,7 +396,7 @@ def shell_parts(cmd, powershell=False, state=None):
             i += 2 if cmd[i + 1:i + 2] == "&" else 1
             continue
         if c == "&":
-            flush_pipe()
+            flush_pipe(cmd[i + 1:i + 2] == "&")
             i += 2 if cmd[i + 1:i + 2] == "&" else 1
             continue
         if c == "(":  # a subshell keeps its pipeline; after a word it starts a new command
@@ -396,6 +406,7 @@ def shell_parts(cmd, powershell=False, state=None):
             continue
         if c == ")":
             flush_cmd()
+            closed = True
             i += 1
             continue
         if c in ";\n" or powershell and c in "{}":
@@ -406,7 +417,7 @@ def shell_parts(cmd, powershell=False, state=None):
         i += 1
     flush_pipe()
     if state is not None:
-        state["open"] = q is not None
+        state["open"], state["and"] = q is not None, ands
     return pipelines
 
 
@@ -469,8 +480,14 @@ def strip_prefix(toks):
             if split:  # env -S 'cmd args' is a command line of its own
                 toks = tokens_of(split.group(1) or (toks.pop(0) if toks else "")) + toks
                 break
+            value = None
             if (flag if word != "start-process" else flag.lower()) in takes_value and toks:
-                toks.pop(0)
+                value = toks.pop(0)
+            moved = re.match(CHDIR_FLAGS.get(word, r"(?!)"), flag, re.I if word == "start-process" else 0)
+            if moved:
+                assigns.append("--chdir=" + (moved.group(1) or value or "$unknown"))
+        if word == "xargs":
+            assigns.append("--xargs")  # more arguments follow than the text shows
         if word in ("start", "start-process", "saps"):
             toks = [x for t in toks if not re.match(r"^-(argumentlist|args|wait|nonewwindow|passthru|filepath)$", t, re.I)
                     for x in re.split(r"[,\s]+", t) if x]
@@ -481,6 +498,110 @@ def strip_prefix(toks):
     if toks:
         toks[0] = cmd_name(toks[0])
     return canonical(toks), assigns
+
+
+# --------------------------------------------------------------------------
+# Where an install lands. Every directory it may use is tracked; None means it
+# can't be told, and then no approval covers the package.
+# --------------------------------------------------------------------------
+
+NODE_TOOLS = {"npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx"}
+DIR_FLAGS = dict({t: ("--prefix", "-C", "--dir", "--cwd") for t in NODE_TOOLS},
+                 pip=("-t", "--target", "--prefix", "--root"),
+                 uv=("--directory", "--project", "--target", "--prefix"), uvx=("--directory", "--project"),
+                 poetry=("-C", "--directory", "-P", "--project"), pdm=("-p", "--project"),
+                 cargo=("-C", "--manifest-path", "--root"), go=("-C",), composer=("-d", "--working-dir"),
+                 gem=("-i", "--install-dir"), flutter=("-C", "--directory"), dart=("-C", "--directory"))
+# A global install, or workspaces picked by name.
+ELSEWHERE_FLAGS = ("--global", "--location", "--workspace", "--workspaces", "--filter", "--recursive")
+# The same through the environment (PowerShell: $env:NAME = ...).
+TARGET_ENV = re.compile(r"^(\$env:)?(npm_config_(prefix|local_prefix|global|location|workspaces?|dir)|pip_(target|prefix|root)"
+                        r"|uv_(project|working_directory|directory)|bundle_gemfile|composer|cargo_install_root)(=|$)", re.I)
+PROJECT_FILES = dict({t: ("package.json", "node_modules") for t in NODE_TOOLS}, uv=("pyproject.toml",),
+                     poetry=("pyproject.toml",), pdm=("pyproject.toml",), cargo=("Cargo.toml",), go=("go.mod",))
+CD_CMDS = {"cd", "chdir", "pushd", "popd", "set-location", "sl", "push-location", "pop-location"}
+CD_FIRST = re.compile(r"^(?:(?:\{|then|else|do)\s+)*(?:%s)\b" % "|".join(CD_CMDS), re.I)
+LOOP_FIRST = re.compile(r"^(?:(?:\{|then|else|do|if|!)\s+)*(?:for|while|until|select|function|repeat|foreach\S*|%)(?:\s|$)", re.I)
+FUNCTION = re.compile(r"(?:^|[;&|{\n])\s*[\w-]+\s*\(\s*\)")
+
+
+def resolve_dir(base, path):
+    """`path` as `cd` or a --prefix flag sees it from `base`, links resolved;
+    None when the text doesn't settle it."""
+    if re.match(r"^\$\(git rev-parse --show-toplevel\)$", path or "") and base:
+        return os.path.realpath(find_root(base))
+    if base is None or not path or path == "-" or re.search(r"[$`*?\[{%]", path):
+        return None
+    if os.name == "nt":  # Git Bash spells C:\\x as /c/x
+        path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", path) + ("/" if re.match(r"^/[A-Za-z]$", path) else "")
+    path = os.path.join(base, os.path.expanduser(path))
+    real = os.path.realpath(path)
+    # `link/..` is one place to a shell's cd and another to everything else.
+    return real if real == os.path.realpath(os.path.normpath(path)) else None
+
+
+def project_dir(d, tool):
+    """The project a package manager started in `d` works on: the nearest
+    directory up the tree with its project file, else `d`."""
+    here = d
+    while here and tool in PROJECT_FILES:
+        if any(os.path.exists(os.path.join(here, f)) for f in PROJECT_FILES[tool]):
+            return here
+        if os.path.dirname(here) == here:
+            break
+        here = os.path.dirname(here)
+    return d
+
+
+def flag_is(flag, names):
+    """`flag` is one of `names`, or an abbreviation of a long one (npm and pip accept those)."""
+    return flag in names or len(flag) > 4 and any(n.startswith(flag) for n in names if n.startswith("--"))
+
+
+def target_dirs(toks, assigns, dirs, runner=False):
+    for a in assigns:
+        if a.startswith("--chdir="):  # env -C, sudo -D
+            dirs = [resolve_dir(d, a[8:]) for d in dirs]
+        elif a == "--xargs" or TARGET_ENV.match(a):
+            return [None]
+    tool, named = toks[0], []
+    for i, t in enumerate(toks[1:], 1):
+        if t == "--":
+            break
+        flag, eq, val = t.partition("=")
+        names = DIR_FLAGS.get(tool, ())
+        if not flag.startswith("-"):
+            continue
+        if flag_is(flag, names):
+            val = val if eq else (toks[i + 1:] or [""])[0]
+            named.append(os.path.dirname(val) or "." if flag == "--manifest-path" else val)
+        elif flag[:2] in names and not flag.startswith("--"):  # -Cdir
+            named.append(t[2:])
+        elif tool in NODE_TOOLS and not runner and (
+                flag_is(flag, ELSEWHERE_FLAGS) or re.match(r"^-[A-Za-z]*[gwrF]", flag)):
+            return [None]
+    if named:
+        return [resolve_dir(d, v) for d in dirs for v in named]
+    return [project_dir(d, tool) for d in dirs]
+
+
+def sets_target(toks, assigns):
+    """True when a command may redirect the installs after it: a variable, a
+    package manager's saved configuration, an alias or a trap."""
+    if not toks:
+        return any(TARGET_ENV.match(a) for a in assigns)
+    if toks[0] in MANAGERS:
+        return "set" in toks[1:3]
+    return toks[0] in ("alias", "trap") or any(TARGET_ENV.match(t) for t in toks)
+
+
+def moves_to(toks, assigns, base, powershell):
+    """The directory a cd-like command leaves the shell in."""
+    args = [t for t in toks[1:] if not t.startswith("-") or t == "-"]
+    if toks[0] in ("popd", "pop-location") or len(args) > 1 or any(a.startswith("CDPATH=") for a in assigns) \
+            or not args and (powershell or toks[0] != "cd"):
+        return None
+    return resolve_dir(base, args[0] if args else "~")
 
 
 def canonical(toks):
@@ -508,11 +629,11 @@ def canonical(toks):
     if tool not in MANAGERS:
         return toks
     if tool == "yarn" and toks[1:2] == ["global"]:
-        toks = [tool] + toks[2:]
+        toks = [tool, "--global"] + toks[2:]
     elif tool == "yarn" and toks[1:2] == ["workspace"]:
-        toks = [tool] + toks[3:]
+        toks = [tool, "--workspace=" + (toks[2:] or [""])[0]] + toks[3:]
     elif tool == "yarn" and toks[1:3] == ["workspaces", "foreach"]:
-        toks = [tool] + toks[3:]
+        toks = [tool, "--workspaces"] + toks[3:]
     aliases = SUB_ALIASES.get(tool, {})
     subs = {p[1] for p, _ in INSTALLERS + RUNNERS if p[0] == tool and len(p) > 1} | set(aliases) | OTHER_SUBS
     lead, i = [], 1
@@ -567,19 +688,27 @@ SCRIPTED_PREFIXES = {
 
 
 def scripts_disabled(prefix, rest, assigns):
-    """True only when install-time scripts are verifiably off for this command."""
+    """True only when install-time scripts are verifiably off for this command:
+    the command line beats the environment, and one value that turns them on
+    (or that can't be read) is enough."""
     tool = prefix[0]
-    # A later flag can turn scripts or source builds back on.
-    if any(re.match(r"^--(no-ignore-scripts|ignore-scripts=(?!true$)|no-binary|only-binary=(?!:all:$))", t)
-           for t in rest) or any(
-            t == "--ignore-scripts" and rest[i + 1:i + 2] == ["false"] or
-            t == "--only-binary" and rest[i + 1:i + 2] != [":all:"] for i, t in enumerate(rest)):
+    rest = rest[:rest.index("--")] if "--" in rest else rest
+    if any(re.match(r"^--(no-bi|only-b[a-z-]*=(?!:all:$))", t) for t in rest) or any(
+            re.match(r"^--only-b[a-z-]*$", t) and rest[i + 1:i + 2] != [":all:"] for i, t in enumerate(rest)):
         return False
     if tool in ("npm", "pnpm", "yarn", "bun"):
-        if any(re.match(r"^npm_config_ignore_scripts=(true|1)$", a, re.I) for a in assigns):
-            return True
-        if any(t in ("--ignore-scripts", "--ignore-scripts=true") for t in rest):
-            return True
+        cli = []
+        for i, t in enumerate(rest):
+            m = re.match(r"^--(no-)?(ignore-s[a-z-]*)(?:=(.*))?$", t)
+            if m and "ignore-scripts".startswith(m.group(2)):  # npm also takes abbreviations
+                value = m.group(3) if m.group(3) is not None else "false" if rest[i + 1:i + 2] == ["false"] else "true"
+                cli.append(not m.group(1) and m.group(2) == "ignore-scripts" and value.lower() in ("true", "1"))
+        if cli:
+            return all(cli)
+        env = [a.split("=", 1)[1].lower() in ("true", "1") for a in assigns
+               if re.match(r"^npm_config_ignore_scripts=", a, re.I)]
+        if env and tool != "bun":  # bun has no such variable
+            return all(env)
         if tool == "yarn":  # yarn berry: --mode skip-build
             return "--mode=skip-build" in rest or any(
                 rest[i] == "--mode" and rest[i + 1:i + 2] == ["skip-build"] for i in range(len(rest)))
@@ -602,11 +731,12 @@ class Scan:
     """What a tool call would do. `pkgs` are judged by the policy mode;
     `floors` are mandatory boundaries that apply whatever the mode."""
 
-    def __init__(self):
-        self.pkgs = []     # (eco, name, spec, flags)
+    def __init__(self, cwd=None):
+        self.dirs = [os.path.realpath(cwd or os.getcwd())]  # where the command being read may run; None: unknown
+        self.pkgs = []     # (eco, name, spec, flags, dirs), one per invocation
         self.floors = []   # (decision "ask"|"deny", message)
-        self.runners = []  # (eco, name, spec, how) how: "bin" | "pkg"
-        self.project_installs = []  # commands that install the whole project with scripts on
+        self.runners = []  # (eco, name, spec, how, dirs) how: "bin" | "pkg"
+        self.project_installs = []  # (command, dirs): installs of the whole project with scripts on
 
     def floor(self, decision, msg):
         if (decision, msg) not in self.floors:
@@ -661,9 +791,13 @@ def git_subcommand(toks):
     return "", []
 
 
-def check_git(toks, scan):
+def check_git(toks, scan, assigns=()):
     """Rewriting the refs or the remote that approvals are read from."""
     sub, args = git_subcommand(toks)
+    if sub == "symbolic-ref" and "--xargs" not in assigns and len(args) - sum(
+            a in ("--short", "-q", "--quiet", "--recurse", "--no-recurse") for a in args) == 1 and \
+            re.match(r"^[\w./]+$", args[-1]):
+        return sub  # one plain ref name and no value or -d: prints where it points
     if any(t == "-c" and re.match(r"(remote|url)\.", v, re.I) for t, v in zip(toks, toks[1:])) or \
             sub == "config" and any(re.match(r"url\.", a, re.I) for a in args):
         scan.floor("ask", "approval-source change: this git call sets remote.* or url.*, which changes where the "
@@ -879,9 +1013,18 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 for part in body.split("`")[1::2]:
                     packages_from_bash(part, scan, depth + 1)
     state, fetched = {}, False
-    for pipe in shell_parts(cmd, powershell, state):
+    pipes = [[(text, nested) + simple(text) for text, nested in pipe] for pipe in shell_parts(cmd, powershell, state)]
+    entry_dirs = possible = here = scan.dirs
+    words = [(text, toks) for parsed in pipes for text, _, toks, _, _ in parsed if toks]
+    if any(toks[0] in CD_CMDS for _, toks in words) and (
+            "CDPATH" in cmd or FUNCTION.search(cmd) or any(LOOP_FIRST.match(text) for text, _ in words)) or \
+            any(toks[0] in ("ln", "mklink", "junction", "mount", "new-item", "ni") for _, toks in words) or \
+            any(sets_target(toks, assigns) for parsed in pipes for _, _, toks, assigns, _ in parsed):
+        possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
+    for parsed, after in zip(pipes, state["and"]):
         kinds = []
-        parsed = [(text, nested) + simple(text) for text, nested in pipe]
+        # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
+        scan.dirs = here = here if after else possible
         read_only_pipe = all(not toks or toks[0].lower() in READ_ONLY_CMDS | FILTERS or toks[0] == "git"
                              for _, _, toks, _, _ in parsed)
         for n, (text, nested, toks, assigns, redirs) in enumerate(parsed):
@@ -890,7 +1033,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             # interpreter / eval / source over $(curl ...) or <(curl ...).
             if kind == "code-from-stdin" and any(k in ("fetch", "decode") for k in kinds):
                 scan.floor("deny", "remote or decoded execution: `%s` runs code piped in from a download or a "
-                                   "decoder" % " | ".join(t.split()[0] for t, _ in pipe if t)[:120])
+                                   "decoder" % " | ".join(t[0].split()[0] for t in parsed if t[0])[:120])
             elif kind == "code-from-stdin" and n and fetched:  # { curl ...; } | sh
                 scan.floor("deny", "remote or decoded execution: a shell runs piped code in a command that also "
                                    "downloads or decodes something")
@@ -905,7 +1048,12 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 packages_from_bash(body, scan, depth + 1, powershell)
             if toks or redirs:
                 classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe)
+            if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
+                moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
+                possible = list(possible) + [d for d in moved if d not in possible]
+                here = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
         fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
+    scan.dirs = entry_dirs
     if state["open"] and depth == 0:
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
     return scan
@@ -938,8 +1086,11 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
             if t in ("-exec", "-execdir", "-ok", "-okdir", "-x", "-X") and toks[i + 1:]:
                 inner, env = strip_prefix(toks[i + 1:])
                 if inner:
+                    here = scan.dirs
+                    scan.dirs = [None] if t in ("-execdir", "-okdir") else here
                     classify(inner, env, scan, depth)
-    sub = check_git(toks, scan) if toks[0] == "git" else ""
+                    scan.dirs = here
+    sub = check_git(toks, scan, assigns) if toks[0] == "git" else ""
     named = toks
     if toks[0] in ("git", "gh"):  # prose, not paths
         prose = {"-m", "--message", "--title", "-t", "--body", "-b", "--subject", "--notes", "-n"}
@@ -964,14 +1115,14 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
             scan.floor("ask", "decision record %s written through Bash (only the owner approves; an agent may "
                               "draft AWAITING_OWNER_DECISION)" % os.path.basename(target))
         elif manifest_kind(target):
-            scan.pkgs.append(("bash-write", "%s (written through Bash)" % os.path.basename(target), "", set()))
+            scan.pkgs.append(("bash-write", "%s (written through Bash)" % os.path.basename(target), "", set(), ()))
     staging = toks[0] == "git" and sub in ("add", "commit", "stage", "restore", "reset")
     if refs_decisions and not read_only and not staging and not any(is_decision_record(t) for t in writes):
         scan.floor("ask", "decision record changed through Bash (`%s`); only the owner approves"
                    % " ".join(toks)[:100])
     runner = next(((p, e) for p, e in RUNNERS if toks[: len(p)] == p), None)
     if runner:
-        parse_runner(toks, runner, scan, depth)
+        parse_runner(toks, runner, scan, depth, target_dirs(toks, assigns, scan.dirs, runner=True))
         return
     if toks[:1] == ["yarn"] and all(t.startswith("-") for t in toks[1:]) and \
             not {"--version", "-v", "--help", "-h"} & set(toks[1:]):
@@ -1011,17 +1162,18 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
         flags.add("registry")
         scan.floor("ask", "untrusted registry or index (%s): a package from a non-default source "
                           "is the dependency-confusion path" % ", ".join(registry)[:120])
+    dirs = target_dirs(toks, assigns, scan.dirs)
     scripted = tuple(prefix) in SCRIPTED_PREFIXES and not scripts_disabled(tuple(prefix), rest, assigns)
     if scripted and names:
         flags.add("scripts")
     elif scripted:
-        scan.project_installs.append(" ".join(toks[:len(prefix) + 2])[:80])
+        scan.project_installs.append((" ".join(toks[:len(prefix) + 2])[:80], dirs))
     for n, spec in names:
         if n:
-            scan.pkgs.append((eco, n, spec, set(flags)))
+            scan.pkgs.append((eco, n, spec, set(flags), dirs))
 
 
-def parse_runner(toks, runner, scan, depth):
+def parse_runner(toks, runner, scan, depth, dirs):
     """Every package a runner invocation selects: each -p/--package (npm) or
     --from/--spec/--with/-w (uv, pipx) value, also in --flag=value form and
     comma lists, and, when none is given, the first positional token.
@@ -1057,21 +1209,21 @@ def parse_runner(toks, runner, scan, depth):
             positional = t
             break
     for spec in selected:
-        scan.runners.append((eco, strip_version(eco, spec), spec, "pkg"))
+        scan.runners.append((eco, strip_version(eco, spec), spec, "pkg", dirs))
     if prefix == ["uv", "run"]:
         return
     if prefix[1:] in (["init"], ["create"]) and positional and not positional.startswith((".", "/", "~")):
-        scan.runners.append((eco, "create-" + positional, positional + " (its create-* package)", "pkg"))
+        scan.runners.append((eco, "create-" + positional, positional + " (its create-* package)", "pkg", dirs))
         return
     if positional and not selected and not positional.startswith((".", "/", "~")):
-        scan.runners.append((eco, strip_version(eco, positional), positional, "bin"))
+        scan.runners.append((eco, strip_version(eco, positional), positional, "bin", dirs))
 
 
 def bash_write_targets(toks, redirs=()):
     """Files a simple command writes: redirect targets, tee arguments, the file
     operands of sed -i / perl -i / yq -i, output options, and the last operand
     of cp / mv."""
-    out = [t for op, t in redirs if ">" in op and t and not re.match(r"^(\d+|-)$", t)]
+    out = [t for op, t in redirs if ">" in op and t and not re.match(r"^(\d+|-|/dev/(null|stdout|stderr|tty)|nul|\$null)$", t, re.I)]
     cmd, args = toks[0], toks[1:]
     plain = [a for a in args if not a.startswith("-")]
     out += [a.split("=", 1)[1] for a in args if re.match(r"^(--output|--output-file|of)=", a)]
@@ -1456,13 +1608,11 @@ def norm(name):
 def find_root(start):
     """git toplevel of the nearest existing directory, else the nearest ancestor
     holding .craftsman/ or docs/decisions/, else that directory."""
-    import subprocess
     d = os.path.abspath(start)
     while not os.path.isdir(d) and os.path.dirname(d) != d:
         d = os.path.dirname(d)
     try:
-        out = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"],
-                             capture_output=True, text=True, timeout=3)
+        out = git(d, "rev-parse", "--show-toplevel")
         if out.returncode == 0 and out.stdout.strip():
             return out.stdout.strip()
     except Exception:
@@ -1503,9 +1653,53 @@ def front_matter_text(text):
     return data
 
 
-def git(root, *args):
+# Variables that point git at another repository, object store or ref namespace.
+GIT_REDIRECTS = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE"}
+
+
+def git(root, *args, **kw):
     import subprocess
-    return subprocess.run(["git", "--no-replace-objects", "-C", root] + list(args), capture_output=True, text=True, timeout=3)
+    env = {k: v for k, v in os.environ.items() if k.upper() not in GIT_REDIRECTS}
+    return subprocess.run(["git", "--no-replace-objects", "-C", root] + list(args), capture_output=True,
+                          text=kw.get("text", True), timeout=3, env=env)
+
+
+def git_object(root, kind, oid, cache={}):
+    """The raw object, or None unless its bytes hash to `oid`. Git doesn't check
+    that on a read, so an alternate or an edited object file could otherwise
+    serve other content under the base commit's id."""
+    import hashlib
+    if (root, oid) not in cache:
+        out = git(root, "cat-file", kind, oid, text=False)
+        ok = out.returncode == 0 and hashlib.sha1(
+            ("%s %d\0" % (kind, len(out.stdout))).encode() + out.stdout).hexdigest() == oid
+        cache[root, oid] = out.stdout if ok else None
+    return cache[root, oid]
+
+
+def tree_at(root, sha, rel):
+    """{name: (is a directory, oid)} of directory `rel` at commit `sha`, {} when
+    the commit has no such directory. Raises ValueError on an object that is
+    missing or not what its id says."""
+    commit = git_object(root, "commit", sha)
+    if commit is None:
+        raise ValueError("commit")
+    oid = commit[5:45].decode("ascii")
+    for part in [""] + [x for x in rel.split("/") if x]:
+        if part:
+            is_dir, oid = entries.get(part, (False, None))
+            if not is_dir:
+                return {}
+        raw, entries = git_object(root, "tree", oid), {}
+        if raw is None:
+            raise ValueError("tree")
+        while raw:
+            head, raw = raw.split(b"\0", 1)
+            mode, name = head.split(b" ", 1)
+            entries[name.decode("utf-8", "replace")] = (mode == b"40000", raw[:20].hex())
+            raw = raw[20:]
+    return entries
 
 
 def _rev(root, ref):
@@ -1540,15 +1734,14 @@ def base_commit(root, user_texts):
 def show_at_status(root, sha, rel):
     """(text, status) of a file at a commit: missing, ok or unreadable."""
     try:
-        ls = git(root, "ls-tree", sha, "--", rel)
-        if ls.returncode != 0:
-            return "", "unreadable"
-        if not ls.stdout.strip():
+        folder, _, name = rel.rpartition("/")
+        is_dir, oid = tree_at(root, sha, folder).get(name, (False, None))
+        if oid is None:
             return "", "missing"
-        out = git(root, "cat-file", "-p", "%s:%s" % (sha, rel))
-        if out.returncode != 0 or "\x00" in out.stdout:
+        text = None if is_dir else git_object(root, "blob", oid)
+        if text is None or b"\0" in text:
             return "", "unreadable"
-        return out.stdout, "ok"
+        return text.decode("utf-8").replace("\r\n", "\n"), "ok"
     except Exception:
         return "", "unreadable"
 
@@ -1568,13 +1761,20 @@ def not_expired(value, today):
 
 
 def records_at(root, sha):
-    """[(path, front matter)] for docs/decisions/*.md as they are at commit `sha`, in file-name order."""
+    """[(path, front matter)] for docs/decisions/*.md as they are at commit `sha`,
+    in file-name order; none at all when one can't be read, since that one may
+    be a revocation."""
     try:
-        names = git(root, "ls-tree", "--name-only", sha, "docs/decisions/").stdout.split()
+        names = sorted(n for n in tree_at(root, sha, "docs/decisions") if n.endswith(".md"))
     except Exception:
         return []
-    return [(os.path.normpath(os.path.join(root, rel)), front_matter_text(show_at(root, sha, rel)))
-            for rel in sorted(n for n in names if n.endswith(".md"))]
+    out = []
+    for n in names:
+        text, status = show_at_status(root, sha, "docs/decisions/" + n)
+        if status != "ok":
+            return []
+        out.append((os.path.normpath(os.path.join(root, "docs", "decisions", n)), front_matter_text(text)))
+    return out
 
 
 def records_local(root):
@@ -1687,7 +1887,7 @@ class Policy:
 
     def __init__(self, root):
         rel = ".craftsman/integration-policy.yaml"
-        self.errors, self.texts, self.trusted, sources = [], [], [], []
+        self.errors, self.texts, self.trusted, self.user, sources = [], [], [], [], []
         env = os.environ.get("CRAFTSMAN_DEPENDENCY_GUARD", "").strip().lower()
         if env:
             sources.append(("CRAFTSMAN_DEPENDENCY_GUARD", env))
@@ -1715,6 +1915,8 @@ class Policy:
             self.texts.append(text)
             if trusted:
                 self.trusted.append(text)
+            if any(src == u for u, _, _ in user):
+                self.user.append(text)
             m = mode_in(text)
             if m is not None:
                 sources.append((src, m))
@@ -1729,9 +1931,9 @@ class Policy:
     def trusted_list(self, key):
         return [x for t in self.trusted for x in policy_list(t, key)]
 
-    def trusted_flag(self, key):
+    def trusted_flag(self, key, texts=None):
         return any(str(policy_scalar(t, key) or "").lower() in ("approved", "true", "allow", "allowed")
-                   for t in self.trusted)
+                   for t in (self.trusted if texts is None else texts))
 
 
 # --------------------------------------------------------------------------
@@ -1962,15 +2164,16 @@ def integrity_for(fm, name, version):
     return None
 
 
-def lock_entry(root, eco, name, version):
-    """(present, integrity) for name@version in the project's npm lockfile."""
-    if eco != "npm":
-        return False, None
-    d = _lock_packages(_read(os.path.join(root, "package-lock.json")))
-    meta = (d or {}).get("node_modules/" + name)
-    if not meta or str(meta.get("version")) != version:
-        return False, None
-    return True, meta.get("integrity")
+def lock_entries(root, eco, name, version, where):
+    """The integrity (or None) of name@version in each npm lockfile that governs
+    `where`: its own and, for workspaces, those above it up to the root."""
+    out, parts = [], [] if where == "." else where.split("/")
+    for n in range(len(parts), -1, -1) if eco == "npm" else ():
+        for lock in ("npm-shrinkwrap.json", "package-lock.json"):
+            meta = (_lock_packages(_read(os.path.join(root, *(parts[:n] + [lock])))) or {}).get("node_modules/" + name)
+            if meta and str(meta.get("version")) == version:
+                out.append(meta.get("integrity"))
+    return out
 
 
 def in_paths(fm, where):
@@ -1985,7 +2188,7 @@ def in_paths(fm, where):
     return False
 
 
-def binding_problems(fm, eco, name, spec, flags, root, where, owners):
+def binding_problems(fm, eco, name, spec, flags, root, dirs, owners):
     """[] when the base-commit record fully binds this package: approved state,
     scope, paths, ecosystem, an exact pinned version inside versions, a digest
     for that version (equal to the lockfile's when it has one), a passed
@@ -1995,10 +2198,14 @@ def binding_problems(fm, eco, name, spec, flags, root, where, owners):
         errs.append("no ecosystem")
     elif norm(fm["ecosystem"]) != norm(eco):
         errs.append("approved for ecosystem %s, not %s" % (fm["ecosystem"], eco))
+    places = sorted({_rel(d, root) or "" for d in dirs} or {""})
+    if places[0] == "":
+        errs.append("the directory it installs into is outside this repository or can't be told from the command")
     if not fm.get("paths"):
         errs.append("no paths (the approval's scope in the tree)")
-    elif not in_paths(fm, where):
-        errs.append("%s is outside the approved paths %s" % (where, ", ".join(_as_list(fm["paths"]))))
+    for where in places:
+        if where and fm.get("paths") and not in_paths(fm, where):
+            errs.append("%s is outside the approved paths %s" % (where, ", ".join(_as_list(fm["paths"]))))
     src = source_of(spec)
     if src != "registry" and str(fm.get("source", "")).strip() != spec.strip():
         errs.append("source %s (%s) is not the approved source" % (src, spec[:80]))
@@ -2015,11 +2222,11 @@ def binding_problems(fm, eco, name, spec, flags, root, where, owners):
             errs.append("no integrity digest approved for %s@%s" % (name, v))
         elif not DIGEST.match(dig):
             errs.append("integrity %r is not a digest" % dig[:40])
-        present, lock_dig = lock_entry(root, eco, name, v)
-        if present and not lock_dig:
-            errs.append("package-lock.json has no integrity for %s@%s" % (name, v))
-        elif present and dig and lock_dig != dig:
-            errs.append("package-lock.json integrity for %s@%s differs from the approved digest" % (name, v))
+        for lock_dig in [x for where in places if where for x in lock_entries(root, eco, name, v, where)]:
+            if not lock_dig:
+                errs.append("package-lock.json has no integrity for %s@%s" % (name, v))
+            elif dig and lock_dig != dig:
+                errs.append("package-lock.json integrity for %s@%s differs from the approved digest" % (name, v))
     if not str(fm.get("preflight", "")).lower().startswith("passed"):
         errs.append("no passed preflight on the record (preflight: passed <date>)")
     if owners and str(fm.get("approved_by", "")).strip().lower() not in [o.lower() for o in owners]:
@@ -2265,7 +2472,7 @@ def scan_edit(tool, ti, path, scan, pol):
             if prev is None or re.sub(r"\s+", "", prev[1]) != re.sub(r"\s+", "", v):
                 scan.pkgs.append(("override", "%s %s in %s (rewrites what a dependency resolves to)"
                                   % (e == "override" and "dependency override" or "dependency source", n,
-                                     os.path.basename(path)), v, set()))
+                                     os.path.basename(path)), v, set(), ()))
             continue
         spec = manifest_spec(e, n, v) if e not in ("mcp", "image", "maven", "nuget") else str(v)
         flags = set()
@@ -2274,14 +2481,14 @@ def scan_edit(tool, ti, path, scan, pol):
         if e == "npm" and str(v).strip() in ("*", "latest", ""):
             flags.add("mutable")
         if prev is None:
-            scan.pkgs.append((e, n, spec, flags))
+            scan.pkgs.append((e, n, spec, flags, scan.dirs))
             continue
         if re.sub(r"\s+", "", prev[1]) == re.sub(r"\s+", "", v):
             continue
         if source_of(prev[1]) != source_of(v) or source_of(v) != "registry":
-            scan.pkgs.append((e, n, spec, flags | {"changed", "source: %s -> %s" % (prev[1][:60], str(v)[:60])}))
+            scan.pkgs.append((e, n, spec, flags | {"changed", "source: %s -> %s" % (prev[1][:60], str(v)[:60])}, scan.dirs))
         else:
-            scan.pkgs.append((e, n, spec, flags | {"bump", "version: %s -> %s" % (prev[1][:40], str(v)[:40])}))
+            scan.pkgs.append((e, n, spec, flags | {"bump", "version: %s -> %s" % (prev[1][:40], str(v)[:40])}, scan.dirs))
     if kind == "json":
         try:
             os_ = (json.loads(old).get("scripts") or {}) if old.strip().startswith("{") else {}
@@ -2295,9 +2502,10 @@ def scan_edit(tool, ti, path, scan, pol):
     return True
 
 
-def judge(scan, root, pol, today, where):
+def judge(scan, root, pol, today):
     """(uncovered, covered) package labels; adds floors for lookalikes,
-    private-package confusion and unapproved lifecycle scripts."""
+    private-package confusion and unapproved lifecycle scripts. Every invocation
+    is judged: the same package can come with other flags, version or target."""
     import fnmatch
     on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}
     revoked = revoked_locally(records_local(root), today)
@@ -2306,11 +2514,11 @@ def judge(scan, root, pol, today, where):
     private = [p for t in pol.texts for p in policy_list(t, "private_packages")]
     owners = pol.trusted_list("owners")
     uncovered, covered, seen = [], [], set()
-    for eco, name, spec, flags in scan.pkgs:
+    for eco, name, spec, flags, dirs in scan.pkgs:
         key = norm(name)
-        if (key, eco) in seen:
+        if (eco, name, spec, frozenset(flags), tuple(dirs)) in seen:
             continue
-        seen.add((key, eco))
+        seen.add((eco, name, spec, frozenset(flags), tuple(dirs)))
         if eco in ("bash-write", "override"):
             uncovered.append(name)
             continue
@@ -2321,7 +2529,7 @@ def judge(scan, root, pol, today, where):
         if any(fnmatch.fnmatch(name.lower(), p.lower()) for p in private) and "registry" not in flags:
             scan.floor("ask", "dependency confusion: %s matches private_packages but no private registry is named" % name)
         fm = on_base.get(key) if key not in revoked else None
-        problems = binding_problems(fm, eco, name, spec, flags, root, where, owners) if fm else None
+        problems = binding_problems(fm, eco, name, spec, flags, root, dirs, owners) if fm else None
         if "scripts" in flags:
             lifecycle_ok = (fm and not problems and fm["_state"] in LIFECYCLE_LEVELS
                             and str(fm.get("lifecycle_scripts", "")).lower() in ("approved", "allow", "allowed", "true"))
@@ -2343,17 +2551,19 @@ def judge(scan, root, pol, today, where):
             uncovered.append("%s (record %s: %s)%s" % (name, label, "; ".join(problems), " [%s]" % note if note else ""))
             continue
         covered.append("%s → %s" % (name, label))
-    return uncovered, covered
+    return list(dict.fromkeys(uncovered)), list(dict.fromkeys(covered))
 
 
 def _rel(path, root):
-    """path relative to root with / separators; '?' when it can't be placed
-    (another drive, a Windows path on POSIX), which matches no specific paths."""
+    """path relative to root with / separators ("." for the root itself); None
+    when it is unknown or lies outside (another drive included)."""
+    if path is None or "\\" in path and os.sep == "/":
+        return None
     try:
-        r = os.path.relpath(path, root).replace("\\", "/")
+        r = os.path.relpath(os.path.realpath(path), os.path.realpath(root)).replace("\\", "/")
     except ValueError:
-        return "?"
-    return "?" if r.startswith("..") or re.match(r"^[A-Za-z]:", r) or "\\" in path and os.sep == "/" else r
+        return None
+    return None if r == ".." or r.startswith("../") else r
 
 
 def respond(decision, reason):
@@ -2372,16 +2582,34 @@ def respond(decision, reason):
 
 _OUT_LOCK = threading.Lock()
 _DONE = [False]
-_STATE = {"mandatory": False}
-MANDATORY_HINT = re.compile(r"npx|powershell|pwsh|bunx|pnpx|dlx|uvx|pipx|uv\s+(tool|run|sync)|npm\s+(exec|x)\b|install|\badd\b|\bci\b|"
-                            r"\b(npm|pnpm|yarn|bun)\b|\bpip3?\b|\b(iex|iwr|irm|invoke-\w+)\b|encodedcommand|"
-                            r"rebuild|curl|wget|base64|eval|update-ref|symbolic-ref|set-head|refs/remotes|"
-                            r"integration-policy|\.craftsman|docs/decisions|\|\s*(ba|z|da|k)?sh\b", re.I)
+_STATE = {"mandatory": True}  # until the call has been read and looks ordinary
+MANIFEST_HINT = (r"(package|composer|\.mcp)\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^/\s]*\.(txt|in)|"
+                 r"go\.mod|\.gradle|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^/\s]*\.ya?ml")
+MANDATORY_HINT = re.compile(r"npx|powershell|pwsh|bunx|pnpx|dlx|uvx|pipx|uv\s+(tool|run|sync)|install|\badd\b|\bci\b|"
+                            r"\b(npm|pnpm|yarn|bun)\b|\bpip[\d.]*\b|\b(iex|iwr|irm|invoke-\w+)\b|encodedcommand|scriptblock|"
+                            r"\b(go|composer|bundle|poetry|pdm|cargo|gem)\s+(get|require|update|sync|run)\b|"
+                            r"rebuild|curl|wget|base64|eval|\bsource\b|<\(|update-ref|symbolic-ref|set-head|refs/remotes|"
+                            r"\bgit\b.*\b(replace|branch|remote|config)\b|"
+                            r"integration-policy|\.craftsman|docs[/\\]+decisions|\|\s*\S*(ba|z|da|k)?sh\b|"
+                            r"(>|\b(tee|sed|perl|cp|mv|yq|jq|\w+-(content|file|item|object))\b).*(" + MANIFEST_HINT + ")", re.I)
+
+
+def looks_protected(tool, ti, cwd):
+    """The quick answer for a call the guard could not finish checking."""
+    if tool in ("Bash", "PowerShell"):
+        cmd = ti.get("command")
+        return not isinstance(cmd, str) or bool(
+            MANDATORY_HINT.search(cmd) or MANDATORY_HINT.search(re.sub(r"[\"'`\\^]", "", cmd)))
+    path = ti.get("file_path")
+    return not isinstance(path, str) or not path or protected(path) or \
+        protected(os.path.realpath(os.path.join(cwd, path)))
 
 
 def watchdog(seconds):
     """A guard that hangs has checked nothing: after `seconds`, answer deny for
-    anything that looks like a mandatory-class call and ask otherwise."""
+    anything that looks like a mandatory-class call (or was never read) and ask
+    otherwise. The hook script has its own deadline for a Python that never gets
+    this far or never lets this thread run."""
     def fire():
         respond("deny" if _STATE["mandatory"] else "ask",
                 "craftsman dependency guard timed out after %ss, so this call could not be checked; it fails "
@@ -2395,7 +2623,6 @@ def watchdog(seconds):
 
 def main():
     raw = sys.stdin.read()
-    _STATE["mandatory"] = bool(MANDATORY_HINT.search(raw))
     try:
         d = json.loads(raw)
     except Exception:
@@ -2405,7 +2632,10 @@ def main():
     if not isinstance(d, dict):
         respond("deny", "craftsman dependency guard: the hook input is not a JSON object; failing closed.")
         return
-    tool = d.get("tool_name") or ""
+    tool = d.get("tool_name")
+    if not isinstance(tool, str) or not tool:
+        respond("deny", "craftsman dependency guard: the hook input names no tool; failing closed.")
+        return
     ti = d.get("tool_input")
     cwd = d.get("cwd") or os.getcwd()
     if tool not in ("Bash", "PowerShell", "Edit", "Write", "MultiEdit"):
@@ -2413,10 +2643,11 @@ def main():
     if not isinstance(ti, dict) or not isinstance(cwd, str):
         respond("deny", "craftsman dependency guard: malformed tool arguments for %s; failing closed." % tool)
         return
+    _STATE["mandatory"] = looks_protected(tool, ti, cwd)
     delay = os.environ.get("CRAFTSMAN_GUARD_SELFTEST_SLEEP")
     if delay:  # test hook for the watchdog; it can only make the answer stricter
         time.sleep(min(float(delay), 30))
-    scan, shell = Scan(), tool in ("Bash", "PowerShell")
+    scan, shell = Scan(cwd), tool in ("Bash", "PowerShell")
     if shell:
         cmd = ti.get("command")
         if not isinstance(cmd, str):
@@ -2443,36 +2674,39 @@ def main():
     pol = Policy(root)
     mode = pol.mode
     if not shell:
+        scan.dirs = [start]
+    if not shell:
         if not scan_edit(tool, ti, path, scan, pol):
             return
         what = "manifest edit" if manifest_kind(path) else "edit"
-        where = _rel(start, root)
-    else:
-        where = _rel(os.path.abspath(cwd), root)
-    where = "." if where in ("", ".") else where
     import datetime
     today = datetime.date.today()
-    for eco, name, spec, how in scan.runners:
-        local = False
-        if eco == "npm" and spec == name:
+    for eco, name, spec, how, dirs in scan.runners:
+        local = bool(dirs) and eco == "npm" and spec == name
+        for d in dirs if local else ():
+            mods = os.path.join(find_root(d), "node_modules") if d else ""
             if how == "bin":
-                b = os.path.join(root, "node_modules", ".bin", name)
-                local = any(os.path.isfile(b + ext) for ext in ("", ".cmd", ".ps1", ".exe"))
+                b = os.path.join(mods, ".bin", name)
+                found = any(os.path.isfile(b + ext) for ext in ("", ".cmd", ".ps1", ".exe"))
             else:
-                local = os.path.isfile(os.path.join(root, "node_modules", name, "package.json"))
+                found = os.path.isfile(os.path.join(mods, name, "package.json"))
+            local = local and bool(d) and found
         if not local:
             scan.floor("deny", "implicit package runner: %s would fetch and execute %s outside the project's "
                                "installed dependencies (only a binary already in node_modules/.bin counts as local). "
                                "Approved execution happens only in a disposable sandbox, never through npx/uvx/dlx "
                                "or @latest" % (eco == "npm" and "npx/dlx" or "uvx/pipx/uv", spec))
-    if scan.project_installs and not pol.trusted_flag("project_install_scripts"):
+    # The base branch's exception is for this repository; only the user-level one goes further.
+    unapproved = [c for c, dirs in scan.project_installs if not pol.trusted_flag(
+        "project_install_scripts", None if all(_rel(d, root) for d in dirs) else pol.user)]
+    if unapproved:
         scan.floor("deny", "lifecycle scripts: `%s` installs the project and runs its dependencies' install-time "
                            "scripts. Turn them off (npm/pnpm/yarn/bun --ignore-scripts; pip --only-binary=:all: "
                            "without local or editable targets; uv --no-build, and --no-install-project for uv sync), "
                            "or the owner sets project_install_scripts: approved in the user-level or base-branch "
-                           "policy" % scan.project_installs[0])
-    uncovered, covered = judge(scan, root, pol, today, where) if scan.pkgs else ([], [])
-    if mode in ("ask", "deny") and any(e == "bash-write" for e, _, _, _ in scan.pkgs):
+                           "policy" % unapproved[0])
+    uncovered, covered = judge(scan, root, pol, today) if scan.pkgs else ([], [])
+    if mode in ("ask", "deny") and any(p[0] == "bash-write" for p in scan.pkgs):
         scan.floor("deny", "manifest written through Bash: the guard can't verify what the command writes, so in "
                            "%s mode it fails closed; use the Edit/Write tools" % mode)
     for sev, msg in pol.errors:
