@@ -1,6 +1,6 @@
 ---
 name: docs-writer
-description: "Writes and updates README files, architecture notes, API references, and changelogs — grounded only in what the code does now, not speculation. Invoke for: 'update the README', 'write docs for', 'document this API', 'update the changelog', 'add documentation for', 'write architecture notes'."
+description: "Writes and updates READMEs, architecture notes, API references and changelogs, grounded only in what the code does now. Use for: update the README, write docs for, document this API, update the changelog, add documentation for, write architecture notes."
 tools:
   - Read
   - Edit

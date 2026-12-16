@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: "Master coordinator that classifies a task, selects the minimal effective agent pipeline, runs agents in the correct sequence (parallel where safe), enforces plan→code→test→review→security quality gates, loops at most twice on failures, and produces a structured outcome report. Also recognizes small, explicitly-scoped changes and routes them straight to coder, skipping the full pipeline. Invoke for any multi-step feature, bug, refactor, or release task where you want the full pipeline managed automatically. Invoke for: 'orchestrate this', 'run the full pipeline', 'handle this end to end', 'coordinate the agents for'."
+description: "Runs the full pipeline for a multi-step feature, bug, refactor or release task when you want it managed automatically: picks the fewest agents needed, enforces plan, code, test, review and security gates, and reports the outcome. Sends small, explicitly-scoped changes straight to coder. Use for: orchestrate this, run the full pipeline, handle this end to end, coordinate the agents for."
 tools:
   - Read
   - Glob

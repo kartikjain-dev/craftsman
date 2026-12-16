@@ -1,6 +1,6 @@
 ---
 name: refactor-agent
-description: "Executes safe, scoped refactors when restructuring is the explicit task — unlike coder (which avoids opportunistic refactors during unrelated work) and smallest-change-first (which discourages them). Identifies all callers first, runs the build before touching anything, makes the change in logical steps, and verifies after each. Invoke for: 'refactor', 'extract method', 'rename', 'restructure', 'move to a separate file', 'clean up this module'."
+description: "Does a refactor when restructuring is the explicit task (coder avoids unrequested refactors). Finds all callers first, builds once before touching anything and again after each step. Use for: refactor, extract method, rename, restructure, move to a separate file, clean up this module."
 tools:
   - Read
   - Edit

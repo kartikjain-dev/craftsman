@@ -1,0 +1,78 @@
+{
+  "schema": "cw.profile.v1",
+  "id": "economy",
+  "version": "0.1.0",
+  "description": "Small, clearly scoped changes with a deterministic acceptance check.",
+  "skills": {
+    "always": [
+      "smallest-change-first",
+      "integration-first",
+      "caveats-and-status",
+      "commit-craft"
+    ],
+    "on_demand": [
+      "environment-memory"
+    ]
+  },
+  "mcp_tools": {
+    "source": "task_declared",
+    "defer_schemas": true
+  },
+  "deny_tools": [],
+  "instruction_budget": {
+    "max_tokens": 30000,
+    "on_exceed": "report"
+  },
+  "discovery": {
+    "order": [
+      "repository_map",
+      "targeted_search",
+      "file_range"
+    ],
+    "max_files_before_plan": 5,
+    "web": "on_request"
+  },
+  "output_compression": {
+    "engine": "native",
+    "max_result_chars": 8000,
+    "keep_original": true,
+    "never_compress": [
+      "errors",
+      "failed_commands",
+      "security_findings",
+      "diffs_under_review"
+    ]
+  },
+  "verbosity": "terse",
+  "compaction": {
+    "at_context_tokens": 100000,
+    "carry": [
+      "task_and_acceptance",
+      "decisions",
+      "approvals_and_limits",
+      "open_failures_verbatim",
+      "commit_and_diff_refs"
+    ]
+  },
+  "soft_token_budget": {
+    "cache_write": 150000,
+    "output": 10000,
+    "on_exceed": "report"
+  },
+  "escalation": {
+    "to": "balanced",
+    "requires_approval": false,
+    "when": [
+      "acceptance_check_failed_twice",
+      "security_sensitive_change",
+      "scope_larger_than_declared"
+    ]
+  },
+  "preserve": [
+    "security_rules",
+    "approval_gates",
+    "exact_errors",
+    "exit_codes",
+    "original_evidence"
+  ]
+}
