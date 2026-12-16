@@ -189,6 +189,25 @@ py_mutant "every symbolic-ref call allowed (Codex 7)" "REF-WRITE" '"\"--no-recur
 py_mutant "a working-tree record approves (Codex 8)" "FORGED-RECORD ADV" \
   '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root), today)"'
 
+# Independent review of 1966b238: one or more mutants per finding.
+py_mutant "a heredoc delimiter cut at its first odd character (B1)" "HEREDOC" \
+  '"            word, quoted, j = _heredoc_word(cmd, m.end())"' '"            word, quoted, j = _heredoc_word(cmd, m.end())\n            word = word and re.split(r\"[^\\w.-]\", word)[0]"'
+py_mutant "a doubtful heredoc end trusted (B1)" "HEREDOC" '"            if quoted is None:"' '"            if False:"'
+py_mutant "a piped heredoc body read as data (B1)" "HEREDOC" '"            if piped_on or any("' '"            if any("'
+py_mutant "refspec destinations not checked (B2)" "REF-SOURCE" \
+  '"    if sub in (\"fetch\", \"pull\", \"push\", \"send-pack\"):"' '"    if False:"'
+py_mutant "git config changes not checked (B2)" "REF-SOURCE" '"    elif sub == \"config\" and config_change(args):"' '"    elif False:"'
+py_mutant "git configuration from the environment trusted (B2)" "REF-SOURCE" '"    if git_calls and any("' '"    if False and any("'
+py_mutant "an approval covers any registry (B3)" "REGISTRY" '"        if found != approved_from:"' '"        if False:"'
+py_mutant "one exception covers the rest of the command (B3)" "REGISTRY" '"    if scripted and (local or not names):"' '"    if scripted and not names:"'
+py_mutant "short abbreviations ignored (B4)" "ELSEWHERE" '"len(flag) > 2 and flag not in"' '"len(flag) > 4 and flag not in"'
+py_mutant "environment targets only seen as NAME=value words (B4)" "ELSEWHERE" '"            TARGET_SET.search(cmd):"' '"            False:"'
+py_mutant "nested shells keep the outer directory (B4)" "ELSEWHERE" '"scan.dirs, moved_by(assigns, scan.dirs)"' '"scan.dirs, scan.dirs"'
+py_mutant "pip user and interpreter targets ignored (B4)" "ELSEWHERE" '"{\"pip\": (\"--user\", \"--python\"), "' '"{"'
+py_mutant "pnpm --config.* ignored (B5)" "SCRIPTS-BACK" '"    if tool == \"pnpm\":  # --config"' '"    if False:  # --config"'
+py_mutant "a cleared environment still counts (B5)" "SCRIPTS-BACK" '"        if cleared:\n"' '"        if False:\n"'
+py_mutant "wrapped commands not judged (M1)" "WRAPPER" '"    for words in wrapped_commands(toks):"' '"    for words in []:"'
+
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
 [ $((PASS+FAIL)) -eq "$DECLARED" ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $DECLARED are declared"; FAIL=$((FAIL+1)); }
