@@ -20,7 +20,7 @@ set -uo pipefail
 input="$(cat)"
 helper="$(cd "$(dirname "$0")/../scripts" 2>/dev/null && pwd)/dependency_guard.py"
 
-MANDATORY_RE='(^|[^[:alnum:]_-])(npm|pnpm|yarn|bun|pip[0-9.]*|uv|poetry|pipx|pipenv|pdm|cargo|gem|composer|brew|bundle|go|pub|mcp|dotnet)[^;&|"]*[[:space:]](i|ins?|in?s[nta]+l*[a-z-]*|add|ci|cit|ic|it|clean-install[a-z-]*|rebuild|exec|x|create|init|update|up|upgrade|require|sync|run|get|wheel|download|dlx)([[:space:]]|["\;&|)]|$)|yarn(\.[a-z0-9]+)?[[:space:]]*("|[;&|]|$)|-[A-Za-z]*m[[:space:]]*(pip|uv|pipx|poetry|pdm)|npx|bunx|pnpx|dlx|uvx|(curl|wget|base64|iwr|irm|invoke-webrequest|invoke-restmethod)[^|]*\||\$\([^)]*(curl|wget|base64)|<\(|eval|source|iex|invoke-expression|scriptblock|(powershell|pwsh)(\.exe)?[[:space:]][^;]*-e|downloadstring|update-ref|symbolic-ref|set-head|refs/remotes|branch[[:space:]][^;&|]*-[a-z]*r|integration-policy|\.craftsman|docs[/\\.]+decisions|git[[:space:]][^;&|]*(replace|remote)|(>|tee|sed|perl|cp|mv|yq|jq|-content|-file|-item|-object)[^;&|]*(package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^"/]*\.ya?ml)'
+MANDATORY_RE='(^|[^[:alnum:]_-])(npm|pnpm|yarn|bun|pip[0-9.]*|uv|poetry|pipx|pipenv|pdm|cargo|gem|composer|brew|bundle|go|pub|mcp|dotnet)[^;&|"]*[[:space:]](i|ins?|in?s[nta]+l*[a-z-]*|add|ci|cit|ic|it|clean-install[a-z-]*|rebuild|exec|x|create|init|update|up|upgrade|require|sync|run|get|wheel|download|dlx)([[:space:]]|["\;&|),]|$)|yarn(\.[a-z0-9]+)?[[:space:]]*("|[;&|]|$)|-[A-Za-z]*m[[:space:]]*(pip|uv|pipx|poetry|pdm)|npx|bunx|pnpx|dlx|uvx|(curl|wget|base64|iwr|irm|invoke-webrequest|invoke-restmethod)[^|]*\||curl[^;&|]*@|\$\([^)]*(curl|wget|base64)|<\(|eval|source|iex|invoke-expression|scriptblock|(powershell|pwsh)(\.exe)?[[:space:]][^;]*-e|downloadstring|update-ref|symbolic-ref|set-head|refs/remotes|branch[[:space:]][^;&|]*-[a-z]*r|integration-policy|\.craftsman|docs[/\\.]+decisions|git[[:space:]][^;&|]*(replace|remote)|(>|tee|sed|perl|cp|mv|yq|jq|-content|-file|-item|-object)[^;&|]*(package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^"/]*\.ya?ml)'
 PATH_RE='"file_path"[[:space:]]*:[[:space:]]*"[^"]*(integration-policy|\.craftsman|docs[/\\.]+decisions|package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^"/]*\.ya?ml)[^"]*"'
 
 decide() { # <deny|ask> <reason>
@@ -28,7 +28,7 @@ decide() { # <deny|ask> <reason>
 }
 
 # Glob patterns, in variables because bash versions disagree on inline escapes.
-TWO_BACKSLASHES='\\\\' ESCAPED_QUOTE='\\"' QUOTES="[\\'\\\`^]"
+TWO_BACKSLASHES='\\\\' ESCAPED_QUOTE='\\"' ESCAPED_SPACE='\\[nrt]' QUOTES="[\\'\\\`^]"
 
 # The whole input is one JSON object, as far as bash can tell. Splitting drops the
 # escape pairs and then the strings in one pass each; what is left is folded
@@ -60,7 +60,7 @@ well_formed() {
 # For a call nothing could check. bash's own matcher: a missing grep must not
 # read as "not protected". An edit is judged by its path alone (its text is
 # escaped JSON, so an unescaped "tool_name" or "file_path" is never part of it),
-# a command as written and with its quotes and escapes removed. Input that is
+# a command as written, with \n and \t as spaces, and with its quotes and escapes removed. Input that is
 # malformed, hides letters in \u escapes or is too long to scan is protected.
 looks_protected() {
   local flat esc='\\u00[2-7]'
@@ -73,7 +73,7 @@ looks_protected() {
   elif [[ "$input" =~ $shell && "$input" =~ $command && "${#input}" -le 16384 ]]; then
     shopt -s nocasematch
     flat="${input//$ESCAPED_QUOTE/}"; flat="${flat//$QUOTES/}"
-    [[ "$input" =~ $esc || "$input" =~ $MANDATORY_RE || "${flat//$TWO_BACKSLASHES/}" =~ $MANDATORY_RE ||
+    [[ "$input" =~ $esc || "$input" =~ $MANDATORY_RE || "${input//$ESCAPED_SPACE/ }" =~ $MANDATORY_RE || "${flat//$TWO_BACKSLASHES/}" =~ $MANDATORY_RE ||
       "${flat//$TWO_BACKSLASHES//}" =~ $MANDATORY_RE ]]
   else
     return 0
@@ -101,7 +101,7 @@ run_limited() {
   exec 3<&-
   case "${raw##*$'\n'}" in
     ""|*[!0-9]*) case "$pid" in ""|*[!0-9]*) ;; *) kill -9 "$pid" 2>/dev/null ;; esac ;;
-    *) rc="${raw##*$'\n'}"; out="${raw%$'\n'*}"; out="${out%$'\n'}" ;;
+    *) rc="${raw##*$'\n'}"; out="${raw%$'\n'*}"; out="${out%$'\n'}"; out="${out%$'\r'}" ;;  # Windows Python ends lines with CRLF
   esac
   return 0
 }

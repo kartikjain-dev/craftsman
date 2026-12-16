@@ -163,6 +163,8 @@ hook_mutant "manifest writes not recognised without python (Codex 1)" "FALLBACK-
 hook_mutant "Windows suffixes and quotes not recognised without python (Codex 1)" "FALLBACK-SUFFIX" \
   "'yarn(\\\\.[a-z0-9]+)?'" "'yarn'"
 hook_mutant "no deadline outside python (Codex 2)" "DEADLINE" "' -t \"\$left\"'" "''"
+hook_mutant "only the first line read without python (Codex 1)" "FALLBACK-LINES" "'\"\${input//\$ESCAPED_SPACE/ }\" =~ \$MANDATORY_RE || '" "''"
+hook_mutant "an answer ending in CRLF refused" "CRLF-ANSWER" "'; out=\"\${out%\$\\'\\\\r\\'}\"'" "''"
 hook_mutant "no limit on the check without python (Codex 2)" "DEADLINE a deeply" "'  run_limited looks_protected\\n'" "'  looks_protected; rc=\$?\\n'"
 py_mutant "git replace objects honoured (Codex 3)" "GIT-OBJECTS" '"\"--no-replace-objects\", "' '""'
 py_mutant "object ids not verified (Codex 3)" "GIT-OBJECTS" '").hexdigest() == oid"' '").hexdigest() != \"\""'
