@@ -1,0 +1,81 @@
+{
+  "schema": "cw.profile.v1",
+  "id": "balanced",
+  "version": "0.1.0",
+  "description": "Default engineering work: features, ordinary bugs and reviews.",
+  "skills": {
+    "always": [
+      "smallest-change-first",
+      "integration-first",
+      "caveats-and-status",
+      "commit-craft"
+    ],
+    "on_demand": [
+      "environment-memory",
+      "graphify-recurring-bugs",
+      "logging-tradeoffs",
+      "ui-craft"
+    ]
+  },
+  "mcp_tools": {
+    "source": "task_declared",
+    "defer_schemas": true
+  },
+  "deny_tools": [],
+  "instruction_budget": {
+    "max_tokens": 45000,
+    "on_exceed": "report"
+  },
+  "discovery": {
+    "order": [
+      "repository_map",
+      "targeted_search",
+      "file_range"
+    ],
+    "max_files_before_plan": 15,
+    "web": "on_request"
+  },
+  "output_compression": {
+    "engine": "native",
+    "max_result_chars": 16000,
+    "keep_original": true,
+    "never_compress": [
+      "errors",
+      "failed_commands",
+      "security_findings",
+      "diffs_under_review"
+    ]
+  },
+  "verbosity": "normal",
+  "compaction": {
+    "at_context_tokens": 150000,
+    "carry": [
+      "task_and_acceptance",
+      "decisions",
+      "approvals_and_limits",
+      "open_failures_verbatim",
+      "commit_and_diff_refs"
+    ]
+  },
+  "soft_token_budget": {
+    "cache_write": 300000,
+    "output": 25000,
+    "on_exceed": "report"
+  },
+  "escalation": {
+    "to": "deep",
+    "requires_approval": false,
+    "when": [
+      "acceptance_check_failed_twice",
+      "security_sensitive_change",
+      "scope_larger_than_declared"
+    ]
+  },
+  "preserve": [
+    "security_rules",
+    "approval_gates",
+    "exact_errors",
+    "exit_codes",
+    "original_evidence"
+  ]
+}

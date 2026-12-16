@@ -1,6 +1,6 @@
 ---
 name: coder
-description: "Implements features and fixes bugs with the smallest possible diff — no unrelated cleanup or refactoring. Reads relevant files, makes the change, runs the build, reports the result. Invoke for: 'implement', 'add this', 'fix this bug', 'write the code for', 'build this feature'."
+description: "Implements features and fixes bugs with the smallest possible diff, no unrelated cleanup or refactoring, then runs the build. Use for: implement, add this, fix this bug, write the code for, build this feature."
 tools:
   - Read
   - Edit

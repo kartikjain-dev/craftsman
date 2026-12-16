@@ -1,6 +1,6 @@
 ---
 name: dependency-auditor
-description: "Audits project dependencies for version drift, known-vulnerable versions, unused packages, and bloat. Read-only: reads lock files, manifests, and import statements; uses WebSearch for CVE lookups. Returns a structured PASS/FAIL/SKIP verdict per category. Invoke for: 'audit dependencies', 'check for vulnerable packages', 'find unused dependencies', 'upgrade recommendations', 'dependency health'."
+description: "Audits dependencies for version drift, known-vulnerable versions, unused packages and bloat. Read-only; PASS/FAIL/SKIP per category. Use for: audit dependencies, check for vulnerable packages, find unused dependencies, upgrade recommendations, dependency health."
 tools:
   - Read
   - Glob

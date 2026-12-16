@@ -66,9 +66,11 @@ craftsman-plugin/
 │   ├── state-machines.md         /craftsman:state-machines — map and audit implicit state machines
 │   ├── launch.md               /craftsman:launch — open-source readiness and adoption
 │   └── models.md                 /craftsman:models — model profiles, providers, Codex export
+├── profiles/                     Four optimization profiles as data (draft, nothing activates them)
 ├── scripts/
 │   ├── craftsman-models          Applies a model profile to the agents
 │   ├── craftsman-export          Exports agents + skills to Codex CLI
+│   ├── profiles.py               Validates profiles and shows what a host keeps under one
 │   ├── state_audit.py            State-write scan + audit dates for the state-machine hooks
 │   └── dependency_guard.py       Install/manifest scan + decision-record check for the dependency guard
 └── hooks/
