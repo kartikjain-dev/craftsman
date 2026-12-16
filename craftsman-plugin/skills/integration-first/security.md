@@ -156,7 +156,8 @@ PowerShell tools. In every mode, warn and off included:
 - a heredoc ends where the shell ends it; when shells disagree on that (`<<$'EOF'`, a line
   continuation or carriage return at the closing line), ask. Its text is judged as commands when a
   command other than a plain store or display reads it, or when the file or variable it ends up in may
-  be run by another part of the same call; text that is only stored isn't judged;
+  be run by another part of the same call (copies and quoted spellings of its name included); text that
+  is only stored isn't judged, nor is a document or Dockerfile that another program only reads;
 - `xargs` adds words the guard can't see: an install that takes its package list from `xargs` counts as
   an unapproved, unpinned package (by policy mode), and a package runner or package manager that gets
   its package or subcommand that way is denied;
@@ -190,7 +191,7 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   copying a whole directory or a glob. Control: the base branch's review and the preflight.
 - **A heredoc saved by one call and run by a later one**, or run by a program that finds the file by
   itself. Control: the sandbox.
-- **Scripts of `gem install`, `cargo install`/`build`, `go get` and `bundle add`:** these are treated as
+- **Scripts of `gem install`, `cargo install`/`build`, `go get`, `bundle add` and `composer require`:** these are treated as
   dependency additions (by policy mode), not as script execution. Control: the sandbox.
 - **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an
   activated virtualenv, an interpreter named by its path). Control: the preflight's `resolved` check

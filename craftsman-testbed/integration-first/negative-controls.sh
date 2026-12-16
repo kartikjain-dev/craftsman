@@ -210,19 +210,33 @@ py_mutant "wrapped commands not judged (M1)" "WRAPPER" '"    for words in wrappe
 
 # Independent review of 5dcdbd7, again at least one per finding.
 py_mutant "packages named through xargs ignored (2nd, 1)" "XARGS" '"names.append((\"packages named through xargs\", \"\"))"' '"pass"'
-py_mutant "a runner fed by xargs ignored (2nd, 1)" "XARGS" '"if not given and not any(t in"' '"if False and not any(t in"'
+py_mutant "a runner fed by xargs ignored (2nd, 1)" "XARGS" '"        if not given and not call or rest and"' '"        if False and not given and not call or False and rest and"'
 py_mutant "a subcommand fed by xargs ignored (2nd, 1)" "XARGS" '"if \"--xargs\" in assigns and toks[0] != \"claude\" and"' '"if False and"'
 py_mutant "go run module@version allowed (2nd, 2)" "REMOTE-RUN" '"if \"@\" in t and not t.startswith((\".\", \"/\")):"' '"if False:"'
 py_mutant "uv run with a URL allowed (2nd, 2)" "REMOTE-RUN" '"if prefix == [\"uv\", \"run\"] and any("' '"if False and any("'
 py_mutant "an option hides the second subcommand word (2nd, 3)" "SUB-FLAG" '"more, j = leading_options(rest, 0,"' '"more, j = [], 0 and ("'
 py_mutant "gh repo remotes not checked (2nd, 4)" "GH-REMOTE" '"if toks[0] == \"gh\":\n        check_gh"' '"if False:\n        check_gh"'
-py_mutant "a heredoc script run later not judged (2nd, 5)" "HEREDOC-RUN" '"if piped_on or may_run(head, cmd):"' '"if piped_on:"'
-py_mutant "every heredoc judged as commands (2nd, 5)" "HEREDOC-RUN" '"if piped_on or may_run(head, cmd):"' '"if True:"'
+py_mutant "a heredoc script run later not judged (2nd, 5)" "HEREDOC-RUN" '"if piped_on or may_run(head, everything):"' '"if piped_on:"'
+py_mutant "every heredoc judged as commands (2nd, 5)" "HEREDOC-RUN" '"if piped_on or may_run(head, everything):"' '"if True:"'
 py_mutant "bun add --trust runs no scripts (2nd, 6)" "TRUST" '"trusts = prefix == [\"bun\", \"add\"] and"' '"trusts = False and"'
 py_mutant "one name rule for every ecosystem (2nd, 7)" "NAMES" '"if eco in (\"\", \"pypi\"):"' '"if True:"'
 py_mutant "a copy into a directory not seen (2nd, 8)" "COPY" '"out += [f for f in (dest + \"/\" +"' '"out += [] and [f for f in (dest + \"/\" +"'
 py_mutant "option values read as packages (2nd, 9)" "PROSE" '"\"--omit\", \"--include\", "' '""'
 py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '" and not nested and not bash_write_targets"' '" and not bash_write_targets"'
+
+# Third review, of 1b781f5.
+py_mutant "only the pipeline of the << judged (3rd, H1)" "HEREDOC-RUN" '"    if any(toks and toks[0] not in NEVER_RUN for p in opening for _, toks, _ in p):\n        return True\n"' '""'
+py_mutant "a shell reading <(...) not judged (3rd, H1)" "HEREDOC-RUN" '"if any(toks and toks[0] in SHELLS | {\"source\", \".\"} and _kind_of(toks)"' '"if any(False and _kind_of(toks)"'
+py_mutant "file names compared as raw text (3rd, M2)" "HEREDOC-RUN" '"        words = [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]] + [text for text, _, _ in p]"' '"        words = [text for text, _, _ in p]"'
+py_mutant "copies not followed (3rd, M3)" "HEREDOC-RUN" '"    while seen != len(files):"' '"    while False:"'
+py_mutant "a document read by any command judged (3rd, M3)" "HEREDOC-RUN" '"for b in bases - docs):\n            return True"' '"for b in bases):\n            return True"'
+py_mutant "an option's dash taken for a recipe mark (3rd, M1)" "HEREDOC-RUN" '"out.append(line if goes_on else re.sub("' '"out.append(re.sub("'
+py_mutant "npm given directory options it lacks (3rd, H2)" "SUB-FLAG" '"{t: (\"--prefix\", \"-C\") for t in NODE_TOOLS}"' '"{t: (\"--prefix\", \"-C\", \"--dir\", \"--cwd\") for t in NODE_TOOLS}"'
+py_mutant "go --flag not read as -flag (3rd, H3)" "REMOTE-RUN" '"        rest = [re.sub(r\"^--(?=\\w)\", \"-\", t) for t in rest]"' '"        pass"'
+py_mutant "uv run options searched twice only (3rd, H3)" "REMOTE-RUN" '" or SWITCH.match(before):"' '" or SWITCH.match(before) or len(out) > 1:"'
+py_mutant "an xargs placeholder as subcommand ignored (3rd, H3)" "XARGS" '"    marks = [a.partition(\"=\")[2] for a in assigns if"' '"    marks = [a for a in [] if"'
+py_mutant "a package option left open for xargs ignored (3rd, H3)" "XARGS" '" or rest and rest[-1] in pkg_flags and (call or not given):"' '":"'
+py_mutant "a branch name read as a path (3rd, M3)" "PROSE" '"    if sub in (\"branch\", \"switch\", \"push\"):  # these"' '"    if False:  # these"'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
