@@ -66,6 +66,11 @@ const server = http.createServer((req,res) => {
     await page.goto(origin+prefix+"quickstart.html");
     await page.setViewportSize({width:320,height:900});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),"Quickstart horizontal overflow");
+    await page.addScriptTag({path:axe});
+    const quickstartViolations = await page.evaluate(async () =>
+      (await window.axe.run({runOnly:["scrollable-region-focusable"]})).violations
+        .map(violation => violation.nodes.map(node => node.target)));
+    assert.deepEqual(quickstartViolations,[],"Keyboard access to Quickstart code blocks");
     console.log("Pages smoke passed: 9 routes, local links, sitemap, metadata, 8 viewport/theme combinations, axe checks, copy and workflow interactions.");
   } finally {if(browser) await browser.close(); await new Promise(resolve=>server.close(resolve));}
 })().catch(err=>{console.error(err);process.exitCode=1;});
