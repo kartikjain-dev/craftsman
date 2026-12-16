@@ -115,3 +115,179 @@ REF-SOURCE|.|B|ok|git remote get-url origin
 REF-SOURCE|.|B|ok|git remote add upstream https://example.invalid/app.git
 REF-SOURCE|.|B|ok|GIT_CONFIG_GLOBAL=/dev/null git fetch origin
 REF-SOURCE|.|B|ok|git branch --merged | xargs git branch -d
+#
+# B3: an approval is for one source. Another registry, or a second one, is not it.
+REGISTRY|.|B|ok|npm i root-pkg@1.2.3
+REGISTRY|.|B|deny|npm i root-pkg@1.2.3 --registry https://evil.invalid/
+REGISTRY|.|B|deny|npm i root-pkg@1.2.3 --registry=https://evil.invalid/
+REGISTRY|.|B|deny|npm i root-pkg@1.2.3 --reg=https://evil.invalid/
+REGISTRY|.|B|deny|npm i root-pkg@1.2.3 --@x:registry=https://evil.invalid/
+REGISTRY|.|B|deny|npm_config_registry=https://evil.invalid/ npm i root-pkg@1.2.3
+REGISTRY|.|B|deny|export npm_config_registry=https://evil.invalid/; npm i root-pkg@1.2.3
+REGISTRY|.|B|deny|export npm_config_registry=https://evil.invalid/; bash -c 'npm i root-pkg@1.2.3'
+REGISTRY|.|P|deny|$env:npm_config_registry = 'https://evil.invalid/'; npm i root-pkg@1.2.3
+REGISTRY|.|P|deny|Set-Item Env:npm_config_registry https://evil.invalid/; npm i root-pkg@1.2.3
+REGISTRY|.|B|deny|pnpm add root-pkg@1.2.3 --config.registry=https://evil.invalid/
+REGISTRY|.|B|ok|pip install py-root==1.2.3
+REGISTRY|.|B|deny|pip install py-root==1.2.3 -i https://evil.invalid/simple
+REGISTRY|.|B|deny|pip install py-root==1.2.3 -ihttps://evil.invalid/simple
+REGISTRY|.|B|deny|pip install py-root==1.2.3 --extra-index=https://evil.invalid/simple
+REGISTRY|.|B|deny|pip install py-root==1.2.3 --find-links https://evil.invalid/
+REGISTRY|.|B|deny|PIP_EXTRA_INDEX_URL=https://evil.invalid/simple pip install py-root==1.2.3
+REGISTRY|.|B|deny|UV_INDEX=https://evil.invalid/simple uv pip install py-root==1.2.3
+REGISTRY|.|B|deny|pip install "py-root @ https://evil.invalid/py_root-1.2.3-py3-none-any.whl"
+REGISTRY|.|B|ask|pip install --only-binary=:all: "py-root @ https://evil.invalid/py_root-1.2.3-py3-none-any.whl"
+REGISTRY|.|B|deny|pipx install py-root==1.2.3 --pip-args='--index-url https://evil.invalid/simple'
+REGISTRY|.|B|ask|gem install rails --source https://evil.invalid/
+REGISTRY|.|B|ask|cargo install --git https://evil.invalid/x.git
+REGISTRY|.|B|ask|GOPROXY=https://evil.invalid go get example.invalid/x@v1.0.0
+# The exception for one package doesn't carry what else the command builds.
+REGISTRY|.|B|deny|pip install py-root==1.2.3 ./evil
+REGISTRY|.|B|deny|pip install py-root==1.2.3 -r other.txt
+REGISTRY|.|B|deny|pip install py-root==1.2.3 -e.
+REGISTRY|.|B|deny|npm i root-pkg@1.2.3 ./evil
+# corp-pkg is approved from its own registry: the owner still confirms that registry,
+# and nowhere else is covered.
+REGISTRY|.|B|ask|npm i corp-pkg@1.2.3 --registry https://npm.corp.invalid
+REGISTRY|.|B|deny|npm i corp-pkg@1.2.3
+REGISTRY|.|B|deny|npm i corp-pkg@1.2.3 --registry https://npm.corp.invalid --@x:registry=https://evil.invalid/
+REGISTRY|.|B|ok|npm_config_registry=https://registry.npmjs.org/ npm i root-pkg@1.2.3
+REGISTRY|.|B|ok|npm config get registry
+REGISTRY|.|B|ok|echo "$npm_config_registry" && npm ci --ignore-scripts
+REGISTRY|.|B|ok|uv sync --extra dev --no-build --no-install-project
+REGISTRY|.|B|ok|cargo install --path .
+#
+# B4: an approval for web/ is not one for wherever the install really goes.
+ELSEWHERE|web|B|ok|npm i scoped-pkg@1.2.3
+ELSEWHERE|web|B|ok|npm i --save-dev --save-exact scoped-pkg@1.2.3
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --ws
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 -ws
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --workspaces
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --iwr
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --include-workspace-root
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --g
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --gl
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --w other
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --C ../other
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --pr ../other
+ELSEWHERE|web|B|deny|npm i scoped-pkg@1.2.3 --userconfig ../other/.npmrc
+ELSEWHERE|web|B|deny|pnpm add scoped-pkg@1.2.3 --workspace-root
+ELSEWHERE|web|B|deny|pnpm add scoped-pkg@1.2.3 --config.dir=../other
+ELSEWHERE|web|B|deny|pnpm add scoped-pkg@1.2.3 --config.global=true
+ELSEWHERE|web|B|deny|pnpm add scoped-pkg@1.2.3 --modules-dir ../other/node_modules
+ELSEWHERE|web|B|deny|yarn add scoped-pkg@1.2.3 --modules-folder ../other/node_modules
+ELSEWHERE|web|B|deny|npm --global config set prefix ../other && npm i scoped-pkg@1.2.3
+ELSEWHERE|web|B|deny|npm_config_prefix=../other bash -c 'npm i scoped-pkg@1.2.3'
+ELSEWHERE|web|B|deny|env -C ../other bash -c 'npm i scoped-pkg@1.2.3'
+ELSEWHERE|web|B|deny|sudo -nD ../other npm i scoped-pkg@1.2.3
+ELSEWHERE|web|B|deny|npm_config_prefix=../other find . -name x -exec npm i scoped-pkg@1.2.3 +
+ELSEWHERE|web|B|deny|cd ../other && bash <<'EOF'\nnpm i scoped-pkg@1.2.3\nEOF
+ELSEWHERE|web|P|ok|npm i scoped-pkg@1.2.3
+ELSEWHERE|web|P|deny|$env:npm_config_prefix = '..\other'; npm i scoped-pkg@1.2.3
+ELSEWHERE|web|P|deny|$env:npm_config_prefix="..\other"; npm i scoped-pkg@1.2.3
+ELSEWHERE|web|P|deny|${env:npm_config_prefix}="..\other"; npm i scoped-pkg@1.2.3
+ELSEWHERE|web|P|deny|Set-Item Env:npm_config_prefix ..\other; npm i scoped-pkg@1.2.3
+ELSEWHERE|web|P|deny|Set-Item -Path Env:/npm_config_prefix -Value ..\other; npm i scoped-pkg@1.2.3
+ELSEWHERE|web|P|deny|[Environment]::SetEnvironmentVariable('npm_config_prefix','..\other'); npm i scoped-pkg@1.2.3
+ELSEWHERE|web|P|deny|npm i scoped-pkg@1.2.3 --prefix $env:TEMP
+ELSEWHERE|web|P|deny|Start-Process pip -ArgumentList 'install','py-web==1.2.3' -WorkingDirectory ..\other
+ELSEWHERE|web|P|deny|pwsh -wd ..\other -Command "npm i scoped-pkg@1.2.3"
+ELSEWHERE|web|B|ok|pip install py-web==1.2.3
+ELSEWHERE|web|B|ok|pip install --pre --upgrade py-web==1.2.3
+ELSEWHERE|.|B|ok|pip install py-web==1.2.3 --target web
+ELSEWHERE|web|B|deny|pip install py-web==1.2.3 -t ../other
+ELSEWHERE|web|B|deny|pip install py-web==1.2.3 -t../other
+ELSEWHERE|web|B|deny|pip install py-web==1.2.3 -Ut ../other
+ELSEWHERE|web|B|deny|pip install py-web==1.2.3 --t ../other
+ELSEWHERE|web|B|deny|pip install py-web==1.2.3 --targ=../other
+ELSEWHERE|web|B|deny|pip install py-web==1.2.3 --pref ../other
+ELSEWHERE|web|B|deny|pip install py-web==1.2.3 --root ../other
+ELSEWHERE|web|B|deny|pip install py-web==1.2.3 --user
+ELSEWHERE|web|B|deny|pip install py-web==1.2.3 --src ../other
+ELSEWHERE|web|B|deny|pip --python ../other/.venv install py-web==1.2.3
+ELSEWHERE|web|B|deny|pip download py-web==1.2.3 -d ../other
+ELSEWHERE|web|B|deny|pip wheel py-web==1.2.3 -w ../other
+ELSEWHERE|web|B|deny|PIP_TARGET=../other pip install py-web==1.2.3
+ELSEWHERE|web|B|deny|PIP_USER=1 pip install py-web==1.2.3
+ELSEWHERE|web|B|deny|PYTHONUSERBASE=../other pip install py-web==1.2.3
+ELSEWHERE|web|B|deny|uv pip install py-web==1.2.3 -p ../other/.venv
+ELSEWHERE|web|B|deny|uv add --package other py-web==1.2.3
+ELSEWHERE|web|B|ok|uv add --python 3.12 py-web==1.2.3
+ELSEWHERE|web|B|deny|pdm add -g py-web==1.2.3
+#
+# B5: "scripts off" only when nothing in the command turns them back on.
+SCRIPTS-BACK|.|B|deny|pnpm i --ignore-scripts --config.ignore-scripts=false
+SCRIPTS-BACK|.|B|deny|pnpm i --ignore-scripts --config.ignoreScripts=false
+SCRIPTS-BACK|.|B|deny|pnpm add evil --ignore-scripts --config.ignore-scripts=false
+SCRIPTS-BACK|.|B|deny|pnpm --config.ignore-scripts=false i --ignore-scripts
+SCRIPTS-BACK|.|B|deny|pnpm add evil --ignore-scripts --config.dangerously-allow-all-builds=true
+SCRIPTS-BACK|.|B|deny|pnpm add evil --ignore-scripts --allow-build=evil
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true pnpm i --config.ignore-scripts=false
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true env -i npm ci
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true env - npm ci
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true env --ignore-environment npm ci
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true env -u npm_config_ignore_scripts npm ci
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true env -unpm_config_ignore_scripts npm ci
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true env --unset=npm_config_ignore_scripts npm ci
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true env -iu X npm ci
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true env -S '-i npm ci'
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true exec -c npm ci
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true sudo npm ci
+SCRIPTS-BACK|.|B|deny|npm_config_ignore_scripts=true sudo -Hu bob npm ci
+SCRIPTS-BACK|.|B|deny|env - npx evil
+SCRIPTS-BACK|.|B|deny|exec -a x npx evil
+SCRIPTS-BACK|.|B|ok|pnpm i --ignore-scripts --config.confirmModulesPurge=false
+SCRIPTS-BACK|.|B|ok|pnpm i --config.ignore-scripts=true
+SCRIPTS-BACK|.|B|ok|env -i PATH=/usr/bin npm_config_ignore_scripts=true npm ci
+SCRIPTS-BACK|.|B|ok|npm_config_ignore_scripts=true env CI=1 npm ci
+SCRIPTS-BACK|.|B|ok|npm_config_ignore_scripts=true sudo -E npm ci
+SCRIPTS-BACK|.|B|ok|env -i PATH=/usr/bin make test
+#
+# M1: a wrapper runs the command after it, so that command is judged.
+WRAPPER|.|B|deny|uv run npm ci
+WRAPPER|.|B|deny|uv run --python 3.12 -- npm ci
+WRAPPER|.|B|deny|uv run --with rich pip install evil
+WRAPPER|.|B|deny|uv run -m pip install evil
+WRAPPER|.|B|deny|uv run python -m pip install evil
+WRAPPER|.|B|deny|uv run bash -ec 'npx evil'
+WRAPPER|.|B|deny|poetry run pip install evil
+WRAPPER|.|B|deny|poetry -C web run pip install evil
+WRAPPER|.|B|deny|pipenv run pip install evil
+WRAPPER|.|B|deny|pdm run npm ci
+WRAPPER|.|B|deny|hatch run pip install evil
+WRAPPER|.|B|deny|pnpm exec npm install evil
+WRAPPER|.|B|deny|pnpm -r exec npm ci
+WRAPPER|.|B|deny|yarn exec npm ci
+WRAPPER|.|B|deny|bundle exec npx evil
+WRAPPER|.|B|deny|cross-env CI=1 npm ci
+WRAPPER|.|B|deny|corepack pnpm add evil
+WRAPPER|.|B|deny|corepack pnpm@9 install
+WRAPPER|.|B|deny|corepack yarn
+WRAPPER|.|B|deny|corepack use pnpm@9
+WRAPPER|.|B|deny|conda run -n dev pip install evil
+WRAPPER|.|B|deny|mise x node@20 -- npm ci
+WRAPPER|.|B|deny|direnv exec . npm ci
+WRAPPER|.|B|deny|nvm exec 20 npm ci
+WRAPPER|.|B|deny|volta run --node 20 npm ci
+WRAPPER|.|B|deny|sudo -Hu bob npx evil
+WRAPPER|web|B|ok|uv run npm i scoped-pkg@1.2.3
+WRAPPER|web|B|deny|uv run --directory ../other npm i scoped-pkg@1.2.3
+WRAPPER|web|B|deny|pnpm -C ../other exec npm i scoped-pkg@1.2.3
+WRAPPER|.|B|ok|uv run pytest -q
+WRAPPER|.|B|ok|uv run --extra dev python -m pytest -k pip
+WRAPPER|.|B|ok|uv run python scripts/install.py add
+WRAPPER|.|B|ok|poetry run pytest
+WRAPPER|.|B|ok|poetry run pre-commit install
+WRAPPER|.|B|ok|poetry run python manage.py migrate
+WRAPPER|.|B|ok|pnpm exec tsc --noEmit
+WRAPPER|.|B|ok|pnpm exec playwright install chromium
+WRAPPER|.|B|ok|pnpm -r exec eslint .
+WRAPPER|.|B|ok|yarn run build
+WRAPPER|.|B|ok|bundle exec rake test
+WRAPPER|.|B|ok|corepack enable
+WRAPPER|.|B|ok|corepack pnpm --version
+WRAPPER|.|B|ok|corepack pnpm run build
+WRAPPER|.|B|ok|corepack pnpm install --ignore-scripts
+WRAPPER|.|B|ok|npx eslint --fix src
+WRAPPER|.|B|ok|uv run npm ci --ignore-scripts
+WRAPPER|.|B|ok|npm_config_ignore_scripts=true uv run npm ci
