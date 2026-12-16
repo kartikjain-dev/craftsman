@@ -5,8 +5,10 @@
 
 Stdlib only. No model, network or real host configuration is used.
 """
+import contextlib
 import copy
 import importlib.util
+import io
 import itertools
 import json
 from pathlib import Path
@@ -97,15 +99,21 @@ class Rejections(unittest.TestCase):
         self.rejected(lambda p: p["compaction"].update(at_context_tokens=30000), "must be larger than instruction_budget")
 
     def test_shipped_file_must_match_its_name(self):
-        original = profiles.PROFILE_DIR
+        """Runs bare `validate`, the command a release check would use."""
+        original, argv, out = profiles.PROFILE_DIR, sys.argv, io.StringIO()
         with tempfile.TemporaryDirectory() as tmp:
-            profiles.PROFILE_DIR = Path(tmp)
+            for name in profiles.IDS:
+                source = "economy" if name == "deep" else name
+                (Path(tmp) / f"{name}.json").write_bytes((original / f"{source}.json").read_bytes())
+            profiles.PROFILE_DIR, sys.argv = Path(tmp), ["profiles.py", "validate"]
             try:
-                (Path(tmp) / "deep.json").write_bytes((original / "economy.json").read_bytes())
-                with self.assertRaisesRegex(profiles.ProfileError, "expected 'deep'"):
-                    profiles.load("deep")
+                with contextlib.redirect_stdout(out):
+                    code = profiles.main()
             finally:
-                profiles.PROFILE_DIR = original
+                profiles.PROFILE_DIR, sys.argv = original, argv
+        self.assertEqual(code, 1)
+        self.assertIn("expected 'deep'", out.getvalue())
+        self.assertEqual(out.getvalue().count("PASS"), 3)
 
     def test_unknown_or_path_like_skill(self):
         for name in ("no-such-skill", "../skills/commit-craft", "commit-craft/"):

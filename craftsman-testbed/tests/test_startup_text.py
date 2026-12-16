@@ -76,7 +76,7 @@ HOOK_RULES = [
     "Hard rule across every agent in this plugin: never add a file, dependency, or code beyond the literal request without asking first",
     "record the integration-first L1 reuse check",
     "A new capability needs L2 before building",
-    "use github-repo-scout to find repositories",
+    "For any repository discovery, use github-repo-scout as a source",
     "Before retrying a command or approach that failed, check ~/.claude/craftsman-memory/environment-quirks.md",
     "prefer graphify for navigation over raw browsing",
 ]
@@ -127,7 +127,8 @@ class StartupText(unittest.TestCase):
         always, conditional = reminder().split("For every task:", 1)[1].split("When it applies:", 1)
         for rule in HOOK_RULES[1:4]:
             self.assertIn("\n- " + rule, always)
-        for rule in ("For build or change requests, record", "Before retrying a command"):
+        for rule in ("For build or change requests, record", "For any repository discovery, use github-repo-scout",
+                     "Before retrying a command"):
             self.assertIn("\n- " + rule, conditional)
 
     def test_rules_dropped_here_still_live_where_they_apply(self):
