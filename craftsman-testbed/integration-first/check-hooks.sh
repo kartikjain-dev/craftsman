@@ -20,8 +20,9 @@ ok()   { echo "PASS: $*"; PASS=$((PASS+1)); }
 fail() {
   echo "FAIL: $*"
   FAIL=$((FAIL+1))
-  # A mutation run only needs the first failure in its expected check family.
-  if [[ -n "${CRAFTSMAN_EXPECTED_FAILURE_PATTERN:-}" &&
+  # A mutation run only needs the first failure in its expected check family
+  # (CRAFTSMAN_KEEP_GOING=1 lists them all).
+  if [[ -n "${CRAFTSMAN_EXPECTED_FAILURE_PATTERN:-}" && -z "${CRAFTSMAN_KEEP_GOING:-}" &&
         "$*" =~ $CRAFTSMAN_EXPECTED_FAILURE_PATTERN ]]; then
     exit 1
   fi
@@ -913,13 +914,15 @@ expect "TARGET-PROJECT the base branch's exception does not cover another one" "
 rm -rf "$OUTSIDE"
 nopolicy; publish
 
-# Independent review of 1966b238 (B1-B5, M1): adversarial/review-cases.txt, one
+# Independent reviews of 1966b238 and 5dcdbd7: adversarial/review-cases.txt, one
 # JSON line per case so multi-line commands stay intact.
-if wanted "HEREDOC REF-SOURCE REGISTRY ELSEWHERE SCRIPTS-BACK WRAPPER"; then
+if wanted "$(cut -d'|' -f1 "$ADV/review-cases.txt" | sort -u)"; then
   PYBOUND='versions: "1.2.3"\nlifecycle_scripts: approved\necosystem: pypi\nintegrity: sha512-c2NvcGVkcGtn\n'
   record 0033-py-root.md 0033 APPROVED_IMPLEMENTATION py-root "$PYBOUND"
   record 0034-py-web.md 0034 APPROVED_IMPLEMENTATION py-web "$PYBOUND"
   record 0035-corp.md 0035 APPROVED_IMPLEMENTATION corp-pkg "${BOUND}source: https://npm.corp.invalid/\n"
+  record 0036-quiet.md 0036 APPROVED_IMPLEMENTATION quiet-pkg 'versions: "1.2.3"\nintegrity: sha512-c2NvcGVkcGtn\n'
+  record 0037-dash.md 0037 APPROVED_IMPLEMENTATION dash-pkg "$BOUND"
   sed -i.bak 's/^paths: .*/paths: ["web"]/' "$PROJ/docs/decisions/0034-py-web.md"; rm -f "$PROJ"/docs/decisions/*.bak
   echo '[project]' > "$PROJ/web/pyproject.toml"; echo '[project]' > "$PROJ/other/pyproject.toml"; publish
   CASES="$(mktemp)"
@@ -944,7 +947,7 @@ EOF
   listed="$(grep -cE '^[A-Z-]+\|' "$ADV/review-cases.txt")"
   [ "$ran_cases" -gt 0 ] && [ "$ran_cases" -eq "$listed" ] && ok "review cases: all $listed ran" || fail "review cases: $ran_cases of $listed ran"
   rm -f "$PROJ/docs/decisions/0033-py-root.md" "$PROJ/docs/decisions/0034-py-web.md" "$PROJ/docs/decisions/0035-corp.md" \
-    "$PROJ/web/pyproject.toml" "$PROJ/other/pyproject.toml"; publish
+    "$PROJ/docs/decisions/0036-quiet.md" "$PROJ/docs/decisions/0037-dash.md" "$PROJ/web/pyproject.toml" "$PROJ/other/pyproject.toml"; publish
 fi
 
 # Finding 6: the setting that takes effect, not the first one seen.

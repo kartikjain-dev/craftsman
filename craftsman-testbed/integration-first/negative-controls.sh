@@ -193,7 +193,7 @@ py_mutant "a working-tree record approves (Codex 8)" "FORGED-RECORD ADV" \
 py_mutant "a heredoc delimiter cut at its first odd character (B1)" "HEREDOC" \
   '"            word, quoted, j = _heredoc_word(cmd, m.end())"' '"            word, quoted, j = _heredoc_word(cmd, m.end())\n            word = word and re.split(r\"[^\\w.-]\", word)[0]"'
 py_mutant "a doubtful heredoc end trusted (B1)" "HEREDOC" '"            if quoted is None:"' '"            if False:"'
-py_mutant "a piped heredoc body read as data (B1)" "HEREDOC" '"            if piped_on or any("' '"            if any("'
+py_mutant "a piped heredoc body read as data (B1)" "HEREDOC" '"            if piped_on or may_run("' '"            if may_run("'
 py_mutant "refspec destinations not checked (B2)" "REF-SOURCE" \
   '"    if sub in (\"fetch\", \"pull\", \"push\", \"send-pack\"):"' '"    if False:"'
 py_mutant "git config changes not checked (B2)" "REF-SOURCE" '"    elif sub == \"config\" and config_change(args):"' '"    elif False:"'
@@ -207,6 +207,22 @@ py_mutant "pip user and interpreter targets ignored (B4)" "ELSEWHERE" '"{\"pip\"
 py_mutant "pnpm --config.* ignored (B5)" "SCRIPTS-BACK" '"    if tool == \"pnpm\":  # --config"' '"    if False:  # --config"'
 py_mutant "a cleared environment still counts (B5)" "SCRIPTS-BACK" '"        if cleared:\n"' '"        if False:\n"'
 py_mutant "wrapped commands not judged (M1)" "WRAPPER" '"    for words in wrapped_commands(toks):"' '"    for words in []:"'
+
+# Independent review of 5dcdbd7, again at least one per finding.
+py_mutant "packages named through xargs ignored (2nd, 1)" "XARGS" '"names.append((\"packages named through xargs\", \"\"))"' '"pass"'
+py_mutant "a runner fed by xargs ignored (2nd, 1)" "XARGS" '"if not given and not any(t in"' '"if False and not any(t in"'
+py_mutant "a subcommand fed by xargs ignored (2nd, 1)" "XARGS" '"if \"--xargs\" in assigns and toks[0] != \"claude\" and"' '"if False and"'
+py_mutant "go run module@version allowed (2nd, 2)" "REMOTE-RUN" '"if \"@\" in t and not t.startswith((\".\", \"/\")):"' '"if False:"'
+py_mutant "uv run with a URL allowed (2nd, 2)" "REMOTE-RUN" '"if prefix == [\"uv\", \"run\"] and any("' '"if False and any("'
+py_mutant "an option hides the second subcommand word (2nd, 3)" "SUB-FLAG" '"more, j = leading_options(rest, 0,"' '"more, j = [], 0 and ("'
+py_mutant "gh repo remotes not checked (2nd, 4)" "GH-REMOTE" '"if toks[0] == \"gh\":\n        check_gh"' '"if False:\n        check_gh"'
+py_mutant "a heredoc script run later not judged (2nd, 5)" "HEREDOC-RUN" '"if piped_on or may_run(head, cmd):"' '"if piped_on:"'
+py_mutant "every heredoc judged as commands (2nd, 5)" "HEREDOC-RUN" '"if piped_on or may_run(head, cmd):"' '"if True:"'
+py_mutant "bun add --trust runs no scripts (2nd, 6)" "TRUST" '"trusts = prefix == [\"bun\", \"add\"] and"' '"trusts = False and"'
+py_mutant "one name rule for every ecosystem (2nd, 7)" "NAMES" '"if eco in (\"\", \"pypi\"):"' '"if True:"'
+py_mutant "a copy into a directory not seen (2nd, 8)" "COPY" '"out += [f for f in (dest + \"/\" +"' '"out += [] and [f for f in (dest + \"/\" +"'
+py_mutant "option values read as packages (2nd, 9)" "PROSE" '"\"--omit\", \"--include\", "' '""'
+py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '" and not nested and not bash_write_targets"' '" and not bash_write_targets"'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"

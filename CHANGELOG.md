@@ -28,8 +28,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   and the shell syntax (quotes, escapes, chains, `$(…)`, `<(…)`, `bash -c`, `eval`, Windows paths)
   before classifying.
   - **Enforced for the patterns it recognises, in every mode (`warn` and `off` included):** it
-    denies implicit package runners (every package a runner selects; only a binary already in
-    `node_modules/.bin` counts as local), named or unnamed installs that would run lifecycle or
+    denies implicit package runners (every package a runner selects, `go run module@version` and
+    `uv run <URL>` included; only a binary already in `node_modules/.bin` counts as local), named or unnamed installs that would run lifecycle or
     build scripts (`npm ci`, `pip install -r`, `uv sync` … unless a real flag turns scripts off),
     remote or decoded code piped to an interpreter, policy downgrades (deleting the file or its
     `mode` included), Bash commands that may write the policy, remote-tracking ref rewrites and
