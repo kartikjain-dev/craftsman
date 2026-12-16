@@ -217,15 +217,65 @@ def _balanced(cmd, i):
 
 OP = "\ue000"  # marks a real redirect operator, so a quoted ">" is never mistaken for one
 REDIRECT = re.compile(r"(?:\d+|&|\*)?(?:>>|>\||>&|<<<|<<-?|<>|<&|>|<)")
+EXPANSION = re.compile(r"\$\{[^{}'\"\n]*<<[^{}'\"\n]*\}|\$\[[^\]'\"\n]*\]")  # a `<<` in here opens no heredoc
+
+
+def _heredoc_word(cmd, i):
+    """(delimiter, was any of it quoted?, index after it) for the shell word at
+    i, with quotes and escapes removed. The delimiter is None when shells read
+    the word differently ($'...', substitutions, a newline in it)."""
+    out, quoted, odd, n = [], False, False, len(cmd)
+    while i < n and cmd[i] not in " \t\n;&|<>()":
+        c = cmd[i]
+        if c == "\\":
+            if cmd[i + 1:i + 2] != "\n":
+                quoted = True
+                out.append(cmd[i + 1:i + 2])
+            i += 2
+        elif c in "'\"":
+            m = re.compile(r"'([^']*)'" if c == "'" else r'"((?:[^"\\]|\\.)*)"', re.S).match(cmd, i)
+            if not m:
+                return None, True, n
+            text = m.group(1)
+            if c == '"':
+                odd = odd or "`" in text or "$(" in text
+                text = re.sub(r'\\([$`"\\\n])', lambda e: e.group(1).strip("\n"), text)
+            quoted, i = True, m.end()
+            out.append(text)
+        else:
+            odd = odd or c == "`" or re.match(r"\$['\"({\[]", cmd[i:i + 2]) is not None
+            out.append(c)
+            i += 1
+    word = "".join(out)
+    return None if odd or "\n" in word else word, quoted, i
+
+
+def _heredoc_end(cmd, i, dash, word, quoted, nested):
+    """(start, end, certain?) of the line that closes a heredoc whose body starts
+    at i, or None when none does. Not certain: a shell may or may not stop at
+    that line (a CR, a line continuation), and something follows it."""
+    join = "" if quoted else r"(?:\\\n)*"
+    name = word.rstrip("\r")
+    close = re.compile("^%s%s%s%s" % ("\t*" if dash else "", join.join([""] + [re.escape(c) for c in name]), join,
+                                      r"(?:\r?$|(?=\)))" if nested and name else r"\r?$"), re.M)
+    m = close.search(cmd, i)
+    if not m:
+        return None
+    before = cmd[i:max(i, m.start() - 1)]
+    joined = not quoted and (len(before) - len(before.rstrip("\\"))) % 2
+    certain = (m.group(0).lstrip("\t") if dash else m.group(0)) == word and not joined and \
+        (cmd[m.end():m.end() + 1] != ")" or not close.search(cmd, m.end()))
+    return m.start(), m.end(), certain or not cmd[m.end():].strip()
 
 
 def split_heredocs(cmd):
     """(command text without heredoc bodies, [(text of the line that opens it,
     delimiter quoted?, body)]). A body is data to the parser: one apostrophe in
     it must not hide the commands after it. A delimiter that never comes
-    (or `<<` in arithmetic) leaves the text as it is."""
+    (or `<<` in arithmetic) leaves the text as it is. "quoted?" is None when the
+    text doesn't settle where the heredoc ends."""
     out, docs, pending, stack = [], [], [], []
-    i, n, q, start = 0, len(cmd), None, 0
+    i, n, q, start, word_end = 0, len(cmd), None, 0, -1
     while i < n:
         c = cmd[i]
         if q in ("'", "$'"):
@@ -239,11 +289,16 @@ def split_heredocs(cmd):
             i += 2
             continue
         elif c == "$" and cmd[i + 1:i + 3] == "((" or q is None and cmd[i:i + 2] == "((":
-            j = cmd.find("))", i)
-            if j > 0 and "\n" not in cmd[i:j]:
-                out.append(cmd[i:j + 2])
-                i = j + 2
+            j = _balanced(cmd, i + (3 if c == "$" else 2))[1]
+            if cmd[j:j + 1] == ")":
+                out.append(cmd[i:j + 1])
+                i = j + 1
                 continue
+        elif c == "$" and EXPANSION.match(cmd, i):
+            m = EXPANSION.match(cmd, i)
+            out.append(m.group(0))
+            i = m.end()
+            continue
         elif c == "$" and cmd[i + 1:i + 2] == "(":
             stack.append((q, start))
             out.append("$(")
@@ -260,7 +315,8 @@ def split_heredocs(cmd):
             q = c
         elif c == ")" and stack:
             q, start = stack.pop()
-        elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;"):
+            word_end = i + 1
+        elif c == "#" and i != word_end and (i == 0 or cmd[i - 1] in " \t\n;&|()<>"):
             j = cmd.find("\n", i)
             j = n if j < 0 else j
             out.append(cmd[i:j])
@@ -271,24 +327,26 @@ def split_heredocs(cmd):
             i += 3
             continue
         elif c == "<" and cmd[i:i + 2] == "<<":
-            m = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|(\\?[\w.-]+))").match(cmd, i)
-            if m:
-                word = m.group(2) or m.group(3) or m.group(4)
-                pending.append((m.group(1), word.lstrip("\\"), m.group(4) is None or word[0] == "\\"))
-                out.append(m.group(0))
-                i = m.end()
+            m = re.compile(r"<<(-?)(?:[ \t]|\\\n)*").match(cmd, i)
+            word, quoted, j = _heredoc_word(cmd, m.end())
+            if j > m.end():
+                pending.append((m.group(1), word, quoted))
+                out.append(cmd[i:j])
+                i = j
                 continue
         elif c == "\n":
-            head = "".join(out[start:])
+            head, i = "".join(out[start:]), i + 1
             for dash, word, quoted in pending:
-                end = re.compile(r"^%s%s\r?$" % ("\t*" if dash else "", re.escape(word)), re.M).search(cmd, i + 1)
+                if word is None or dash and word[:1] == "\t":
+                    docs.append((head, None, ""))
+                    break
+                end = _heredoc_end(cmd, i, dash, word, quoted, bool(stack))
                 if end:
-                    docs.append((head, quoted, cmd[i + 1:end.start()]))
-                    i = end.end() - 1
+                    docs.append((head, quoted if end[2] else None, cmd[i:end[0]]))
+                    i = end[1] + (cmd[end[1]:end[1] + 1] == "\n")
             pending = []
             out.append("\n")
             start = len(out)
-            i += 1
             continue
         out.append(c)
         i += 1
@@ -306,7 +364,7 @@ def shell_parts(cmd, powershell=False, state=None):
     in the same shell."""
     pipelines, pipe, cur, nested = [], [], [], []
     i, n, q = 0, len(cmd), None
-    ands, joined, closed = [], False, False
+    ands, joined, closed, piped = [], False, False, False
 
     def last():
         return cur[-1][-1:] if cur else ""
@@ -318,8 +376,9 @@ def shell_parts(cmd, powershell=False, state=None):
         del cur[:], nested[:]
 
     def flush_pipe(is_and=False):
-        nonlocal joined, closed
+        nonlocal joined, closed, piped
         flush_cmd()
+        piped = False
         if pipe:
             pipelines.append(list(pipe))
             ands.append(joined)
@@ -393,7 +452,13 @@ def shell_parts(cmd, powershell=False, state=None):
                 i += 2
                 continue
             flush_cmd()
+            if not pipe:
+                pipe.append(("", []))  # a group that ended on its own line
+            piped = True
             i += 2 if cmd[i + 1:i + 2] == "&" else 1
+            continue
+        if c == "\n" and piped and not "".join(cur).strip():  # the pipeline goes on after a trailing |
+            i += 1
             continue
         if c == "&":
             flush_pipe(cmd[i + 1:i + 2] == "&")
@@ -1003,9 +1068,13 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             scan.floor("ask", OUTBOUND)
     else:
         cmd, docs = split_heredocs(cmd)
+        piped_on = docs and any(_kind_of(simple(t)[0]) == "code-from-stdin" for pipe in shell_parts(cmd) for t, _ in pipe[1:])
         for head, quoted, body in docs:
+            if quoted is None:
+                scan.floor("ask", "unparsed heredoc: shells disagree on where it ends, so the guard can't tell which "
+                                  "lines are commands")
             cmds = [simple(t)[0] for pipe in shell_parts(head) for t, _ in pipe]
-            if any(c and c[0] not in HEREDOC_SINKS for c in cmds):
+            if piped_on or any(c and c[0] not in HEREDOC_SINKS for c in cmds):
                 packages_from_bash(body, scan, depth + 1)  # it may be run
             elif not quoted:  # data, but its substitutions run
                 for m in re.finditer(r"\$\((?!\()", body):

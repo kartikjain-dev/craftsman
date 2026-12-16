@@ -893,6 +893,40 @@ expect "TARGET-PROJECT the base branch's exception does not cover another one" "
 rm -rf "$OUTSIDE"
 nopolicy; publish
 
+# Independent review of 1966b238 (B1-B5, M1): adversarial/review-cases.txt, one
+# JSON line per case so multi-line commands stay intact.
+if wanted "HEREDOC REF-SOURCE REGISTRY ELSEWHERE SCRIPTS-BACK WRAPPER"; then
+  PYBOUND='versions: "1.2.3"\nlifecycle_scripts: approved\necosystem: pypi\nintegrity: sha512-c2NvcGVkcGtn\n'
+  record 0033-py-root.md 0033 APPROVED_IMPLEMENTATION py-root "$PYBOUND"
+  record 0034-py-web.md 0034 APPROVED_IMPLEMENTATION py-web "$PYBOUND"
+  record 0035-corp.md 0035 APPROVED_IMPLEMENTATION corp-pkg "${BOUND}source: https://npm.corp.invalid/\n"
+  sed -i.bak 's/^paths: .*/paths: ["web"]/' "$PROJ/docs/decisions/0034-py-web.md"; rm -f "$PROJ"/docs/decisions/*.bak
+  echo '[project]' > "$PROJ/web/pyproject.toml"; echo '[project]' > "$PROJ/other/pyproject.toml"; publish
+  CASES="$(mktemp)"
+  "$PY" - "$ADV/review-cases.txt" "$PROJ" > "$CASES" <<'EOF'
+import json, os, sys
+sys.stdout.reconfigure(newline="\n")
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.startswith("#") or not line.strip():
+        continue
+    family, where, tool, want, cmd = line.rstrip("\r\n").split("|", 4)
+    call = {"tool_name": {"B": "Bash", "P": "PowerShell"}[tool], "cwd": os.path.join(sys.argv[2], where),
+            "tool_input": {"command": cmd.replace("\\n", "\n")}}
+    print({"ok": "SILENT"}.get(want, want), "%s %s %s" % (family, where, cmd.replace("\t", "\\t")), json.dumps(call), sep="\t")
+EOF
+  ran_cases=0
+  while IFS=$'\t' read -r want label json; do
+    ran_cases=$((ran_cases+1)); wanted "$label" || continue
+    got="$(guard "$json" | field decision)"
+    [ "$got" = "$want" ] && ok "$label" || fail "$label — expected $want, got $got"
+  done < "$CASES"
+  rm -f "$CASES"
+  listed="$(grep -cE '^[A-Z-]+\|' "$ADV/review-cases.txt")"
+  [ "$ran_cases" -gt 0 ] && [ "$ran_cases" -eq "$listed" ] && ok "review cases: all $listed ran" || fail "review cases: $ran_cases of $listed ran"
+  rm -f "$PROJ/docs/decisions/0033-py-root.md" "$PROJ/docs/decisions/0034-py-web.md" "$PROJ/docs/decisions/0035-corp.md" \
+    "$PROJ/web/pyproject.toml" "$PROJ/other/pyproject.toml"; publish
+fi
+
 # Finding 6: the setting that takes effect, not the first one seen.
 while IFS= read -r c; do
   expect "SCRIPTS-EFFECTIVE $c" "$(json_bash "$c")" deny "lifecycle scripts"
