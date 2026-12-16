@@ -89,8 +89,10 @@ nothing; the policy mode then decides, as for any unapproved package.
   `network.allowedDomains` limited to the registry, plus permission `deny` rules for
   `Read`/`Edit` outside the sandbox directory (Read/Edit/Write/WebFetch run outside the Bash sandbox
   and follow permission rules only).
-- **Never** an implicit `npx` / `bunx` / `dlx` / `uvx` / `pipx run` / `uv run --with` / `@latest`
-  execution — the dependency guard denies those in every mode.
+- **Never** an implicit `npx` / `bunx` / `dlx` / `uvx` / `pipx run` / `uv run --with` /
+  `uv run <URL>` / `go run module@version` execution, whatever the version says. The dependency
+  guard denies the forms it recognises in every mode (section 7); one it doesn't recognise is still
+  forbidden.
 - **The hook cannot see whether the session is sandboxed.** `/craftsman:doctor` reports what the
   settings files configure (`dependency_guard.py sandbox-status`); that is configuration, not proof
   of the running session (`--settings` flags and managed policy can differ). **If the sandbox is not
@@ -131,9 +133,10 @@ PowerShell tools. In every mode, warn and off included:
 - deny: implicit package runners (every package a runner selects; only a binary already in
   `node_modules/.bin` is local), installs that would run lifecycle or build scripts (named or
   unnamed: `npm install`, `npm ci`, `pnpm i`, `yarn`, `pip install -r` / `-e .`, `uv sync`,
-  `poetry install` …) unless a real flag turns scripts off or a fully bound exception covers them,
+  `poetry install`, `bundle install`, `composer install` …) unless a real flag turns scripts off or a
+  fully bound exception covers them (`bun add --trust` and `bun pm trust` turn them on),
   remote or decoded code fed to an interpreter (`curl … | sh`, `base64 -d | sh`, `bash <(curl …)`,
-  `eval "$(curl …)"`), a policy downgrade (including deleting the file or the `mode` key) or an
+  `eval "$(curl …)"`, `uv run <URL>`), a policy downgrade (including deleting the file or the `mode` key) or an
   unknown mode, any Bash command that touches the policy file or `.craftsman/` and isn't read-only,
   rewriting remote-tracking refs, and guard failure (unreadable input, a helper crash, non-zero
   exit, bad output or a timeout: deny malformed input and any call that looks mandatory-class or
@@ -151,7 +154,12 @@ PowerShell tools. In every mode, warn and off included:
   `npm_config_ignore_scripts`. An approved package's script exception doesn't cover a local path,
   `-e` or `-r` in the same command;
 - a heredoc ends where the shell ends it; when shells disagree on that (`<<$'EOF'`, a line
-  continuation or carriage return at the closing line), ask;
+  continuation or carriage return at the closing line), ask. Its text is judged as commands when a
+  command other than a plain store or display reads it, or when the file or variable it ends up in may
+  be run by another part of the same call; text that is only stored isn't judged;
+- `xargs` adds words the guard can't see: an install that takes its package list from `xargs` counts as
+  an unapproved, unpinned package (by policy mode), and a package runner or package manager that gets
+  its package or subcommand that way is denied;
 - every invocation in a command is judged by its own flags, version and source. An approval counts
   only for the directory the install writes to (`--prefix`, `-C`, `--cwd`, workspace and global
   flags and their abbreviations, pip's target options, a preceding `cd`, `npm_config_prefix` and its
@@ -159,11 +167,13 @@ PowerShell tools. In every mode, warn and off included:
 - policy and approvals are read from the base commit's own objects: replace refs, grafts and `GIT_*`
   redirections are ignored, and each object must hash to its id, so an alternate can't swap it;
 - ask (deny under `deny`): other policy edits, an unreadable or malformed policy file, writing an
-  approved state into a decision record, Bash changes under `docs/decisions/`, changing `origin`,
+  approved state into a decision record, Bash changes under `docs/decisions/`, changing `origin` with
+  `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
   lookalike names, private names from a public index, non-default registries, direct URL installs,
   new `package.json` lifecycle scripts, outbound uploads, an env base ref that isn't the base commit;
 - by mode (D5: warn by default): unapproved dependency additions and source/version changes; a
-  manifest written through Bash (in ask/deny it fails closed, since the hook can't see the result).
+  manifest written through Bash by a redirect, `tee`, `sed -i`, `cp`, `mv` or another writer it knows
+  (notified in warn, denied in ask and deny, since the hook can't see the result).
 
 **(b) Advisory** — model behaviour guided by the skill, the agents and the validators, not enforced:
 L1/L2 quality, research honesty, injection resistance when reading fetched content, the
@@ -176,6 +186,12 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   `npm run` scripts …), and a subshell in double quotes that starts like arithmetic (`"$((cmd) )"`).
   Control: the **Claude Code sandbox** (default-deny network, no writes outside the project) so
   whatever runs can't fetch or exfiltrate.
+- **Writes it can't see:** a manifest written by a program the guard doesn't know, by a script, or by
+  copying a whole directory or a glob. Control: the base branch's review and the preflight.
+- **A heredoc saved by one call and run by a later one**, or run by a program that finds the file by
+  itself. Control: the sandbox.
+- **Scripts of `gem install`, `cargo install`/`build`, `go get` and `bundle add`:** these are treated as
+  dependency additions (by policy mode), not as script execution. Control: the sandbox.
 - **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an
   activated virtualenv, an interpreter named by its path). Control: the preflight's `resolved` check
   and the sandbox's network allowlist.
