@@ -100,14 +100,19 @@ def reminder():
 
 
 class StartupText(unittest.TestCase):
+    def test_no_phrase_points_at_two_agents(self):
+        phrases = [p for listed in TRIGGERS.values() for p in listed]
+        self.assertEqual(len(phrases), len(set(phrases)))
+
     def test_every_agent_keeps_its_triggers_and_limits(self):
         found = descriptions()
         self.assertEqual(set(found), set(TRIGGERS))
         self.assertEqual(set(found), set(BOUNDARIES))
         for name, text in found.items():
             listed = text.split("Use for: ", 1)[1].rstrip(".").split(", ")
-            for phrase in TRIGGERS[name]:
-                self.assertIn(phrase, listed, name)
+            if name == "reviewer":  # its list ends with a condition, not a phrase
+                self.assertEqual(listed.pop(), "or before merging any change")
+            self.assertEqual(listed, TRIGGERS[name], f"{name}: update TRIGGERS when triggers change on purpose")
             for phrase in BOUNDARIES[name]:
                 self.assertIn(phrase, text, name)
 

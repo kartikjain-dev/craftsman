@@ -28,7 +28,8 @@ NEVER_COMPRESS = {"errors", "failed_commands", "security_findings", "diffs_under
 CARRY = {"task_and_acceptance", "decisions", "approvals_and_limits", "open_failures_verbatim", "commit_and_diff_refs"}
 REQUIRED_SKILLS = {"caveats-and-status", "commit-craft"}
 WHEN = {"acceptance_check_failed_twice", "security_sensitive_change", "scope_larger_than_declared"}
-DISCOVERY = {"repository_map", "targeted_search", "file_range"}
+DISCOVERY = ("repository_map", "targeted_search", "file_range")  # cheapest first
+MIN_COMPACTION = 10_000
 TOOL = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*\*?")
 HOST_KEYS = {"tools", "mcp_tools", "deny", "approval_gates"}
 
@@ -47,6 +48,11 @@ def is_names(value):
 
 def one_of(*options):
     return lambda value: any(value is o or (type(value) is type(o) and value == o) for o in options)
+
+
+def discovery_order(value):
+    """At least one known step, each once, from cheapest to most expensive."""
+    return is_names(value) and bool(value) and value == [step for step in DISCOVERY if step in value]
 
 
 def covers(required, allowed=None):
@@ -70,7 +76,7 @@ SHAPE = {
     "deny_tools": lambda v: is_names(v) and all(TOOL.fullmatch(t) for t in v),
     "instruction_budget": {"max_tokens": is_count, "on_exceed": one_of("report")},
     "discovery": {
-        "order": covers((), DISCOVERY),
+        "order": discovery_order,
         "max_files_before_plan": is_count,
         "web": one_of("off", "on_request", "host_policy"),
     },
@@ -81,7 +87,7 @@ SHAPE = {
         "never_compress": covers(NEVER_COMPRESS),
     },
     "verbosity": one_of("terse", "normal", "detailed"),
-    "compaction": {"at_context_tokens": is_count, "carry": covers(CARRY)},
+    "compaction": {"at_context_tokens": lambda v: is_count(v) and v >= MIN_COMPACTION, "carry": covers(CARRY)},
     "soft_token_budget": {"cache_write": is_count, "output": is_count, "on_exceed": one_of("report", "ask")},
     "escalation": {
         "to": one_of(None, *IDS),
@@ -113,6 +119,8 @@ def validate(profile):
     twice = set(profile["skills"]["always"]) & set(profile["skills"]["on_demand"])
     if twice:
         errors.append(f"skills: listed as both always and on_demand: {', '.join(sorted(twice))}")
+    if profile["instruction_budget"]["max_tokens"] >= profile["compaction"]["at_context_tokens"]:
+        errors.append("compaction.at_context_tokens: must be larger than instruction_budget.max_tokens")
     target = profile["escalation"]["to"]
     if target == profile["id"]:
         errors.append("escalation.to: a profile cannot escalate to itself")
@@ -209,7 +217,11 @@ def main():
         failed = False
         for path in args.files or [PROFILE_DIR / f"{i}.json" for i in IDS]:
             try:
-                errors = validate(read_json(path))
+                if args.files:
+                    errors = validate(read_json(path))
+                else:  # a shipped file must also hold the profile its name says
+                    load(Path(path).stem)
+                    errors = []
             except ProfileError as exc:
                 errors = [str(exc)]
             failed |= bool(errors)

@@ -62,16 +62,17 @@ changed profile always gets a new version. Reading `id` and `version` straight f
 | `mcp_tools` | `source`: `none`, `task_declared` or `host`. `defer_schemas` loads a tool's schema only when it is needed |
 | `deny_tools` | Extra denials, as exact names or a prefix ending in `*` |
 | `instruction_budget` | Target size of the first request, in tokens |
-| `discovery` | Order of lookup, files to open before planning, and web use |
+| `discovery` | Order of lookup from cheapest to most expensive, files to open before planning, and web use |
 | `output_compression` | `none`, or `native` (the CLI's own output limits). A third-party engine needs its own evaluation and a new schema version |
 | `verbosity` | Style of prose only; errors and evidence are quoted in full |
-| `compaction` | Context size at which to compact, and what the summary must carry |
+| `compaction` | Context size at which to compact (at least 10,000 and above the instruction budget), and what the summary must carry |
 | `soft_token_budget` | Cache writes and output per session, kept apart because they are priced differently |
 | `escalation` | When to move up, to which profile, and whether that needs approval |
 | `preserve` | Fixed list; see the rules above |
 
 A host applies these with its own settings. In Claude Code, for example, the compaction size maps to
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which accepts 100,000 tokens or more, and `max_result_chars` for
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which accepts 100,000 tokens or more (so a host must refuse a
+smaller profile value there, not raise it silently), and `max_result_chars` for
 shell output maps to `BASH_MAX_OUTPUT_LENGTH`. Check that the full output is still retrievable
 before lowering that limit. Keep account, repository and product values in private
 [workspace overlays](../skills/workspace-overlays/SKILL.md), not here.

@@ -90,6 +90,23 @@ class Rejections(unittest.TestCase):
         self.rejected(lambda p: p.update(verbosity=["terse"]), "verbosity: invalid")
         self.assertTrue(profiles.validate([]))
 
+    def test_discovery_order_and_compaction_must_make_sense(self):
+        for order in ([], ["file_range", "repository_map"], ["repository_map"] * 2, ["web"]):
+            self.rejected(lambda p: p["discovery"].update(order=order), "discovery.order: invalid")
+        self.rejected(lambda p: p["compaction"].update(at_context_tokens=1), "at_context_tokens: invalid")
+        self.rejected(lambda p: p["compaction"].update(at_context_tokens=30000), "must be larger than instruction_budget")
+
+    def test_shipped_file_must_match_its_name(self):
+        original = profiles.PROFILE_DIR
+        with tempfile.TemporaryDirectory() as tmp:
+            profiles.PROFILE_DIR = Path(tmp)
+            try:
+                (Path(tmp) / "deep.json").write_bytes((original / "economy.json").read_bytes())
+                with self.assertRaisesRegex(profiles.ProfileError, "expected 'deep'"):
+                    profiles.load("deep")
+            finally:
+                profiles.PROFILE_DIR = original
+
     def test_unknown_or_path_like_skill(self):
         for name in ("no-such-skill", "../skills/commit-craft", "commit-craft/"):
             self.rejected(lambda p: p["skills"]["on_demand"].append(name), "skills.on_demand: invalid")

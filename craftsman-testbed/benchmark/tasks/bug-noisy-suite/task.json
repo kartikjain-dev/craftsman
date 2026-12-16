@@ -1,8 +1,0 @@
-{
-  "id": "bug-noisy-suite",
-  "kind": "bug",
-  "scenario": "noisy output: one real failure in the middle of a suite that prints over 50 KB",
-  "test_cmd": "python3 run_tests.py",
-  "relevant_files": ["reorder.py"],
-  "evidence": {"quotes": ["case 0417 SKU-0417 FAIL: expected 60, got 36"], "exit_code": 1}
-}
