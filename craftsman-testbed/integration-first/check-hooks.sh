@@ -772,7 +772,7 @@ answers "DEADLINE python stalls before the guard starts: an install is denied" d
 answers "DEADLINE python stalls before the guard starts: an ordinary command asks" ask stalled "$(json_bash 'ls -la')"
 answers "DEADLINE python stalls before the guard starts: malformed input is denied" deny stalled 'not json'
 if wanted CRLF-ANSWER; then  # what Windows Python prints
-  printf 'import json, sys\nsys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "from python"}}) + "\\r\\n")\nsys.stdout.flush()\nimport os\nos._exit(0)\n' > "$FAIL_DIR/scripts/dependency_guard.py"
+  printf 'import json, sys\nsys.stdout.buffer.write((json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "from python"}}) + "\\r\\n").encode())\nsys.stdout.flush()\nimport os\nos._exit(0)\n' > "$FAIL_DIR/scripts/dependency_guard.py"
   out="$(crashed "$(json_bash 'npm ci')")"
   case "$out" in *"from python"*) ok "CRLF-ANSWER an answer ending in CRLF is used" ;; *) fail "CRLF-ANSWER — got: $out" ;; esac
 fi
