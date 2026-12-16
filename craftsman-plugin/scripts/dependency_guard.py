@@ -660,6 +660,19 @@ def sets_target(toks, assigns):
     return toks[0] in ("alias", "trap") or any(TARGET_ENV.match(t) for t in toks)
 
 
+def sets_git_config(toks, assigns, network):
+    """True when a command gives git configuration through the environment that
+    can redefine a remote or an alias; a whole file matters to network commands."""
+    words = list(assigns) + list(toks) + (["=".join(toks[:1] + toks[2:3])] if toks[1:2] == ["="] else [])
+    for w in words:
+        m = re.match(r"^\$?\{?(?:env:)?GIT_CONFIG_(KEY_\d+|PARAMETERS|GLOBAL|SYSTEM)\}?=(.+)$", w, re.I | re.S)
+        if m and (re.match(r"alias\.", m.group(2), re.I) or GIT_SOURCE.match(m.group(2))
+                  if m.group(1)[:3].upper() == "KEY" else
+                  network and m.group(2).lower() not in ("/dev/null", "nul", "$null")):
+            return True
+    return False
+
+
 def moves_to(toks, assigns, base, powershell):
     """The directory a cd-like command leaves the shell in."""
     args = [t for t in toks[1:] if not t.startswith("-") or t == "-"]
@@ -846,7 +859,7 @@ def git_subcommand(toks):
     i = 1
     while i < len(toks):
         t = toks[i]
-        if t in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+        if t in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"):
             i += 2
             continue
         if t.startswith("-"):
@@ -856,25 +869,95 @@ def git_subcommand(toks):
     return "", []
 
 
-def check_git(toks, scan, assigns=()):
+# Configuration that says where a remote's commits come from.
+GIT_SOURCE = re.compile(r"^(remote|url|include|includeif)\.", re.I)
+GIT_VALUE_FLAGS = {"fetch": {"--depth", "--deepen", "--shallow-since", "--shallow-exclude", "-j", "--jobs", "--refmap",
+                             "--upload-pack", "-o", "--server-option", "--negotiation-tip"},
+                   "push": {"-o", "--push-option", "--repo", "--receive-pack", "--exec"},
+                   "config": {"-f", "--file", "--blob", "--type", "--default", "--value", "--comment", "--url"}}
+
+
+def operands(args, takes=()):
+    """The arguments that are neither options nor an option's value."""
+    return [a for i, a in enumerate(args) if not a.startswith("-") and not (i and args[i - 1] in takes)]
+
+
+def writes_tracking_ref(dest, push=False):
+    """"deny" when a refspec's destination is, or through a pattern may be, a
+    remote-tracking ref; "ask" when a variable hides it. git completes
+    remotes/x, and a push also finds an existing refs/remotes/origin/x as origin/x."""
+    dest = dest.lower()
+    dest = "refs/" + dest if dest.startswith("remotes/") else dest
+    fixed = re.split(r"[*?{$`]", dest)[0]
+    if dest.startswith("refs/remotes/") or push and re.match(r"origin(/|$)", dest):
+        return "deny"
+    if fixed != dest and "refs/remotes/".startswith(fixed):
+        return "ask" if dest[len(fixed)] in "$`" else "deny"
+    return None
+
+
+def config_change(args):
+    """(name, value) a `git config` call sets or removes, None when it only
+    reads; the name is "" when the call doesn't show it."""
+    ops = operands(args, GIT_VALUE_FLAGS["config"])
+    verb = ops[0] if ops and ops[0] in ("get", "list", "set", "unset", "edit", "rename-section", "remove-section") else ""
+    if verb in ("get", "list") or any(re.match(r"^(--get|--list$|-l$)", a) for a in args):
+        return None
+    if verb == "edit" or any(a in ("-e", "--edit") for a in args):
+        return "", ""
+    if verb:
+        ops = ops[1:]
+    elif len(ops) < 2 and not any(re.match(r"^--(unset|remove-section|add|replace-all)", a) for a in args):
+        return None
+    if verb == "rename-section" or "--rename-section" in args:
+        return next((o for o in ops if GIT_SOURCE.match(o)), (ops + [""])[0]) + ".", ""
+    return (ops + [""])[0], (ops[1:] + [""])[0]
+
+
+def check_git(toks, scan, assigns=(), depth=0):
     """Rewriting the refs or the remote that approvals are read from."""
     sub, args = git_subcommand(toks)
+    options = toks[1:len(toks) - len(args) - 1]
+    settings = [v for t, v in zip(options, options[1:]) if t == "-c"]
+    for name, value in [c.partition("=")[::2] for c in settings]:
+        if name.lower() == "alias." + sub.lower():  # what this call really runs
+            check_git_alias(value, args, scan, assigns, depth)
     if sub == "symbolic-ref" and "--xargs" not in assigns and len(args) - sum(
             a in ("--short", "-q", "--quiet", "--recurse", "--no-recurse") for a in args) == 1 and \
             re.match(r"^[\w./]+$", args[-1]):
         return sub  # one plain ref name and no value or -d: prints where it points
-    if any(t == "-c" and re.match(r"(remote|url)\.", v, re.I) for t, v in zip(toks, toks[1:])) or \
-            sub == "config" and any(re.match(r"url\.", a, re.I) for a in args):
-        scan.floor("ask", "approval-source change: this git call sets remote.* or url.*, which changes where the "
-                          "base branch (and so every owner approval) comes from")
-    if sub == "replace" and any(a not in ("-l", "--list") for a in args) or \
-            sub == "update-ref" and "--stdin" in args:
+    hidden = [v for t, v in zip(options, options[1:]) if t == "--config-env"] + [
+        t[13:] for t in options if t.startswith("--config-env=")]
+    if any(GIT_SOURCE.match(v) for v in settings + hidden) or any(re.match(r"alias\.", v, re.I) for v in hidden):
+        scan.floor("ask", "approval-source change: this git call sets remote.*, url.* or include.* (or hides an alias), "
+                          "which changes where the base branch (and so every owner approval) comes from")
+    if sub == "replace" and any(a not in ("-l", "--list") for a in args) or sub == "fast-import" or \
+            sub in ("update-ref", "fetch", "send-pack") and any(re.match(r"^--s(t(d(in?)?)?)?$", a) for a in args):
         scan.floor("deny", "approval-ref tampering: `git %s` can swap the commit approvals are read from" % sub)
+    if sub in ("filter-branch", "filter-repo"):
+        scan.floor("ask", "approval-source change: `git %s` can rewrite remote-tracking refs" % sub)
+    if "--xargs" in assigns and (sub in ("fetch", "pull", "update-ref", "config", "remote", "send-pack") or
+                                 sub == "push" and not {"-d", "--delete"} & set(args)):
+        scan.floor("ask", "approval-source change: `git %s` gets arguments from xargs that the guard can't see" % sub)
+    if sub in ("fetch", "pull", "push", "send-pack"):
+        push = sub in ("push", "send-pack")
+        ops = operands(args, GIT_VALUE_FLAGS["push" if push else "fetch"])
+        local = re.match(r"^([./~]|file:|[A-Za-z]:[\\/])", (ops + [""])[0])
+        specs = ops[1:] + [a for a in args if a.startswith("--")] + [v for t, v in zip(args, args[1:]) if t == "--refmap"]
+        dests = [a.rsplit(":", 1)[1] for a in specs if ":" in a]
+        if push and any(re.match(r"^(-[A-Za-z]*d|--de[a-z]*)$", a) for a in args):
+            dests += ops[1:]
+        # A pattern or variable pushed to another repository changes nothing here.
+        found = {writes_tracking_ref(d, push) for d in dests if local or not push or not re.search(r"[*?{$`]", d)}
+        if "deny" in found:
+            scan.floor("deny", "approval-ref tampering: `git %s` with a refspec that can write refs/remotes/" % sub)
+        elif found - {None} or push and local and any(re.match(r"^--mi", a) for a in args):
+            scan.floor("ask", "approval-source change: the guard can't tell whether this `git %s` writes refs/remotes/" % sub)
     args = [re.sub(r"refs/remotes/", "refs/remotes/", a, flags=re.I) for a in args]  # case-insensitive filesystems
     if sub == "push" and any(":refs/remotes/" in a for a in args):
         scan.floor("deny", "approval-ref tampering: `git push` with a refspec that writes refs/remotes/")
-    elif sub == "branch" and any(re.match(r"^-[a-zA-Z]*r|^--remotes$", a) for a in args) and \
-            any(re.match(r"^-[a-zA-Z]*[dDfmM]|^--(delete|force|move)$", a) for a in args):
+    elif sub == "branch" and any(re.match(r"^-[a-zA-Z]*r|^--rem", a) for a in args) and \
+            any(re.match(r"^-[a-zA-Z]*[dDfmM]|^--(de|forc|mo)[a-z]*$", a) for a in args):
         scan.floor("deny", "approval-ref tampering: `git branch` deletes or moves a remote-tracking branch, "
                            "which is where the policy floor and owner approvals are read from")
     elif sub in ("update-ref", "symbolic-ref") and any("refs/remotes/" in a for a in args):
@@ -882,16 +965,37 @@ def check_git(toks, scan, assigns=()):
                            "where owner approvals are read from" % sub)
     elif sub in ("fetch", "pull") and any(re.search(r":\+?refs/remotes/", a) or a.startswith("+refs/remotes/") or ":refs/remotes/" in a for a in args):
         scan.floor("deny", "approval-ref tampering: `git %s` with a refspec that writes refs/remotes/" % sub)
-    elif sub == "remote" and args[:1] == ["set-head"]:
+    elif sub == "remote" and operands(args)[:1] == ["set-head"]:
         scan.floor("deny", "approval-ref tampering: `git remote set-head` moves origin/HEAD, the base "
                            "branch approvals are read from")
-    elif sub == "remote" and args[:1] and args[0] in ("set-url", "add", "remove", "rm", "rename") and "origin" in args:
-        scan.floor("ask", "approval-source change: `git remote %s origin` changes where the base branch "
-                          "(and so every owner approval) comes from" % args[0])
-    elif sub == "config" and any(a.lower().startswith("remote.origin.") for a in args):
-        scan.floor("ask", "approval-source change: `git config remote.origin.*` changes where the base "
-                          "branch (and so every owner approval) comes from")
+    elif sub == "remote" and operands(args)[:1] and (
+            operands(args)[0] in ("set-url", "add", "remove", "rm", "rename") and "origin" in args or
+            operands(args)[0] == "add" and any(re.match(r"^--mi[a-z]*(=f.*)?$", a) for a in args)):
+        scan.floor("ask", "approval-source change: `git remote %s` changes where the base branch "
+                          "(and so every owner approval) comes from" % " ".join(operands(args)[:2]))
+    elif sub == "config" and config_change(args):
+        name, value = config_change(args)
+        if name.lower().startswith("alias."):
+            check_git_alias(value, [], scan, (), depth)
+        m = re.match(r"^remote\.(.+)\.(\w+)$", name, re.I)
+        if m and m.group(1) != "origin":  # another remote matters when it writes outside its own refs
+            dest = value.rsplit(":", 1)[-1]
+            risky = m.group(2).lower() in ("fetch", "push") and not dest.startswith("refs/remotes/%s/" % m.group(1)) and \
+                writes_tracking_ref(dest, m.group(2).lower() == "push")
+        else:
+            risky = not name or GIT_SOURCE.match(name)
+        if risky:
+            scan.floor("ask", "approval-source change: `git config %s` can change where the base branch (and so "
+                              "every owner approval) comes from" % (name or "--edit"))
     return sub
+
+
+def check_git_alias(value, args, scan, assigns, depth):
+    """Judge what a git alias runs: shell code after !, a git command otherwise."""
+    if value.startswith("!") or depth > MAX_DEPTH:
+        packages_from_bash(value[1:] + " " + " ".join(shlex.quote(a) for a in args), scan, depth + 1)
+    else:
+        check_git(["git"] + tokens_of(value) + args, scan, assigns, depth + 1)
 
 
 def shell_code(toks):
@@ -1090,6 +1194,11 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             any(toks[0] in ("ln", "mklink", "junction", "mount", "new-item", "ni") for _, toks in words) or \
             any(sets_target(toks, assigns) for parsed in pipes for _, _, toks, assigns, _ in parsed):
         possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
+    git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
+    if git_calls and any(sets_git_config(toks, assigns, git_calls & {"fetch", "pull", "push", "remote"})
+                         for parsed in pipes for _, _, toks, assigns, _ in parsed):
+        scan.floor("ask", "approval-source change: GIT_CONFIG_* variables can point origin, and so every owner "
+                          "approval, somewhere else")
     for parsed, after in zip(pipes, state["and"]):
         kinds = []
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
@@ -1130,6 +1239,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
 
 def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     """One simple command (already tokenized, prefix stripped)."""
+    if re.match(r"git-[a-z]", toks[0]):  # .../git-core/git-update-ref
+        toks = ["git", toks[0][4:]] + toks[1:]
     # Nested shells: look inside `bash -c "..."`, `eval "..."` and `npm exec -c "..."`,
     # then judge the outer command's own arguments and redirects.
     if toks[0] in SHELLS:
@@ -1159,7 +1270,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
                     scan.dirs = [None] if t in ("-execdir", "-okdir") else here
                     classify(inner, env, scan, depth)
                     scan.dirs = here
-    sub = check_git(toks, scan, assigns) if toks[0] == "git" else ""
+    sub = check_git(toks, scan, assigns, depth) if toks[0] == "git" else ""
     named = toks
     if toks[0] in ("git", "gh"):  # prose, not paths
         prose = {"-m", "--message", "--title", "-t", "--body", "-b", "--subject", "--notes", "-n"}
@@ -2658,7 +2769,8 @@ MANDATORY_HINT = re.compile(r"npx|powershell|pwsh|bunx|pnpx|dlx|uvx|pipx|uv\s+(t
                             r"\b(npm|pnpm|yarn|bun)\b|\bpip[\d.]*\b|\b(iex|iwr|irm|invoke-\w+)\b|encodedcommand|scriptblock|"
                             r"\b(go|composer|bundle|poetry|pdm|cargo|gem)\s+(get|require|update|sync|run)\b|"
                             r"rebuild|curl|wget|base64|eval|\bsource\b|<\(|update-ref|symbolic-ref|set-head|refs/remotes|"
-                            r"\bgit\b.*\b(replace|branch|remote|config)\b|"
+                            r"\bgit\b.*\b(replace|branch|remote|config|fast-import|filter-branch|send-pack|include)\b|git_config_|"
+                            r"\bfetch\b.*\s--st|:\+?remotes/|\bpush\b.*:origin|corepack|"
                             r"integration-policy|\.craftsman|docs[/\\]+decisions|\|\s*\S*(ba|z|da|k)?sh\b|"
                             r"(>|\b(tee|sed|perl|cp|mv|yq|jq|\w+-(content|file|item|object))\b).*(" + MANIFEST_HINT + ")", re.I)
 

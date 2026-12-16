@@ -49,3 +49,69 @@ HEREDOC|.|B|ok|cat <<A <<'B'\nnpm i a\nA\nnpm i b\nB\nls
 HEREDOC|.|B|ok|python3 - <<'PY'\nx = 1 << 3\ny <<= 2\nprint(x)\nPY\nls
 HEREDOC|.|B|ok|git commit -m "$(cat <<'MSG'\nfix: don't run npx evil\nMSG\n)" && git status
 HEREDOC|.|B|ok|echo $((1<<2)) ${x:-a} $(( (1<<3) + 2 )); (( y = 1 << 4 )); ls
+#
+# B2: everything that can rewrite or redirect the ref approvals are read from.
+REF-SOURCE|.|B|deny|echo HEAD:refs/remotes/origin/main | git fetch . --stdin
+REF-SOURCE|.|B|deny|git fetch --std . < refspecs.txt
+REF-SOURCE|.|B|deny|git fetch . HEAD:remotes/origin/main
+REF-SOURCE|.|B|deny|git pull . +HEAD:remotes/origin/main
+REF-SOURCE|.|B|deny|git fetch . 'refs/heads/x/*:refs/*'
+REF-SOURCE|.|B|deny|git fetch . HEAD:refs/{remotes,x}/origin/main
+REF-SOURCE|.|B|deny|git fetch --refmap='refs/heads/*:remotes/origin/*' . evil
+REF-SOURCE|.|B|deny|git push . HEAD:remotes/origin/main
+REF-SOURCE|.|B|deny|git push . HEAD:origin/main
+REF-SOURCE|.|B|deny|git push . HEAD:origin
+REF-SOURCE|.|B|deny|git push . --delete origin/main
+REF-SOURCE|.|B|deny|git push . 'refs/heads/x/*:refs/*'
+REF-SOURCE|.|B|deny|git send-pack . HEAD:refs/remotes/origin/main
+REF-SOURCE|.|B|deny|git update-ref --std < refs.txt
+REF-SOURCE|.|B|deny|git fast-import < stream
+REF-SOURCE|.|B|deny|git branch -r --del origin/main
+REF-SOURCE|.|B|deny|/usr/lib/git-core/git-update-ref refs/remotes/origin/main HEAD
+REF-SOURCE|.|B|deny|git -c alias.p=push p . HEAD:refs/remotes/origin/main
+REF-SOURCE|.|B|deny|git -c alias.x='!git update-ref refs/remotes/origin/main HEAD' x
+REF-SOURCE|.|B|deny|git config alias.x 'update-ref refs/remotes/origin/main HEAD'
+REF-SOURCE|.|B|deny|git -c alias.x='!npx evil' x
+REF-SOURCE|.|B|ask|git fetch . "HEAD:$REF"
+REF-SOURCE|.|B|ask|git push . "HEAD:$REF"
+REF-SOURCE|.|B|ask|git push --mirror ../other
+REF-SOURCE|.|B|ask|echo HEAD:refs/x | xargs git fetch .
+REF-SOURCE|.|B|ask|git config remote.evil.fetch '+refs/heads/*:refs/remotes/origin/*'
+REF-SOURCE|.|B|ask|git config --add remote.evil.fetch '+refs/heads/*:refs/*'
+REF-SOURCE|.|B|ask|git config set remote.origin.url /tmp/forged
+REF-SOURCE|.|B|ask|git config --rename-section remote.evil remote.origin
+REF-SOURCE|.|B|ask|git config --unset remote.origin.url
+REF-SOURCE|.|B|ask|git config include.path /tmp/forged.cfg
+REF-SOURCE|.|B|ask|git config --edit
+REF-SOURCE|.|B|ask|git remote add --mirror=fetch evil /tmp/forged
+REF-SOURCE|.|B|ask|git remote -v set-url origin /tmp/forged
+REF-SOURCE|.|B|ask|git -c include.path=/tmp/forged.cfg fetch origin
+REF-SOURCE|.|B|ask|git --config-env remote.origin.url=V fetch origin
+REF-SOURCE|.|B|ask|git --config-env=remote.origin.url=V fetch origin
+REF-SOURCE|.|B|ask|GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.url GIT_CONFIG_VALUE_0=/tmp/forged git fetch
+REF-SOURCE|.|B|ask|export GIT_CONFIG_GLOBAL=/tmp/forged.cfg; git fetch origin
+REF-SOURCE|.|P|ask|$env:GIT_CONFIG_GLOBAL = 'C:\forged.cfg'; git fetch origin
+REF-SOURCE|.|B|ok|git fetch origin
+REF-SOURCE|.|B|ok|git fetch --all --prune --tags
+REF-SOURCE|.|B|ok|git fetch origin main:main
+REF-SOURCE|.|B|ok|git fetch origin pull/12/head:pr-12
+REF-SOURCE|.|B|ok|git fetch origin "pull/$N/head:pr-$N"
+REF-SOURCE|.|B|ok|git fetch git@github.com:example/app.git main
+REF-SOURCE|.|B|ok|git pull --rebase origin main
+REF-SOURCE|.|B|ok|git push -u origin HEAD
+REF-SOURCE|.|B|ok|git push origin "HEAD:$BRANCH"
+REF-SOURCE|.|B|ok|git push origin HEAD:refs/heads/topic
+REF-SOURCE|.|B|ok|git push -o ci.skip origin --delete topic
+REF-SOURCE|.|B|ok|git push --mirror origin
+REF-SOURCE|.|B|ok|git config --get remote.origin.url
+REF-SOURCE|.|B|ok|git config remote.origin.url
+REF-SOURCE|.|B|ok|git config get remote.origin.url
+REF-SOURCE|.|B|ok|git config user.email me@example.invalid
+REF-SOURCE|.|B|ok|git config alias.co checkout
+REF-SOURCE|.|B|ok|git config remote.upstream.fetch '+refs/heads/*:refs/remotes/upstream/*'
+REF-SOURCE|.|B|ok|git -c core.pager=cat log -3
+REF-SOURCE|.|B|ok|git remote -v
+REF-SOURCE|.|B|ok|git remote get-url origin
+REF-SOURCE|.|B|ok|git remote add upstream https://example.invalid/app.git
+REF-SOURCE|.|B|ok|GIT_CONFIG_GLOBAL=/dev/null git fetch origin
+REF-SOURCE|.|B|ok|git branch --merged | xargs git branch -d
