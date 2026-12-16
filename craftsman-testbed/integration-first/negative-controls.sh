@@ -140,7 +140,7 @@ py_mutant "heredoc bodies parsed as commands" "BYPASS" \
 py_mutant "redirects left in the command words" "BYPASS" \
   '"    words, redirs = split_redirects(tokens_of(text))"' '"    words, redirs = tokens_of(text), []"'
 py_mutant "a read-only command vouches for its pipeline" "BYPASS" \
-  '"        and read_only_pipe\n"' '"\n"'
+  '" and not writes and read_only_pipe\n"' '" and not writes\n"'
 py_mutant "git replace allowed" "BYPASS" \
   '"    if sub == \"replace\" and "' '"    if False and "'
 
@@ -161,7 +161,7 @@ py_mutant "the watchdog asks for a protected write (Codex 1)" "FALLBACK-WRITE hu
 hook_mutant "manifest writes not recognised without python (Codex 1)" "FALLBACK-(WRITE|MODE)" \
   "'\"\$input\" =~ \$PATH_RE'" "'\"\$input\" =~ integration-policy'"
 hook_mutant "Windows suffixes and quotes not recognised without python (Codex 1)" "FALLBACK-SUFFIX" \
-  "'yarn(\\\\.[a-z0-9]+)?'" "'yarn'"
+  "'(yarn|bundle)(\\\\.[a-z0-9]+)?'" "'(yarn|bundle)'"
 hook_mutant "no deadline outside python (Codex 2)" "DEADLINE" "' -t \"\$left\"'" "''"
 hook_mutant "only the first line read without python (Codex 1)" "FALLBACK-LINES" "'\"\${input//\$ESCAPED_SPACE/ }\" =~ \$MANDATORY_RE || '" "''"
 hook_mutant "an answer ending in CRLF refused" "CRLF-ANSWER" "'; out=\"\${out%\$\\'\\\\r\\'}\"'" "''"
@@ -193,7 +193,7 @@ py_mutant "a working-tree record approves (Codex 8)" "FORGED-RECORD ADV" \
 py_mutant "a heredoc delimiter cut at its first odd character (B1)" "HEREDOC" \
   '"            word, quoted, j = _heredoc_word(cmd, m.end())"' '"            word, quoted, j = _heredoc_word(cmd, m.end())\n            word = word and re.split(r\"[^\\w.-]\", word)[0]"'
 py_mutant "a doubtful heredoc end trusted (B1)" "HEREDOC" '"            if quoted is None:"' '"            if False:"'
-py_mutant "a piped heredoc body read as data (B1)" "HEREDOC" '"            if piped_on or may_run("' '"            if may_run("'
+py_mutant "a piped heredoc body read as data (B1)" "HEREDOC" '"_kind_of(toks) == \"code-from-stdin\" and not opens(redirs)"' '"False"'
 py_mutant "refspec destinations not checked (B2)" "REF-SOURCE" \
   '"    if sub in (\"fetch\", \"pull\", \"push\", \"send-pack\"):"' '"    if False:"'
 py_mutant "git config changes not checked (B2)" "REF-SOURCE" '"    elif sub == \"config\" and config_change(args):"' '"    elif False:"'
@@ -210,14 +210,14 @@ py_mutant "wrapped commands not judged (M1)" "WRAPPER" '"    for words in wrappe
 
 # Independent review of 5dcdbd7, again at least one per finding.
 py_mutant "packages named through xargs ignored (2nd, 1)" "XARGS" '"names.append((\"packages named through xargs\", \"\"))"' '"pass"'
-py_mutant "a runner fed by xargs ignored (2nd, 1)" "XARGS" '"        if not given and not call or rest and"' '"        if False and not given and not call or False and rest and"'
+py_mutant "a runner fed by xargs ignored (2nd, 1)" "XARGS" '"        if call or not given or filled:"' '"        if False:"'
 py_mutant "a subcommand fed by xargs ignored (2nd, 1)" "XARGS" '"if \"--xargs\" in assigns and toks[0] != \"claude\" and"' '"if False and"'
 py_mutant "go run module@version allowed (2nd, 2)" "REMOTE-RUN" '"if \"@\" in t and not t.startswith((\".\", \"/\")):"' '"if False:"'
 py_mutant "uv run with a URL allowed (2nd, 2)" "REMOTE-RUN" '"if prefix == [\"uv\", \"run\"] and any("' '"if False and any("'
 py_mutant "an option hides the second subcommand word (2nd, 3)" "SUB-FLAG" '"more, j = leading_options(rest, 0,"' '"more, j = [], 0 and ("'
 py_mutant "gh repo remotes not checked (2nd, 4)" "GH-REMOTE" '"if toks[0] == \"gh\":\n        check_gh"' '"if False:\n        check_gh"'
-py_mutant "a heredoc script run later not judged (2nd, 5)" "HEREDOC-RUN" '"if piped_on or may_run(head, everything):"' '"if piped_on:"'
-py_mutant "every heredoc judged as commands (2nd, 5)" "HEREDOC-RUN" '"if piped_on or may_run(head, everything):"' '"if True:"'
+py_mutant "a heredoc script run later not judged (2nd, 5)" "HEREDOC-RUN" '"if may_run(head, everything):"' '"if False:"'
+py_mutant "every heredoc judged as commands (2nd, 5)" "HEREDOC-RUN" '"if may_run(head, everything):"' '"if True:"'
 py_mutant "bun add --trust runs no scripts (2nd, 6)" "TRUST" '"trusts = prefix == [\"bun\", \"add\"] and"' '"trusts = False and"'
 py_mutant "one name rule for every ecosystem (2nd, 7)" "NAMES" '"if eco in (\"\", \"pypi\"):"' '"if True:"'
 py_mutant "a copy into a directory not seen (2nd, 8)" "COPY" '"out += [f for f in (dest + \"/\" +"' '"out += [] and [f for f in (dest + \"/\" +"'
@@ -225,7 +225,6 @@ py_mutant "option values read as packages (2nd, 9)" "PROSE" '"\"--omit\", \"--in
 py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '" and not nested and not bash_write_targets"' '" and not bash_write_targets"'
 
 # Third review, of 1b781f5.
-py_mutant "only the pipeline of the << judged (3rd, H1)" "HEREDOC-RUN" '"    if any(toks and toks[0] not in NEVER_RUN for p in opening for _, toks, _ in p):\n        return True\n"' '""'
 py_mutant "a shell reading <(...) not judged (3rd, H1)" "HEREDOC-RUN" '"if any(toks and toks[0] in SHELLS | {\"source\", \".\"} and _kind_of(toks)"' '"if any(False and _kind_of(toks)"'
 py_mutant "file names compared as raw text (3rd, M2)" "HEREDOC-RUN" '"        words = [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]] + [text for text, _, _ in p]"' '"        words = [text for text, _, _ in p]"'
 py_mutant "copies not followed (3rd, M3)" "HEREDOC-RUN" '"    while seen != len(files):"' '"    while False:"'
@@ -235,8 +234,15 @@ py_mutant "npm given directory options it lacks (3rd, H2)" "SUB-FLAG" '"{t: (\"-
 py_mutant "go --flag not read as -flag (3rd, H3)" "REMOTE-RUN" '"        rest = [re.sub(r\"^--(?=\\w)\", \"-\", t) for t in rest]"' '"        pass"'
 py_mutant "uv run options searched twice only (3rd, H3)" "REMOTE-RUN" '" or SWITCH.match(before):"' '" or SWITCH.match(before) or len(out) > 1:"'
 py_mutant "an xargs placeholder as subcommand ignored (3rd, H3)" "XARGS" '"    marks = [a.partition(\"=\")[2] for a in assigns if"' '"    marks = [a for a in [] if"'
-py_mutant "a package option left open for xargs ignored (3rd, H3)" "XARGS" '" or rest and rest[-1] in pkg_flags and (call or not given):"' '":"'
-py_mutant "a branch name read as a path (3rd, M3)" "PROSE" '"    if sub in (\"branch\", \"switch\", \"push\"):  # these"' '"    if False:  # these"'
+py_mutant "npm exec -c fed by xargs ignored (3rd, H3)" "XARGS" '"if call or not given or filled:"' '"if not given and not call or filled:"'
+py_mutant "a branch name read as a path (3rd, M3)" "PROSE" '"    if sub in (\"branch\", \"switch\", \"push\"):  # these take no paths, but"' '"    if False:  # these take no paths, but"'
+
+# Fourth review, of 610a02c.
+py_mutant "a document run by its own name ignored (4th, H1)" "HEREDOC-RUN" '"        if any(names_file(b.lower(), commands_run) for b in docs):"' '"        if False:"'
+py_mutant "a document run behind a wrapper ignored (4th, H1)" "HEREDOC-RUN" '"for c in [toks] + wrapped_commands(toks) if c]"' '"for c in [toks] if c]"'
+py_mutant "a placeholder as the runner's package ignored (4th, H2)" "XARGS" '"if call or not given or filled:"' '"if call or not given:"'
+py_mutant "programs git push starts ignored (4th, M1)" "PROSE" '"if \"::\" in t or any("' '"if False and any("'
+py_mutant "one option list for every Node tool (4th, M3)" "SUB-FLAG" '"    common = NODE_VALUE_FLAGS.get(toks[0], {\"--registry\"}) if eco == \"npm\" else VALUE_FLAGS_COMMON"' '"    common = VALUE_FLAGS_COMMON"'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
