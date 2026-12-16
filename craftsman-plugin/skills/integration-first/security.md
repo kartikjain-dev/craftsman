@@ -107,8 +107,10 @@ nothing; the policy mode then decides, as for any unapproved package.
   (where in the tree it applies), `ecosystem`, exact `versions` with the install pinned inside
   them, an `integrity` digest for that version, `preflight: passed <date>`, `approved_by` a person
   (one of the policy's `owners` when it lists them) and `approved_on`. A source other than the
-  registry (git, URL, path) must equal the record's `source`. A change to an approved package's
-  version or source in a manifest is checked again against all of that.
+  default registry (git, URL, path, another registry or index) must equal the record's `source`. A
+  second source next to it (`--extra-index-url`, `--find-links`, a scope's registry, a registry
+  variable) means the package may come from there, so the record doesn't cover it. A change to an
+  approved package's version or source in a manifest is checked again against all of that.
 - A lifecycle-script exception (`lifecycle_scripts: approved`) is granted only **after** the full
   binding holds, and only at implementation or adoption level; a spike never grants it.
 - The agent may draft `AWAITING_OWNER_DECISION`; it never writes an approved state, merges it, or
@@ -136,10 +138,24 @@ PowerShell tools. In every mode, warn and off included:
   rewriting remote-tracking refs, and guard failure (unreadable input, a helper crash, non-zero
   exit, bad output or a timeout: deny malformed input and any call that looks mandatory-class or
   writes a manifest, ask otherwise; missing Python: the same calls are denied, the rest run);
+- remote-tracking refs, in detail: deny a `fetch`, `pull`, `push` or `send-pack` refspec that can write
+  `refs/remotes/` (short names and patterns included), refspecs or ref updates read from stdin, and
+  `fast-import`; ask when a variable or `xargs` hides the refspec, for a `push --mirror` to a local path,
+  `filter-branch`, and any `-c`, `--config-env`, `GIT_CONFIG_*` or `git config` change of
+  `remote.origin.*`, `url.*`, `include.*` or another remote's refspec that leaves its own refs. Git
+  aliases set in the command are judged by what they run; reading configuration stays silent;
+- a command behind a wrapper it knows (`uv run`, `poetry run`, `pnpm exec`, `corepack`, `cross-env`,
+  `mise x`, `conda run` …) is judged like any other, and `corepack use`/`up` count as an install;
+- scripts are "off" only if nothing in the command turns them on again: a later flag, pnpm's
+  `--config.*`, or an environment reset (`env -i`, `env -u`, `exec -c`, `sudo` without `-E`) that drops
+  `npm_config_ignore_scripts`. An approved package's script exception doesn't cover a local path,
+  `-e` or `-r` in the same command;
+- a heredoc ends where the shell ends it; when shells disagree on that (`<<$'EOF'`, a line
+  continuation or carriage return at the closing line), ask;
 - every invocation in a command is judged by its own flags, version and source. An approval counts
   only for the directory the install writes to (`--prefix`, `-C`, `--cwd`, workspace and global
-  flags, a preceding `cd`, `npm_config_prefix`); when the text doesn't settle that directory, no
-  approval counts;
+  flags and their abbreviations, pip's target options, a preceding `cd`, `npm_config_prefix` and its
+  like in Bash or PowerShell); when the text doesn't settle that directory, no approval counts;
 - policy and approvals are read from the base commit's own objects: replace refs, grafts and `GIT_*`
   redirections are ignored, and each object must hash to its id, so an alternate can't swap it;
 - ask (deny under `deny`): other policy edits, an unreadable or malformed policy file, writing an
@@ -155,12 +171,19 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 
 **(c) Not enforced by the hook — needs a host control:**
 - **Variables, aliases, functions, script files and other encodings** (`$CMD`, `alias i='npm i'`,
-  `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), `npm pkg set`, vendored copies and
-  unrecognised installers. Control: the **Claude Code sandbox** (default-deny network, no writes
-  outside the project) so whatever runs can't fetch or exfiltrate.
+  `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), `npm pkg set`, vendored copies,
+  unrecognised installers and wrappers it doesn't know (`su -c`, `parallel`, `watch`, `docker exec`,
+  `npm run` scripts …), and a subshell in double quotes that starts like arithmetic (`"$((cmd) )"`).
+  Control: the **Claude Code sandbox** (default-deny network, no writes outside the project) so
+  whatever runs can't fetch or exfiltrate.
+- **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an
+  activated virtualenv, an interpreter named by its path). Control: the preflight's `resolved` check
+  and the sandbox's network allowlist.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
-- **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly. Control:
+- **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,
+  alias or include configured by an earlier call, and a user-level `base_ref` on a remote other than
+  `origin` (only `origin`'s configuration is watched). Control:
   **branch protection** on the remote plus **OS permissions** / sandbox `denyWrite` on `.git`.
 - **The user-level policy file and `~/.claude`** (deleting them is not a Bash command the guard
   can always attribute). Control: **OS permissions** and the sandbox's `denyWrite: ["~"]`.

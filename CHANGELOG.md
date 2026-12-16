@@ -140,6 +140,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   forged alternates are ignored), each install in a command is judged on its own, and an approval
   counts only for the directory the install writes to. The command line beats
   `npm_config_ignore_scripts`. `yarn --version` and reading a symbolic ref are no longer denied.
+- Findings of a second independent review of the guard. Commands after a heredoc with a composite
+  delimiter (`<<E"O"F`) are judged again. The ref approvals are read from is protected against short
+  and wildcard refspecs, `fetch --stdin`, `fast-import`, aliases, and remotes redefined through
+  `git config`, `-c`, `--config-env` or `GIT_CONFIG_*`. An approval covers one source: **a record for a
+  package from a private registry now needs that registry's URL in `source`, and naming another or a
+  second one voids it.** Approvals no longer follow an install elsewhere through `--ws`, `--g`, pip's
+  target options or PowerShell environment variables. pnpm `--config.*` and a cleared environment
+  turn scripts back on. Installs behind `uv run`, `poetry run`, `pnpm exec`, `corepack` and similar
+  wrappers are judged. Reading `remote.origin.*` with `git config` no longer asks.
 - The prompt router lost the feature nudge whenever an earlier shape matched first ("implement X
   with tests" got only the testing nudge). The discovery line now rides along with any match on a
   build, add or integrate request.
