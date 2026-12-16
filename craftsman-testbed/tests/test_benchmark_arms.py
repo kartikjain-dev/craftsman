@@ -87,7 +87,7 @@ class LoginFile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "auth.env"
             for name, text in {"good": good, "newline": good + "\n", **bad}.items():
-                path.write_text(text)
+                path.write_bytes(text.encode())  # no newline translation on Windows
                 path.chmod(0o600)
                 problem = bench.auth_file_problem(path)
                 self.assertEqual(problem is None, name not in bad, name)
