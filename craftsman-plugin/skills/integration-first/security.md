@@ -89,8 +89,10 @@ nothing; the policy mode then decides, as for any unapproved package.
   `network.allowedDomains` limited to the registry, plus permission `deny` rules for
   `Read`/`Edit` outside the sandbox directory (Read/Edit/Write/WebFetch run outside the Bash sandbox
   and follow permission rules only).
-- **Never** an implicit `npx` / `bunx` / `dlx` / `uvx` / `pipx run` / `uv run --with` / `@latest`
-  execution — the dependency guard denies those in every mode.
+- **Never** an implicit `npx` / `bunx` / `dlx` / `uvx` / `pipx run` / `uv run --with` /
+  `uv run <URL>` / `go run module@version` execution, whatever the version says. The dependency
+  guard denies the forms it recognises in every mode (section 7); one it doesn't recognise is still
+  forbidden.
 - **The hook cannot see whether the session is sandboxed.** `/craftsman:doctor` reports what the
   settings files configure (`dependency_guard.py sandbox-status`); that is configuration, not proof
   of the running session (`--settings` flags and managed policy can differ). **If the sandbox is not
@@ -107,8 +109,10 @@ nothing; the policy mode then decides, as for any unapproved package.
   (where in the tree it applies), `ecosystem`, exact `versions` with the install pinned inside
   them, an `integrity` digest for that version, `preflight: passed <date>`, `approved_by` a person
   (one of the policy's `owners` when it lists them) and `approved_on`. A source other than the
-  registry (git, URL, path) must equal the record's `source`. A change to an approved package's
-  version or source in a manifest is checked again against all of that.
+  default registry (git, URL, path, another registry or index) must equal the record's `source`. A
+  second source next to it (`--extra-index-url`, `--find-links`, a scope's registry, a registry
+  variable) means the package may come from there, so the record doesn't cover it. A change to an
+  approved package's version or source in a manifest is checked again against all of that.
 - A lifecycle-script exception (`lifecycle_scripts: approved`) is granted only **after** the full
   binding holds, and only at implementation or adoption level; a spike never grants it.
 - The agent may draft `AWAITING_OWNER_DECISION`; it never writes an approved state, merges it, or
@@ -124,23 +128,54 @@ Hooks are defense in depth, not a sandbox.
 
 **(a) Enforced by the hook, for the patterns it recognises** (it parses the hook JSON and the
 shell syntax — quotes, escapes, `;` `&&` `|` chains, `$(…)`, backticks, `<(…)`, `bash -c`,
-`eval`, Windows paths — before classifying). In every mode, warn and off included:
+`eval`, `cmd /c`, `powershell -Command`, Windows paths — before classifying). It covers the Bash and
+PowerShell tools. In every mode, warn and off included:
 - deny: implicit package runners (every package a runner selects; only a binary already in
   `node_modules/.bin` is local), installs that would run lifecycle or build scripts (named or
   unnamed: `npm install`, `npm ci`, `pnpm i`, `yarn`, `pip install -r` / `-e .`, `uv sync`,
-  `poetry install` …) unless a real flag turns scripts off or a fully bound exception covers them,
+  `poetry install`, `bundle install`, `composer install` …) unless a real flag turns scripts off or a
+  fully bound exception covers them (`bun add --trust` and `bun pm trust` turn them on),
   remote or decoded code fed to an interpreter (`curl … | sh`, `base64 -d | sh`, `bash <(curl …)`,
-  `eval "$(curl …)"`), a policy downgrade (including deleting the file or the `mode` key) or an
+  `eval "$(curl …)"`, `uv run <URL>`), a policy downgrade (including deleting the file or the `mode` key) or an
   unknown mode, any Bash command that touches the policy file or `.craftsman/` and isn't read-only,
   rewriting remote-tracking refs, and guard failure (unreadable input, a helper crash, non-zero
-  exit, bad output or a timeout: deny when the call looks mandatory-class, ask otherwise; missing
-  Python: deny for protected actions);
+  exit, bad output or a timeout: deny malformed input and any call that looks mandatory-class or
+  writes a manifest, ask otherwise; missing Python: the same calls are denied, the rest run);
+- remote-tracking refs, in detail: deny a `fetch`, `pull`, `push` or `send-pack` refspec that can write
+  `refs/remotes/` (short names and patterns included), refspecs or ref updates read from stdin, and
+  `fast-import`; ask when a variable or `xargs` hides the refspec, for a `push --mirror` to a local path,
+  `filter-branch`, and any `-c`, `--config-env`, `GIT_CONFIG_*` or `git config` change of
+  `remote.origin.*`, `url.*`, `include.*` or another remote's refspec that leaves its own refs. Git
+  aliases set in the command are judged by what they run; reading configuration stays silent;
+- a command behind a wrapper it knows (`uv run`, `poetry run`, `pnpm exec`, `corepack`, `cross-env`,
+  `mise x`, `conda run` …) is judged like any other, and `corepack use`/`up` count as an install;
+- scripts are "off" only if nothing in the command turns them on again: a later flag, pnpm's
+  `--config.*`, or an environment reset (`env -i`, `env -u`, `exec -c`, `sudo` without `-E`) that drops
+  `npm_config_ignore_scripts`. An approved package's script exception doesn't cover a local path,
+  `-e` or `-r` in the same command;
+- a heredoc ends where the shell ends it; when shells disagree on that (`<<$'EOF'`, a line
+  continuation or carriage return at the closing line), ask. Its text is judged as commands when a
+  command other than a plain store or display reads it, or when the file or variable it ends up in may
+  be run by another part of the same call (copies and quoted spellings of its name included); text that
+  is only stored isn't judged, nor is a document or Dockerfile that another program only reads;
+- `xargs` adds words the guard can't see: an install that takes its package list from `xargs` counts as
+  an unapproved, unpinned package (by policy mode), and a package runner or package manager that gets
+  its package or subcommand that way is denied;
+- every invocation in a command is judged by its own flags, version and source. An approval counts
+  only for the directory the install writes to (`--prefix`, `-C`, `--cwd`, workspace and global
+  flags and their abbreviations, pip's target options, a preceding `cd`, `npm_config_prefix` and its
+  like in Bash or PowerShell); when the text doesn't settle that directory, no approval counts. A package
+  runner is judged by the project the command's `cd`s lead to when each of them works;
+- policy and approvals are read from the base commit's own objects: replace refs, grafts and `GIT_*`
+  redirections are ignored, and each object must hash to its id, so an alternate can't swap it;
 - ask (deny under `deny`): other policy edits, an unreadable or malformed policy file, writing an
-  approved state into a decision record, Bash changes under `docs/decisions/`, changing `origin`,
+  approved state into a decision record, Bash changes under `docs/decisions/`, changing `origin` with
+  `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
   lookalike names, private names from a public index, non-default registries, direct URL installs,
   new `package.json` lifecycle scripts, outbound uploads, an env base ref that isn't the base commit;
 - by mode (D5: warn by default): unapproved dependency additions and source/version changes; a
-  manifest written through Bash (in ask/deny it fails closed, since the hook can't see the result).
+  manifest written through Bash by a redirect, `tee`, `sed -i`, `cp`, `mv` or another writer it knows
+  (notified in warn, denied in ask and deny, since the hook can't see the result).
 
 **(b) Advisory** — model behaviour guided by the skill, the agents and the validators, not enforced:
 L1/L2 quality, research honesty, injection resistance when reading fetched content, the
@@ -148,19 +183,46 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 
 **(c) Not enforced by the hook — needs a host control:**
 - **Variables, aliases, functions, script files and other encodings** (`$CMD`, `alias i='npm i'`,
-  `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), `npm pkg set`, vendored copies and
-  unrecognised installers. Control: the **Claude Code sandbox** (default-deny network, no writes
-  outside the project) so whatever runs can't fetch or exfiltrate.
-- **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly. Control:
+  `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), `npm pkg set`, vendored copies,
+  unrecognised installers and wrappers it doesn't know (`su -c`, `parallel`, `watch`, `docker exec`,
+  `npm run` scripts …), and a subshell in double quotes that starts like arithmetic (`"$((cmd) )"`).
+  Control: the **Claude Code sandbox** (default-deny network, no writes outside the project) so
+  whatever runs can't fetch or exfiltrate.
+- **Writes it can't see:** a manifest written by a program the guard doesn't know, by a script, or by
+  copying a whole directory or a glob. Control: the base branch's review and the preflight.
+- **A heredoc saved by one call and run by a later one**, run by a program that finds the file by
+  itself (`make` without `-f`), piped as a group into anything but a shell or interpreter
+  (`{ cat <<EOF … } | docker exec -i app sh`, `| make -f -`, `| ssh host`), or written as `crontab`
+  schedule lines. Control: the sandbox.
+- **A `.txt` or `.md` file stored in the same call** and run by an interpreter other than a shell
+  (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`), by another user or container
+  (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or
+  `ssh` reads, as a git hook written after a `cd` into the hooks folder to a name only a variable holds,
+  or after a copy of a whole folder (`grep -r`, `ls | xargs cat`)
+  or one made by a program or function the hook does not follow (`rsync`, `split`, `find -exec cp`). Control: the sandbox.
+- **Scripts of `gem install`, `cargo install`/`build`, `go get`, `bundle add` and `composer require`:** these are treated as
+  dependency additions (by policy mode), not as script execution. Control: the sandbox.
+- **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an
+  activated virtualenv, an interpreter named by its path). Control: the preflight's `resolved` check
+  and the sandbox's network allowlist.
+- **A package runner after a `cd` to a place the text doesn't settle** (`cd "$DIR"`, `cd -`, `popd`): it is
+  judged as if it ran in this project. Control: the sandbox.
+- **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
+  (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
+- **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,
+  alias or include configured by an earlier call, and a user-level `base_ref` on a remote other than
+  `origin` (only `origin`'s configuration is watched). Control:
   **branch protection** on the remote plus **OS permissions** / sandbox `denyWrite` on `.git`.
 - **The user-level policy file and `~/.claude`** (deleting them is not a Bash command the guard
   can always attribute). Control: **OS permissions** and the sandbox's `denyWrite: ["~"]`.
 - **Exfiltration:** only obvious `curl`/`wget` uploads and pipes into `curl`/`nc` are flagged.
   Control: the **sandbox's default-deny network**.
-- **Hook timeout in Claude Code:** if the hook process itself is killed by Claude Code (its own
-  timeout), Claude Code treats that as a non-blocking error and the call proceeds. The guard's
-  own watchdog answers in 10 s to stay well inside it. Control: the sandbox.
-- **Tools other than Bash, Edit, Write and MultiEdit** (MCP servers, notebooks). Control:
+- **Claude Code older than 2.1.295:** the guard is registered with `onFailure: "block"`, so a hook
+  that can't start, exits with an error or hits Claude Code's own timeout blocks the call. Older
+  versions don't have that setting, and there such a failure lets the call through; the guard still
+  answers by itself: its watchdog after 10 s, and the hook script after 15 s if Python never gets
+  that far (Claude Code waits 30 s). Control: update Claude Code; the sandbox.
+- **Tools other than Bash, PowerShell, Edit, Write and MultiEdit** (MCP servers, notebooks). Control:
   permission rules and MCP allowlists.
 - **Whether the session is sandboxed at all** (see section 5). Control: settings, checked by
   `/craftsman:doctor`, and the owner.

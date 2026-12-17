@@ -14,16 +14,30 @@ ok()   { echo "PASS: $*"; PASS=$((PASS+1)); }
 fail() { echo "FAIL: $*"; FAIL=$((FAIL+1)); }
 PY=""
 for p in python3 python; do command -v "$p" >/dev/null 2>&1 && "$p" -c "import sys" 2>/dev/null && { PY="$p"; break; }; done
-[ -n "$PY" ] || { echo "SKIP: no python"; exit 0; }
+[ -n "$PY" ] || { echo "FAIL: no python, so no negative control ran"; exit 1; }
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
-# mutant <name> <python: edits the copy in place; gets paths as argv[1]=guard.py argv[2]=wrapper>
+# mutant <dir> <guard|hook> <old> <new> — copy the guard into <dir> and replace one
+# snippet (Python string literals). Fails, with the reason, when the snippet is
+# missing, the edit changes nothing or the result doesn't parse: such a mutant
+# tests nothing, and one that can't start is "caught" for the wrong reason.
 mutant() {
-  local d="$WORK/$1"; mkdir -p "$d/hooks" "$d/scripts"
-  cp "$PLUGIN/hooks/pretooluse-dependency-guard" "$d/hooks/"; cp "$PLUGIN/scripts/dependency_guard.py" "$d/scripts/"
-  "$PY" - "$d/scripts/dependency_guard.py" "$d/hooks/pretooluse-dependency-guard" <<<"$2" || { fail "$1: mutation did not apply"; return 1; }
-  echo "$d"
+  mkdir -p "$1/hooks" "$1/scripts"
+  cp "$PLUGIN/hooks/pretooluse-dependency-guard" "$1/hooks/"; cp "$PLUGIN/scripts/dependency_guard.py" "$1/scripts/"
+  local file="$1/scripts/dependency_guard.py"; [ "$2" = guard ] || file="$1/hooks/pretooluse-dependency-guard"
+  "$PY" - "$file" "$2" "$3" "$4" <<'EOF' || return 1
+import ast, sys
+path, kind, old, new = sys.argv[1], sys.argv[2], ast.literal_eval(sys.argv[3]), ast.literal_eval(sys.argv[4])
+s = open(path, encoding="utf-8", newline="").read()
+if old not in s or old == new:
+    sys.exit("the snippet to break is not in the %s" % kind)
+s = s.replace(old, new)
+if kind == "guard":
+    compile(s, path, "exec")
+open(path, "w", encoding="utf-8", newline="").write(s)
+EOF
+  bash -n "$1/hooks/pretooluse-dependency-guard"
 }
 # expect_caught <name> <dir> <family substring> — the family's checks must fail
 expect_caught() {
@@ -33,22 +47,32 @@ expect_caught() {
   if [ "$fails" -gt 0 ]; then ok "$1 is caught by a '$3' check"; else fail "$1 is NOT caught by any '$3' check"; fi
 }
 
-edit='import sys,re
-p=sys.argv[1]; s=open(p).read()
-OLD,NEW=%s
-assert OLD in s, "pattern missing"
-open(p,"w").write(s.replace(OLD,NEW))'
-
 d="$WORK/noop"; mkdir -p "$d/hooks" "$d/scripts"; cp "$PLUGIN/scripts/dependency_guard.py" "$d/scripts/"
 printf '#!/usr/bin/env bash\ncat >/dev/null\nexit 0\n' > "$d/hooks/pretooluse-dependency-guard"
 expect_caught "no-op guard (always silent)" "$d" "guard"
 
-# py_mutant <name> <family> <old> <new> — replace one exact snippet in the guard
-# and require the checks tagged <family> to fail.
-py_mutant() {
-  local d
-  d="$(mutant "$1" "$(printf "$edit" "$3, $4")")" && expect_caught "$1" "$d" "$2"
+# py_mutant / hook_mutant <name> <family> <old> <new> — break one snippet of the
+# Python guard / the hook script and require the checks tagged <family> to fail.
+MUTANTS=0
+run_mutant() {
+  local d err; MUTANTS=$((MUTANTS+1)); d="$WORK/m$MUTANTS"
+  if err="$(mutant "$d" "$1" "$4" "$5" 2>&1)"; then expect_caught "$2" "$d" "$3"; else fail "$2: the mutant was not built — $(printf '%s' "$err" | tail -1)"; fi
+  rm -rf "$d"
 }
+py_mutant() { run_mutant guard "$@"; }
+hook_mutant() { run_mutant hook "$@"; }
+
+# The harness itself: a mutant that can't be built must count as a failure.
+self_check() { # <name> <guard|hook> <old> <new>
+  local before=$FAIL passed=$PASS
+  run_mutant "$2" "$1" "guard" "$3" "$4" >/dev/null
+  if [ "$FAIL" -eq $((before+1)) ]; then FAIL=$before; echo "OK: harness rejects $1"
+  else echo "FAIL: harness accepts $1"; FAIL=$((before+1)); fi
+  PASS=$passed  # only the controls below count
+}
+self_check "a snippet that is gone" guard '"no such line in the guard"' '""'
+self_check "a guard that does not compile" guard '"def main():"' '"def main(:"'
+self_check "a hook script that does not parse" hook '"looks_protected() {"' '"looks_protected() { ("'
 
 py_mutant "mandatory boundaries removed" "MANDATORY|ADV" \
   '"    def floor(self, decision, msg):\n"' '"    def floor(self, decision, msg):\n        return\n"'
@@ -69,9 +93,9 @@ py_mutant "env ref trusted again (finding 1)" "TRUSTED-REF" \
 py_mutant "lifecycle exception before the binding (finding 2)" "LIFECYCLE-BINDING" \
   '"            lifecycle_ok = (fm and not problems and fm[\"_state\"] in LIFECYCLE_LEVELS"' '"            lifecycle_ok = (fm"'
 py_mutant "substring script suppression (finding 3)" "SCRIPT-FLAG" \
-  '"        if any(t in (\"--ignore-scripts\", \"--ignore-scripts=true\") for t in rest):"' '"        if \"--ignore-scripts\" in \" \".join(rest) or \"--ignore-scripts\" in \" \".join(assigns):"'
+  '"        if cli:\n            return all(cli)"' '"        if \"--ignore-scripts\" in \" \".join(rest) or \"--ignore-scripts\" in \" \".join(assigns):\n            return True"'
 py_mutant "unnamed installs allowed (finding 3)" "UNNAMED" \
-  '"    if scan.project_installs and not pol.trusted_flag(\"project_install_scripts\"):"' '"    if False:"'
+  '"    if unapproved:"' '"    if False:"'
 py_mutant "remote or decoded execution only notified (finding 3)" "REMOTE-EXEC" \
   '"            if kind == \"code-from-stdin\" and any(k in (\"fetch\", \"decode\") for k in kinds):"' '"            if False:"'
 py_mutant "a manifest declaration counts as an installed binary (finding 4)" "RUNNER-LOCAL" \
@@ -97,34 +121,214 @@ py_mutant "uncalibrated lookalikes (finding 12)" "LOOKALIKE-PAIR" \
 py_mutant "lookalike check removed (finding 12)" "LOOKALIKE a" \
   '"            if twin:\n"' '"            if False:\n"'
 
+# US-189 fail-open sweep: one mutant per boundary added after e452d78.
+py_mutant "package-manager spellings not normalised" "SPELLING" \
+  '"    return canonical(toks), assigns"' '"    return toks, assigns"'
+py_mutant "a later flag can re-enable source builds" "BYPASS" \
+  '"    if any(re.match(r\"^--(no-bi|"' '"    if False and any(re.match(r\"^--(no-bi|"'
+py_mutant "only a bare -c is a nested shell" "WRAPPED" \
+  '"        has_c = has_c or \"c\" in t[1:] and t[0] == \"-\""' '"        has_c = has_c or t == \"-c\""'
+py_mutant "PowerShell tool ignored" "POWERSHELL" \
+  '"    if tool not in (\"Bash\", \"PowerShell\", "' '"    if tool not in (\"Bash\", "'
+py_mutant "paths compared as written" "PATH-ALIAS" \
+  '"    return \"/\".join(out).lower()"' '"    return path.replace(chr(92), \"/\")"'
+py_mutant "remote-tracking branch deletion allowed" "REFS" \
+  '"    elif sub == \"branch\" and "' '"    elif sub == \"no-such-sub\" and "'
+
+py_mutant "heredoc bodies parsed as commands" "BYPASS" \
+  '"        cmd, docs = split_heredocs(cmd)"' '"        docs = []"'
+py_mutant "redirects left in the command words" "BYPASS" \
+  '"    words, redirs = split_redirects(tokens_of(text))"' '"    words, redirs = tokens_of(text), []"'
+py_mutant "a read-only command vouches for its pipeline" "BYPASS" \
+  '" and not writes and read_only_pipe\n"' '" and not writes\n"'
+py_mutant "git replace allowed" "BYPASS" \
+  '"    if sub == \"replace\" and "' '"    if False and "'
+
 # Hook-script mutants: a guard that answers a failed helper with silence, and
 # the old raw-text prefilter (findings 6 and 12).
-d="$(mutant helper-fail-silent "$(printf "$edit" '"x", "x"')")" && {
-  "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
-import sys
-p=sys.argv[1]; s=open(p).read()
-s=s.replace('if [ -n "$ran" ]; then', 'if [ -n "$ran" ]; then\n  exit 0', 1)
-open(p,"w").write(s)
-EOF
-  expect_caught "helper failure answered with silence (finding 6)" "$d" "HELPER-FAIL"; }
-d="$(mutant raw-prefilter "$(printf "$edit" '"x", "x"')")" && {
-  "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
-import sys
-p=sys.argv[1]; s=open(p).read()
-s=s.replace('ran=""\n', 'ran=""\nprintf \'%s\' "$input" | grep -qiE \'npx|npm|pip|curl|integration-policy|package\\.json\' || exit 0\n', 1)
-open(p,"w").write(s)
-EOF
-  expect_caught "raw-text prefilter in front of the parser (finding 6)" "$d" "QUOTED"; }
-d="$(mutant no-python-fails-open "$(printf "$edit" '"x", "x"')")" && {
-  "$PY" - "$d/hooks/pretooluse-dependency-guard" <<'EOF'
-import sys
-p=sys.argv[1]; s=open(p).read()
-i=s.rindex('if printf \'%s\' "$input" | grep -qiE "$MANDATORY_RE"; then')
-s=s[:i]+"exit 0\n"+s[i:]
-open(p,"w").write(s)
-EOF
-  expect_caught "fail-open without python" "$d" "no python"; }
+hook_mutant "helper failure answered with silence (finding 6)" "HELPER-FAIL" \
+  "'if [ -n \"\$ran\" ]; then'" "'if [ -n \"\$ran\" ]; then\\n  exit 0'"
+hook_mutant "raw-text prefilter in front of the parser (finding 6)" "QUOTED" \
+  "'ran=\"\"\\nif'" "'ran=\"\"\\nprintf \"%s\" \"\$input\" | grep -qiE \"npx|npm|pip|curl|integration-policy\" || exit 0\\nif'"
+hook_mutant "fail-open without python" "no python" \
+  "'are denied unchecked.\" >&2\\n'" "'are denied unchecked.\" >&2\\nexit 0\\n'"
+
+# Codex review of e452d78: one or more mutants per finding.
+hook_mutant "malformed input passes when nothing can parse it (Codex 1)" "FALLBACK-MALFORMED" \
+  "'  well_formed || return 0\\n'" "'  well_formed\\n'"
+py_mutant "the watchdog asks for a protected write (Codex 1)" "FALLBACK-WRITE hung" \
+  '"    _STATE[\"mandatory\"] = looks_protected(tool, ti, cwd)"' '"    _STATE[\"mandatory\"] = False"'
+hook_mutant "manifest writes not recognised without python (Codex 1)" "FALLBACK-(WRITE|MODE)" \
+  "'\"\$input\" =~ \$PATH_RE'" "'\"\$input\" =~ integration-policy'"
+hook_mutant "Windows suffixes and quotes not recognised without python (Codex 1)" "FALLBACK-SUFFIX" \
+  "'(yarn|bundle)(\\\\.[a-z0-9]+)?'" "'(yarn|bundle)'"
+hook_mutant "no deadline outside python (Codex 2)" "DEADLINE" "' -t \"\$left\"'" "''"
+hook_mutant "only the first line read without python (Codex 1)" "FALLBACK-LINES" "'\"\${input//\$ESCAPED_SPACE/ }\" =~ \$MANDATORY_RE || '" "''"
+hook_mutant "an answer ending in CRLF refused" "CRLF-ANSWER" "'; out=\"\${out%\$\\'\\\\r\\'}\"'" "''"
+hook_mutant "no limit on the check without python (Codex 2)" "DEADLINE a deeply" "'  run_limited looks_protected\\n'" "'  looks_protected; rc=\$?\\n'"
+py_mutant "git replace objects honoured (Codex 3)" "GIT-OBJECTS" '"\"--no-replace-objects\", "' '""'
+py_mutant "object ids not verified (Codex 3)" "GIT-OBJECTS" '").hexdigest() == oid"' '").hexdigest() != \"\""'
+py_mutant "git environment trusted (Codex 3)" "GIT-OBJECTS" '" if k.upper() not in GIT_REDIRECTS"' '""'
+py_mutant "packages judged once per name (Codex 4)" "PER-CALL" \
+  '"if (eco, name, spec, frozenset(flags), tuple(dirs)) in seen:"' '"if any(x[:2] == (eco, name) for x in seen):"'
+py_mutant "directory flags ignored (Codex 5)" "TARGET" '"    if named:\n        found = list("' '"    if False:\n        found = list("'
+py_mutant "global and workspace installs bound to the cwd (Codex 5)" "TARGET" '"flag_is(flag, ELSEWHERE_FLAGS) or re.match("' '"False and re.match("'
+py_mutant "a setting changed earlier in the command ignored (Codex 5)" "TARGET" '"any(sets_target(toks, assigns) for"' '"any(False for"'
+py_mutant "cd ignored (Codex 5)" "TARGET" '"            if toks and (toks[0] in CD_CMDS or"' '"            if False and (toks[0] in CD_CMDS or"'
+py_mutant "a cd that may have failed is trusted (Codex 5)" "TARGET" '"here = here if after else possible"' '"here = here"'
+py_mutant "directories past the limit forgotten" "TARGET" '"<= MAX_DIRS else [None][None in possible:])"' '"<= MAX_DIRS else [])"'
+py_mutant "a cd outlives its subshell (Codex 5)" "TARGET" '"joined = is_and and not closed"' '"joined = is_and"'
+py_mutant "loops read as one pass (Codex 5)" "TARGET" '"any(LOOP_FIRST.match(text) for text, _ in words)"' '"False"'
+py_mutant "the project above the cwd not looked up (Codex 5)" "TARGET" '"while here and tool in PROJECT_FILES:"' '"while False:"'
+py_mutant "only the root lockfile compared (Codex 5)" "TARGET-LOCK" '"for n in range(len(parts), -1, -1)"' '"for n in range(0, -1, -1)"'
+py_mutant "a repository exception covers other projects (Codex 5)" "TARGET-PROJECT" '"None if all(_rel(d, root) for d in dirs) else pol.user"' '"None"'
+py_mutant "any scripts-off flag is enough (Codex 6)" "SCRIPTS-EFFECTIVE" '"            return all(cli)"' '"            return any(cli)"'
+py_mutant "the environment beats the command line (Codex 6)" "SCRIPTS-EFFECTIVE" '"        if cli:\n"' '"        if cli and not assigns:\n"'
+py_mutant "yarn --version read as an install (Codex 7)" "READ-ONLY" '"not {\"--version\", \"-v\", \"--help\", \"-h\"} & set(toks[1:])"' '"True"'
+py_mutant "reading a symbolic ref denied (Codex 7)" "READ-ONLY" '"if sub == \"symbolic-ref\" and \"--xargs\""' '"if False and \"--xargs\""'
+py_mutant "every symbolic-ref call allowed (Codex 7)" "REF-WRITE" '"\"--no-recurse\") for a in args) == 1"' '"\"--no-recurse\") for a in args) >= 1"'
+py_mutant "a working-tree record approves (Codex 8)" "FORGED-RECORD ADV" \
+  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root), today)"'
+
+# Independent review of 1966b238: one or more mutants per finding.
+py_mutant "a heredoc delimiter cut at its first odd character (B1)" "HEREDOC" \
+  '"            word, quoted, j = _heredoc_word(cmd, m.end())"' '"            word, quoted, j = _heredoc_word(cmd, m.end())\n            word = word and re.split(r\"[^\\w.-]\", word)[0]"'
+py_mutant "a doubtful heredoc end trusted (B1)" "HEREDOC" '"            if quoted is None:"' '"            if False:"'
+py_mutant "a piped heredoc body read as data (B1)" "HEREDOC" '"reads_code(toks) and not opens(redirs)"' '"False"'
+py_mutant "refspec destinations not checked (B2)" "REF-SOURCE" \
+  '"    if sub in (\"fetch\", \"pull\", \"push\", \"send-pack\"):"' '"    if False:"'
+py_mutant "git config changes not checked (B2)" "REF-SOURCE" '"    elif sub == \"config\" and config_change(args):"' '"    elif False:"'
+py_mutant "git configuration from the environment trusted (B2)" "REF-SOURCE" '"    if git_calls and any("' '"    if False and any("'
+py_mutant "an approval covers any registry (B3)" "REGISTRY" '"        if found != approved_from:"' '"        if False:"'
+py_mutant "one exception covers the rest of the command (B3)" "REGISTRY" '"    if scripted and (local or not names):"' '"    if scripted and not names:"'
+py_mutant "short abbreviations ignored (B4)" "ELSEWHERE" '"len(flag) > 2 and flag not in"' '"len(flag) > 4 and flag not in"'
+py_mutant "environment targets only seen as NAME=value words (B4)" "ELSEWHERE" '"            TARGET_SET.search(cmd):"' '"            False:"'
+py_mutant "nested shells keep the outer directory (B4)" "ELSEWHERE" '"scan.dirs, moved_by(assigns, scan.dirs)"' '"scan.dirs, scan.dirs"'
+py_mutant "pip user and interpreter targets ignored (B4)" "ELSEWHERE" '"{\"pip\": (\"--user\", \"--python\"), "' '"{"'
+py_mutant "pnpm --config.* ignored (B5)" "SCRIPTS-BACK" '"    if tool == \"pnpm\":  # --config"' '"    if False:  # --config"'
+py_mutant "a cleared environment still counts (B5)" "SCRIPTS-BACK" '"        if cleared:\n"' '"        if False:\n"'
+py_mutant "wrapped commands not judged (M1)" "WRAPPER" '"    for words in wrapped_commands(toks):"' '"    for words in []:"'
+
+# Independent review of 5dcdbd7, again at least one per finding.
+py_mutant "packages named through xargs ignored (2nd, 1)" "XARGS" '"names.append((\"packages named through xargs\", \"\"))"' '"pass"'
+py_mutant "a runner fed by xargs ignored (2nd, 1)" "XARGS" '"        if calls and (not marks or into_call) or not given and not calls or filled:"' '"        if False:"'
+py_mutant "a subcommand fed by xargs ignored (2nd, 1)" "XARGS" '"if \"--xargs\" in assigns and toks[0] != \"claude\" and"' '"if False and"'
+py_mutant "go run module@version allowed (2nd, 2)" "REMOTE-RUN" '"if \"@\" in t and not t.startswith((\".\", \"/\")):"' '"if False:"'
+py_mutant "uv run with a URL allowed (2nd, 2)" "REMOTE-RUN" '"if prefix == [\"uv\", \"run\"] and any("' '"if False and any("'
+py_mutant "an option hides the second subcommand word (2nd, 3)" "SUB-FLAG" '"more, j = leading_options(rest, 0,"' '"more, j = [], 0 and ("'
+py_mutant "gh repo remotes not checked (2nd, 4)" "GH-REMOTE" '"if toks[0] == \"gh\":\n        check_gh"' '"if False:\n        check_gh"'
+py_mutant "a heredoc script run later not judged (2nd, 5)" "HEREDOC-RUN" '"if may_run(head, everything):"' '"if False:"'
+py_mutant "every heredoc judged as commands (2nd, 5)" "HEREDOC-RUN" '"if may_run(head, everything):"' '"if True:"'
+py_mutant "bun add --trust runs no scripts (2nd, 6)" "TRUST" '"trusts = prefix == [\"bun\", \"add\"] and"' '"trusts = False and"'
+py_mutant "one name rule for every ecosystem (2nd, 7)" "NAMES" '"if eco in (\"\", \"pypi\"):"' '"if True:"'
+py_mutant "a copy into a directory not seen (2nd, 8)" "COPY" '"out += [f for f in (dest + \"/\" +"' '"out += [] and [f for f in (dest + \"/\" +"'
+py_mutant "option values read as packages (2nd, 9)" "PROSE" '"\"--omit\", \"--include\", "' '""'
+py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '" and not nested and not bash_write_targets"' '" and not bash_write_targets"'
+
+# Third review, of 1b781f5.
+py_mutant "a program reading <(...) not judged (3rd, H1)" "HEREDOC-RUN" '"\"/dev/fd/63\" in toks + [t for _, t in redirs]"' '"False"'
+py_mutant "file names compared as raw text (3rd, M2)" "HEREDOC-RUN" '"        words = [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]] + [text for text, _, _ in p]"' '"        words = [text for text, _, _ in p]"'
+py_mutant "copies not followed (3rd, M3)" "HEREDOC-RUN" '"    while True:  # copies"' '"    while False:  # copies"'
+py_mutant "a document read by any command judged (3rd, M3)" "HEREDOC-RUN" '"for b in bases - docs):\n            return True"' '"for b in bases):\n            return True"'
+py_mutant "an option's dash taken for a recipe mark (3rd, M1)" "HEREDOC-RUN" '"out.append(line if goes_on else re.sub("' '"out.append(re.sub("'
+py_mutant "npm given directory options it lacks (3rd, H2)" "SUB-FLAG" '"{t: (\"--prefix\", \"-C\") for t in NODE_TOOLS}"' '"{t: (\"--prefix\", \"-C\", \"--dir\", \"--cwd\") for t in NODE_TOOLS}"'
+py_mutant "go --flag not read as -flag (3rd, H3)" "REMOTE-RUN" '"        rest = [re.sub(r\"^--(?=\\w)\", \"-\", t) for t in rest]"' '"        pass"'
+py_mutant "uv run options searched twice only (3rd, H3)" "REMOTE-RUN" '" or SWITCH.match(before):"' '" or SWITCH.match(before) or len(out) > 1:"'
+py_mutant "an xargs placeholder as subcommand ignored (3rd, H3)" "XARGS" '"    marks = [a.partition(\"=\")[2] for a in assigns if"' '"    marks = [a for a in [] if"'
+py_mutant "npm exec -c fed by xargs ignored (3rd, H3)" "XARGS" '"if calls and (not marks or into_call) or not given and not calls or filled:"' '"if not given and not calls or filled:"'
+py_mutant "a branch name read as a path (3rd, M3)" "PROSE" '"    if sub in (\"branch\", \"switch\", \"push\"):  # these take no paths, but"' '"    if False:  # these take no paths, but"'
+
+# Fourth review, of 610a02c.
+py_mutant "a document run by its own name ignored (4th, H1)" "HEREDOC-RUN" '"        if may_be_stored(c[0], marks, names, command=True):"' '"        if False:"'
+py_mutant "a document run behind a wrapper ignored (4th, H1)" "HEREDOC-RUN" '"for c in commands_in(toks) + [c for c in shell_calls(toks)"' '"for c in [toks] + [c for c in shell_calls(toks)"'
+py_mutant "a placeholder as the runner's package ignored (4th, H2)" "XARGS" '"if calls and (not marks or into_call) or not given and not calls or filled:"' '"if calls and (not marks or into_call) or not given and not calls:"'
+py_mutant "programs git push starts ignored (4th, M1)" "PROSE" '"if \"::\" in t or any("' '"if False and any("'
+py_mutant "one option list for every Node tool (4th, M3)" "SUB-FLAG" '"    common = NODE_VALUE_FLAGS.get(toks[0], {\"--registry\"}) if eco == \"npm\" else VALUE_FLAGS_COMMON"' '"    common = VALUE_FLAGS_COMMON"'
+
+# Fifth review, of 29a270f.
+py_mutant "only a plain shell counts as reading code (5th, H1)" "HEREDOC-RUN" '"if any(reads_code(toks) and not opens(redirs)"' '"if any(toks and toks[0] in SHELLS and reads_code(toks) and not opens(redirs)"'
+py_mutant "stored text given to a shell in a container ignored (5th, H1)" "HEREDOC-RUN" '"            return True  # docker exec app sh -c"' '"            pass  # docker exec app sh -c"'
+py_mutant "a file that find or xargs fills in ignored (5th, H1)" "HEREDOC-RUN" '"            marks = [\"{}\", \"{.}\", "' '"            marks = [] and [\"{}\", \"{.}\", "'
+py_mutant "a version check counts as reading code (5th, H1)" "HEREDOC-RUN" '"([\"--version\"], [\"--help\"], [\"-V\"], [\"-VV\"], [\"-h\"]) or"' '"([],) or"'
+py_mutant "git settings that name a program ignored (5th, M1)" "PROSE" '"on_policy(named + settings)"' '"on_policy(named)"'
+py_mutant "a pager setting on a reading git call ignored (5th, M1)" "PROSE" '" and not on_policy(settings))"' '")"'
+py_mutant "every placeholder in npm exec -c denied (5th, M2)" "XARGS" '"into_call = any("' '"into_call = True or any("'
+
+# Sixth review, of b5b23d1.
+py_mutant "a test run counts as reading code (6th, H1)" "HEREDOC-RUN" '" or c == \"node\" and \"--test\" in flags)"' '")"'
+py_mutant "any word that names a shell counts (6th, H1)" "HEREDOC-RUN" '"in SHELLS and not option_value and"' '"in SHELLS and"'
+py_mutant "a syntax check counts as running the file (6th, M1)" "HEREDOC-RUN" '"if c[0] not in SHELLS or runs_nothing(c):"' '"if c[0] not in SHELLS:"'
+py_mutant "the names find looks for ignored (6th, M1)" "HEREDOC-RUN" '"not names or not limited or any(may_meet("' '"True or any(may_meet("'
+py_mutant "a folder named before a semicolon ignored (6th, L)" "PROSE" '"for w in [v] + re.split("' '"for w in [v] + 0 * re.split("'
+
+# Seventh review, of 554178f.
+py_mutant "a download excused by the shell own -n (7th, H1)" "REMOTE-RUN" '"return \"code-from-stdin\" if shell_code(toks)[0] == \"stdin\" else None"' '"return \"code-from-stdin\" if shell_code(toks)[0] == \"stdin\" and not runs_nothing(toks) else None"'
+py_mutant "arguments of the script taken for those of its program (7th, H2)" "HEREDOC-RUN" '"lambda w: w.startswith(\"-\") and w not in (\"-\", \"--\"), toks[1:]"' '"lambda w: True, toks[1:]"'
+py_mutant "a variable that this call sets not followed (7th, M1)" "HEREDOC-RUN" '"    found = values(said, m.group(1) or m.group(3))"' '"    found = (OUTSIDE,)"'
+py_mutant "the other branches of a find ignored (7th, M1)" "HEREDOC-RUN" '"{\"!\", \"-not\", \"-o\", \"-or\", \",\", \"-prune\"}"' '"{\"!\"}"'
+py_mutant "what a nested shell reads ignored (7th, M1)" "HEREDOC-RUN" '"unsure and reads_code(toks) or any("' '"any("'
+py_mutant "every variable taken for a stored file (7th, M2)" "HEREDOC-RUN" '"            if command and w == OUTSIDE:"' '"            if False:"'
+py_mutant "a shell named by a variable ignored (7th)" "HEREDOC-RUN" '"if c[0] in SHELLS or re.match(r\"^\\$\\{?(shell|bash)\\b\", c[0])]"' '"if c[0] in SHELLS]"'
+py_mutant "shell code given to su, trap or npm exec ignored (7th)" "HEREDOC-RUN" '"    out += [[\"sh\", \"-c\", body] for body in code]"' '"    pass"'
+
+# Eighth review, of 203a962.
+py_mutant "a tool list of an assistant taken for a shell (8th, H1)" "HEREDOC-RUN" '"if toks[0] in ASSISTANTS and not {\"mcp\", \"sandbox\"} & set(toks):"' '"if False:"'
+py_mutant "a variable in the stored file name not filled in (8th, H2)" "HEREDOC-RUN" '"in known) else known"' '"in known) else [f]"'
+py_mutant "a default given to a variable ignored (8th, M1)" "HEREDOC-RUN" '"r\"\\$\\{%s:?=|\\b(?:read|"' '"r\"\\$\\{%s:::|\\b(?:read|"'
+py_mutant "a copy of the variable that holds the text ignored (8th, M2)" "HEREDOC-RUN" '"        names |= {name for name, uses in sets if uses & names}"' '"        pass"'
+py_mutant "the names a find looks for applied to every word (8th, M2)" "HEREDOC-RUN" '"not names or not limited or any(may_meet("' '"not names or any(may_meet("'
+py_mutant "braces not read as a list of names (8th)" "HEREDOC-RUN" '"    while len(words) < 100:"' '"    while False:"'
+
+# Ninth review, of 1d631fc.
+py_mutant "a command held in a variable not written out (9th, H1)" "HEREDOC-RUN" '"    everything = filled_pipes(everything, said)"' '"    pass"'
+py_mutant "the output of a command hides the fixed name after it (9th, H1)" "HEREDOC-RUN" '"        out.append(re.sub(r\"\\$\\([^()]*\\)\", FILLED, v))"' '"        out.append(v)"'
+py_mutant "a variable name in capitals taken for a word (9th, M1)" "HEREDOC-RUN" '"    name = used.pop() if len(used) == 1 else name"' '"    name = name"'
+py_mutant "a list read by a while loop not followed (9th, M1)" "HEREDOC-RUN" '"        names = listed_names(p[0][1]) if loop and not read_again else []"' '"        names = []"'
+py_mutant "a git listing of a folder taken for file names (9th, L)" "HEREDOC-RUN" '"and all(\"*\" in n and"' '"and all(True or"'
+py_mutant "a shell found by command -v not read as the shell (9th, M2)" "HEREDOC-RUN" '"        if found:  # $(command -v sh) file"' '"        if False:"'
+py_mutant "a program that can start another taken for one that shows text (9th, L)" "HEREDOC-RUN" '"toks and toks[0] not in SHOWS for p"' '"toks and toks[0] not in NEVER_RUN for p"'
+py_mutant "an assignment read as a command (9th)" "HEREDOC-RUN" '"        if only_sets and not"' '"        if False and not"'
+
+# Tenth review, of a60dbda.
+py_mutant "what a group or loop writes to a file ignored (10th, H1)" "HEREDOC-RUN" '"        if any(not toks or toks[0] in groups for _, toks, _ in p):"' '"        if False:"'
+py_mutant "files that git leaves out taken for those it lists (10th, M2)" "HEREDOC-RUN" '"if not w.startswith((\"-\", \":!\", \":^\", \":(exclude)\"))"' '"if not w.startswith(\"-\")"'
+py_mutant "the name of a container taken for what its shell reads (10th, M3)" "HEREDOC-RUN" '"for w in (t if t is not toks else [])"' '"for w in (t if True else [])"'
+py_mutant "a shell among several values of a variable ignored (10th, L)" "HEREDOC-RUN" '"                shells = [w for w in one if"' '"                shells = [w for w in [] if"'
+py_mutant "a loop fed from a file taken to read the pipe (10th)" "HEREDOC-RUN" '"if loop and not read_again else []"' '"if loop else []"'
+py_mutant "a copy made through a glob or a variable not followed (10th)" "HEREDOC-RUN" '"unsure or any(may_meet(x, b) for x in shapes for b in shaped)"' '"unsure"'
+py_mutant "what a function writes to a file ignored (10th)" "HEREDOC-RUN" '"    groups |= {p[0][1][0] for"' '"    _ = {p[0][1][0] for"'
+py_mutant "a copy made in bash -c not followed (10th)" "HEREDOC-RUN" '"if toks and toks[0] in SHELLS and shell_code(toks)[0] == \"code\""' '"if False"'
+py_mutant "a name in an earlier command not held against a later group (11th)" "HEREDOC-RUN" '"moves.append((list(before), set(shown), unsure, targets, True))"' '"pass"'
+py_mutant "a possible copy not judged when it is run (11th)" "HEREDOC-RUN" '"    loose = {base(f) for f in loose} - bases - {\"\"}"' '"    loose = set()"'
+py_mutant "a document named earlier taken for what a later group prints (12th, H1)" "HEREDOC-RUN" '"            if not group and any(names_file(b, words) for b in new):"' '"            if any(names_file(b, words) for b in new):"'
+py_mutant "a git hook that may hold the text ignored (12th, M1)" "HEREDOC-RUN" '" or hooks and any(toks[0] == \"git\" for _, toks in risky):"' '":"'
+py_mutant "exec > file ignored (12th, M2)" "HEREDOC-RUN" '"if re.match(r\"^\\W*exec\\b\", p[0][0]):"' '"if False:"'
+py_mutant "a possible copy run by its own interpreter ignored (12th, M3)" "HEREDOC-RUN" '" - {\"\"} | CODE_EXT}"' '" - {\"\"}}"'
+py_mutant "a name made from a stored file name not followed (12th)" "HEREDOC-RUN" '"    for b in loose & set(built):"' '"    for b in set():"'
+py_mutant "text read into a variable and written out not followed (12th)" "HEREDOC-RUN" '"        if inside and targets:"' '"        if False:"'
+py_mutant "a hooks folder set with core.hooksPath ignored (12th)" "HEREDOC-RUN" '"hooks = any(re.search(r\"core"' '"hooks = False and any(re.search(r\"core"'
+py_mutant "any file in a hooks folder taken for a git hook (13th, H1)" "HEREDOC-RUN" '"return any(may_meet(shape, (hook,)) for hook in GIT_HOOKS)"' '"return True"'
+py_mutant "a name in a folder only known at run time not followed (13th, H2)" "HEREDOC-RUN" '"for w in spellings(said, base(built.get(b, b))) for shape"' '"for w in () for shape"'
+py_mutant "a loop that copies line by line not followed (13th, M2)" "HEREDOC-RUN" '"for _, t in redirs] + looped)"' '"for _, t in redirs])"'
+py_mutant "text passed from one variable to another not followed (13th, M3)" "HEREDOC-RUN" '"            if more:"' '"            if False:"'
+py_mutant "a name changed in an unknown way taken for harmless (14th)" "HEREDOC-RUN" '"        return {\"*\"}"' '"        return {name}"'
+py_mutant "a replaced part of a name not followed (14th)" "HEREDOC-RUN" '"    for old, new in swaps:"' '"    for old, new in []:"'
+py_mutant "a loop over a listing not followed (14th)" "HEREDOC-RUN" '"elif toks[:1] == [\"for\"] and re.search("' '"elif False and re.search("'
+py_mutant "a name built without quotes cut off (14th)" "HEREDOC-RUN" '"bash_write_targets(joined(toks) or"' '"bash_write_targets(toks or"'
+py_mutant "a hook copied by the name of its folder ignored (15th, H1)" "HEREDOC-RUN" '"    hooks = hooks or any(HOOKS_DIR.search(w)"' '"    hooks = hooks or False and any(HOOKS_DIR.search(w)"'
+py_mutant "a command that only supplies the folder held against the name (15th, H2)" "HEREDOC-RUN" '" else \"x\", how)"' '" else m.group(0), how)"'
+py_mutant "a name computed in a hooks folder taken for any hook (16th, H1)" "HEREDOC-RUN" '" - named - literal for f in into)"' '" for f in into)"'
+py_mutant "a hook put there from inside the hooks folder ignored (16th, H2)" "HEREDOC-RUN" '"COPIES | {\"cd\", \"pushd\", "' '"COPIES | {"'
+py_mutant "a runner judged by every folder it might be in (17th, H3 and H4)" "TARGET-RUNNER" '"dirs = target_dirs(toks, assigns, scan.course, runner=True)"' '"dirs = target_dirs(toks, assigns, scan.dirs, runner=True)"'
+py_mutant "a cd outlives its subshell for a runner (17th)" "TARGET-RUNNER" '"closed, group = True, group[:-1]"' '"closed = True"'
+py_mutant "a runner after a cd taken to be in the project (17th)" "TARGET-RUNNER" '"scan.course = scan.start if course == [None] else course"' '"scan.course = scan.start"'
+py_mutant "a name only a variable holds taken for a hook (17th, H1)" "HEREDOC-RUN" '"any(a_hook(s) for s in stored if any(s))"' '"any(map(a_hook, stored))"'
+py_mutant "a hooks folder written with a trailing dot ignored (17th, H2)" "HEREDOC-RUN" '"|\\.husky)(?:[\\\\/]+\\.?)*$\")"' '"|\\.husky)[\\\\/]*$\")"'
+
+# Every control written above must have run and been counted once.
+DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
+[ $((PASS+FAIL)) -eq "$DECLARED" ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $DECLARED are declared"; FAIL=$((FAIL+1)); }
 
 echo ""
-echo "negative controls: $PASS caught, $FAIL not caught."
-[ "$FAIL" -eq 0 ]
+echo "negative controls: $PASS of $DECLARED caught, $FAIL failed."
+[ "$PASS" -eq "$DECLARED" ] && [ "$FAIL" -eq 0 ]

@@ -23,8 +23,9 @@ The hook dispatcher (`craftsman-plugin/hooks/run-hook.cmd`) looks for bash in th
 2. `C:\Program Files (x86)\Git\bin\bash.exe`
 3. `bash` anywhere on PATH
 
-If none is found, hooks skip silently — the session-start reminder and the graphify PreToolUse
-hints never fire. The rest of the plugin still works.
+If none is found, the advisory hooks skip silently — the session-start reminder and the graphify
+PreToolUse hints never fire — and the dependency guard blocks every Bash, PowerShell, Edit and
+Write call, because it can't check them.
 
 Check each path in order and report the first one found. On macOS/Linux, check `which bash`.
 
@@ -33,7 +34,7 @@ Check each path in order and report the first one found. On macOS/Linux, check `
 if     (Test-Path 'C:\Program Files\Git\bin\bash.exe')      { "OK: Git Bash at standard path" }
 elseif (Test-Path 'C:\Program Files (x86)\Git\bin\bash.exe') { "OK: Git Bash at x86 path" }
 elseif (Get-Command bash -ErrorAction SilentlyContinue)       { "OK: bash found on PATH" }
-else { "MISSING: no bash found — hooks skip silently.`nFix: install Git for Windows from https://gitforwindows.org" }
+else { "MISSING: no bash found — advisory hooks skip and the dependency guard blocks every call.`nFix: install Git for Windows from https://gitforwindows.org" }
 ```
 
 **`--fix` remediation (Windows):** propose `winget install --id Git.Git -e`, ask y/n, run on y. This

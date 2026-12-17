@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Dependency guard for the craftsman hooks (integration-first skill). Stdlib only.
 
-    dependency_guard.py            hook JSON on stdin (PreToolUse: Bash, Edit, Write,
-                                   MultiEdit); prints hook JSON on stdout, or nothing
+    dependency_guard.py            hook JSON on stdin (PreToolUse: Bash, PowerShell, Edit,
+                                   Write, MultiEdit); prints hook JSON on stdout, or nothing
     dependency_guard.py validate-l1|validate-report|validate-decision FILE|-
     dependency_guard.py preflight [DIR] [--base REF]
     dependency_guard.py sandbox-status [DIR]
 
 It parses the hook JSON and the shell syntax of a Bash command (quotes, escapes,
-; && || | chains, $(...), backticks, <(...), bash -c, eval, Windows paths)
-before classifying anything.
+; && || | chains, $(...), backticks, <(...), bash -c, eval, cmd /c,
+powershell -Command, Windows paths) before classifying anything.
 
 1. Notifications, judged by the policy mode (D5: warn by default). A package
    install, a dependency an edit adds, a version or source change of an
@@ -57,6 +57,8 @@ skills/integration-first/security.md section 7 for the host control that
 covers each.
 """
 
+import functools
+import itertools
 import json
 import os
 import re
@@ -78,13 +80,19 @@ RUNNERS = [
     (["yarn", "dlx"], "npm"), (["npm", "exec"], "npm"), (["npm", "x"], "npm"), (["uvx"], "pypi"),
     (["pipx", "run"], "pypi"), (["uv", "tool", "run"], "pypi"), (["uv", "tool", "install"], "pypi"),
     (["uv", "run"], "pypi"),  # only its --with packages are fetched
+    (["bun", "x"], "npm"),
+    (["go", "run"], "go"),  # only module@version is fetched
+    # `create foo` / `init foo` fetch and run the package create-foo.
+    (["npm", "init"], "npm"), (["yarn", "create"], "npm"), (["pnpm", "create"], "npm"), (["bun", "create"], "npm"),
 ]
 RUNNER_PKG_FLAGS = {"npm": {"-p", "--package"},
-                    "pypi": {"--from", "--spec", "--with", "--with-editable", "-w", "--with-requirements"}}
+                    "pypi": {"--from", "--spec", "--with", "--with-editable", "-w", "--with-requirements"}, "go": set()}
 RUNNER_VALUE_FLAGS = {"--python", "--index-url", "--registry", "--cache", "--userconfig", "--prefix", "-C",
-                      "--dir", "--project", "--directory", "--extra", "--group", "--env-file"}
-REGISTRY_FLAGS = {"--registry", "--index-url", "--extra-index-url", "-i", "--index", "--default-index",
-                  "--find-links", "-f", "--trusted-host"}
+                      "--dir", "--project", "--directory", "--extra", "--group", "--env-file", "-w", "--workspace",
+                      "--scope", "--only-group", "--no-group", "--no-extra", "--package"}
+GO_RUN_VALUE_FLAGS = {"-" + f for f in ("C", "tags", "ldflags", "gcflags", "asmflags", "gccgoflags", "mod", "modfile", "overlay",
+                                        "p", "pkgdir", "toolexec", "exec", "buildmode", "compiler", "covermode",
+                                        "coverpkg", "o", "pgo", "installsuffix")}
 MUTABLE_TAGS = {"latest", "next", "canary", "beta", "alpha", "nightly", "dev", "*", "x", ""}
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 
@@ -98,22 +106,24 @@ HEX40 = re.compile(r"^[0-9a-f]{40}$")
 INSTALLERS = [
     (["npm", "install"], "npm"), (["npm", "i"], "npm"), (["npm", "add"], "npm"), (["npm", "ci"], "npm"),
     (["npm", "rebuild"], "npm"), (["npm", "install-test"], "npm"), (["npm", "it"], "npm"),
-    (["pnpm", "add"], "npm"), (["pnpm", "install"], "npm"), (["pnpm", "i"], "npm"), (["pnpm", "rebuild"], "npm"),
+    (["pnpm", "add"], "npm"), (["pnpm", "install"], "npm"), (["pnpm", "i"], "npm"), (["pnpm", "rebuild"], "npm"), (["pnpm", "it"], "npm"),
     (["yarn", "add"], "npm"), (["yarn", "install"], "npm"), (["bun", "add"], "npm"), (["bun", "install"], "npm"),
-    (["bun", "i"], "npm"),
-    (["pip", "install"], "pypi"), (["pip3", "install"], "pypi"),
-    (["python", "-m", "pip", "install"], "pypi"), (["python3", "-m", "pip", "install"], "pypi"),
-    (["py", "-m", "pip", "install"], "pypi"),
+    (["bun", "i"], "npm"), (["npm", "update"], "npm"), (["pnpm", "update"], "npm"), (["yarn", "upgrade"], "npm"),
+    (["bun", "update"], "npm"), (["bun", "pm", "trust"], "npm"),
+    (["pip", "install"], "pypi"), (["pip", "wheel"], "pypi"), (["pip", "download"], "pypi"),
     (["uv", "add"], "pypi"), (["uv", "pip", "install"], "pypi"), (["uv", "pip", "sync"], "pypi"),
     (["uv", "sync"], "pypi"), (["poetry", "add"], "pypi"), (["poetry", "install"], "pypi"),
     (["pipenv", "install"], "pypi"), (["pipenv", "sync"], "pypi"), (["pdm", "install"], "pypi"),
     (["pdm", "sync"], "pypi"), (["pdm", "add"], "pypi"), (["pipx", "install"], "pypi"),
+    (["pipx", "inject"], "pypi"), (["pipx", "upgrade"], "pypi"), (["poetry", "update"], "pypi"), (["poetry", "sync"], "pypi"),
     (["flutter", "pub", "add"], "pub"), (["dart", "pub", "add"], "pub"),
+    (["flutter", "pub", "global-activate"], "pub"), (["dart", "pub", "global-activate"], "pub"),
     (["cargo", "add"], "cargo"), (["cargo", "install"], "cargo"),
     (["go", "get"], "go"), (["go", "install"], "go"),
-    (["gem", "install"], "gem"), (["bundle", "add"], "gem"),
+    (["gem", "install"], "gem"), (["bundle", "add"], "gem"), (["bundle", "install"], "gem"),
+    (["bundle", "update"], "gem"),
     (["brew", "install"], "brew"),
-    (["composer", "require"], "composer"),
+    (["composer", "require"], "composer"), (["composer", "install"], "composer"), (["composer", "update"], "composer"),
     (["dotnet", "add", "package"], "nuget"),
     (["claude", "mcp", "add"], "mcp"),
 ]
@@ -128,19 +138,64 @@ VALUE_FLAGS_COMMON = {
     "--mode", "--extra", "--only", "--with", "--without",
 }
 VALUE_FLAGS = {
-    "npm": {"-w", "-C"},   # npm itself: -w <workspace>
+    "npm": {"-w", "-C", "--omit", "--include", "--loglevel", "--cache", "--userconfig", "--globalconfig", "--before",
+            "--install-strategy", "--os", "--cpu", "--libc"},   # npm itself: -w <workspace>
     "npm-other": {"-F", "-C"},  # pnpm/yarn/bun: -w/-W means the workspace root, no value
     "pypi": {"-r", "-c", "-e", "-i", "-t", "-G", "-p"},
     "cargo": {"-F"},
     "mcp": {"-s", "-e", "-H", "-t"},
     "gem": {"-v"},
 }
+# The Node tools' own long options that take a value. Any other leaves the next word a package.
+NODE_VALUE_FLAGS = {
+    "npm": {"--registry", "--scope", "--tag", "--workspace", "-w", "--only"},
+    "npx": {"--registry", "--scope", "--workspace", "-w"},
+    "pnpm": {"--registry", "--filter"},
+    "yarn": {"--registry", "--mode"},
+    "bun": {"--registry", "--filter"},
+}
+# Other spellings of a subcommand, mapped to the one the tables above use.
+SUB_ALIASES = {
+    "npm": dict({a: "install" for a in ("in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall")},
+                **{a: "ci" for a in ("clean-install", "ic", "install-clean", "isntall-clean")},
+                **{a: "it" for a in ("cit", "install-ci-test", "clean-install-test", "sit")},
+                **{a: "update" for a in ("up", "upgrade", "udpate")}, rb="rebuild", create="init", innit="init"),
+    "pnpm": {"up": "update", "upgrade": "update", "rb": "rebuild", "install-test": "it"},
+    "yarn": {"up": "upgrade"},
+    "bun": {"a": "add"},
+    # These two also take any start of a subcommand's name.
+    "bundle": dict({w[:n]: w for w in ("install", "update") for n in range(3, len(w))}, i="install", u="update", up="update"),
+    "composer": dict({w[:n]: w for w in ("install", "update", "require") for n in range(3, len(w))},
+                     i="install", u="update", up="update", upgrade="update", r="require"),
+}
+# Subcommands that are no install; listed so a global flag before one isn't
+# mistaken for a flag that takes it as a value (`npm --silent run install`).
+OTHER_SUBS = {"run", "run-script", "test", "t", "start", "stop", "exec", "view", "info", "show", "list", "ls", "audit",
+              "outdated", "publish", "pack", "version", "config", "why", "build", "check", "lock", "freeze", "cache",
+              "uninstall", "remove", "rm", "search", "workspace", "workspaces", "tree", "login", "whoami", "doctor"}
+# Global flags that always take the next word, even one that looks like a subcommand.
+LEAD_VALUE_FLAGS = {"--prefix", "--cwd", "-C", "--dir", "--filter", "-F", "--registry", "--userconfig", "--loglevel",
+                    "--cache", "--directory", "--project", "--workspace", "--log", "--proxy", "--index-url", "--timeout"}
 PREFIX_WORDS = {"sudo", "env", "command", "then", "do", "else", "elif", "!", "{", "(", "time", "exec",
-                "if", "while", "until", "nohup", "nice", "builtin", "xargs", "doas", "stdbuf"}
-PREFIX_VALUE_FLAGS = {"sudo": {"-u", "-g", "-C", "-h", "-p", "-U"}, "doas": {"-u", "-C"},
-                      "xargs": {"-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a"}, "nice": {"-n"},
-                      "env": {"-u", "-C", "-S"}, "stdbuf": {"-i", "-o", "-e"}}
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "ash", "busybox"}
+                "if", "while", "until", "nohup", "nice", "builtin", "xargs", "doas", "stdbuf", "timeout", "gtimeout",
+                "setsid", "caffeinate", "ionice", "unbuffer", "chronic", "start", "start-process", "saps", "winpty",
+                "cross-env", "arch"}
+PREFIX_VALUE_FLAGS = {"sudo": {"-u", "-g", "-C", "-h", "-p", "-U", "-D", "-R", "-T", "--user", "--group", "--chdir",
+                               "--host", "--prompt", "--chroot", "--other-user", "--close-from"}, "doas": {"-u", "-C"},
+                      "xargs": {"-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a", "--max-args", "--max-procs",
+                                                            "--delimiter", "--arg-file", "-J", "-R", "-S"},
+                      "exec": {"-a"},
+                      "nice": {"-n", "--adjustment"}, "time": {"-f", "-o"},
+                      "env": {"-u", "-C", "--unset", "--chdir"}, "stdbuf": {"-i", "-o", "-e"}, "ionice": {"-c", "-n", "-p"},
+                      "timeout": {"-s", "--signal", "-k", "--kill-after"},
+                      "gtimeout": {"-s", "--signal", "-k", "--kill-after"}, "caffeinate": {"-t", "-w"},
+                      "start-process": {"-workingdirectory", "-verb", "-windowstyle", "-credential"}}
+# Prefix flags that change the directory; group 1 is an attached value.
+CHDIR_FLAGS = {"env": r"^(?:-C|--chdir=?)(.*)$", "sudo": r"^(?:-D|--chdir=?|-[A-Za-z]*i$|--login$)(.*)$",
+               "start-process": r"^-workingdirectory()$"}
+ASSIGNMENT = re.compile(r"^(?:\$env:)?[A-Za-z_][A-Za-z0-9_]*=", re.I)
+IGNORE_SCRIPTS_ENV = re.compile(r"^npm_config_ignore_scripts=", re.I)
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "ash", "busybox"}
 INTERPRETERS = SHELLS | {"python", "python3", "py", "node", "deno", "bun", "perl", "ruby", "php", "pwsh",
                          "powershell", "iex", "invoke-expression", "source", ".", "eval", "osascript", "lua"}
 FETCHERS = {"curl", "wget", "fetch", "http", "https", "aria2c", "iwr", "irm", "invoke-webrequest",
@@ -149,7 +204,43 @@ DECODERS = {"base64", "base32", "openssl", "xxd", "uudecode", "gunzip", "zcat", 
 READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "wc", "ls",
                   "stat", "file", "diff", "cmp", "sha256sum", "sha1sum", "shasum", "md5sum", "md5",
                   "test", "[", "[[", "realpath", "readlink", "dirname", "basename", "bat", "view", "nl",
-                  "jq", "yq", "echo", "printf"}
+                  "jq", "yq", "echo", "printf", "get-content", "gc", "type", "select-string", "sls", "test-path",
+                  "get-item", "gi", "get-childitem", "gci", "dir", "get-filehash", "write-output", "write-host"}
+# Harmless after a read-only command in a pipeline; their own file writes
+# (tee, sed -i, sort -o) are judged separately.
+FILTERS = {"sort", "uniq", "cut", "tr", "awk", "sed", "column", "tee", "fold", "paste", "measure-object", "select-object",
+           "sort-object", "out-string", "convertfrom-json", ".length", ".count", ".trim", ".split", ".tostring"}
+# Commands that only store or show what a heredoc feeds them.
+HEREDOC_SINKS = READ_ONLY_CMDS | {"tee", "git", "gh", "sort", "sed", "patch", "read"}
+# Next to a heredoc that writes a file, these never run that file.
+NEVER_RUN = HEREDOC_SINKS | FILTERS | {"mkdir", "touch", "chmod", "chown", "cd", "pushd", "popd", "rm", "rmdir", "true", "false",
+                                       ":", "sleep", "set", "export", "local", "unset", "exit", "wait", "pwd", "date",
+                                       "for", "done", "fi", "esac", "}"}
+# Files a shell (or make, or git) reads as commands; a name with no extension counts too.
+SCRIPT_EXT = {"", ".sh", ".bash", ".zsh", ".ksh", ".dash", ".fish", ".command", ".mk", ".bats", ".ps1", ".cmd", ".bat", ".envrc"}
+GIT_HOOKS = """applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit
+    pre-rebase post-checkout post-merge pre-push pre-receive post-receive post-update push-to-checkout reference-transaction
+    pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman post-index-change update proc-receive
+    p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit""".split()
+HOOKS_DIR = re.compile(r"(^|[\\/=])([\w.-]*hooks|\.husky)(?:[\\/]+\.?)*$")
+CODE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua"}  # run by an interpreter of their own
+# Files that are read, not run, unless a command below or a shell gets them.
+DOC_EXT = {".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc", ".html", ".css", ".csv", ".log", ".svg"}
+RUNS_ANY_FILE = {"make", "gmake", "just", "at", "batch", "parallel", "crontab", "ssh", "act"}
+RUNS_ANY_TEXT = {"at", "batch", "parallel", "ssh"}
+TAKES_CODE = {"npm", "npx", "pnpm", "su", "runuser", "script", "flock"}  # -c 'shell code'
+ASSISTANTS = {"claude", "codex", "gemini"}  # Bash after --allowedTools is a tool's name
+CONTAINERS = {"docker", "podman", "nerdctl", "kubectl"}
+COPIES = {"cp", "mv", "install", "ln", "rsync"}
+FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch")
+MAX_DEPTH = 8
+MAX_DIRS = 64
+FILLED = "\ue001"  # stands for text that find, xargs or the shell fills in
+OUTSIDE = "\ue002"  # stands for a variable that this call doesn't set
+GLOB = re.compile(r"(?:%s|\{[^{}]*(?:,|\.\.)[^{}]*\}|\$\(.*\)|\$\(.*|`.*`|`.*|\$\{[^}]*\}|\$\w+|\$.|[*?]|\[[^\]]*\])+" % FILLED, re.S)
+VARIABLE = re.compile(r"\$(?:\{=?(\w+)(?::?-([\w./ -]*))?\}|(\w+))")
+SETS = re.compile(r"^\W*(?:\w+\s+(?:-\w+\s+)*)?(\w+)\+?=(.*)|^\W*printf\s+-v\s+(\w+)(.*)", re.S)
+SHOWS = {"cat", "wc", "head", "tail", "grep", "ls", "echo", "diff", "cmp", "file", "stat", "jq", "test", "["}
 READ_ONLY_GIT = {"diff", "log", "show", "status", "blame", "ls-files", "ls-tree", "grep", "cat-file",
                  "rev-parse", "whatchanged", "shortlog"}
 
@@ -177,24 +268,179 @@ def _balanced(cmd, i):
     return cmd[start:], n
 
 
-def shell_parts(cmd):
+OP = "\ue000"  # marks a real redirect operator, so a quoted ">" is never mistaken for one
+REDIRECT = re.compile(r"(?:\d+|&|\*)?(?:>>|>\||>&|<<<|<<-?|<>|<&|>|<)")
+EXPANSION = re.compile(r"\$\{[^{}'\"\n]*<<[^{}'\"\n]*\}|\$\[[^\]'\"\n]*\]")  # a `<<` in here opens no heredoc
+
+
+def _heredoc_word(cmd, i):
+    """(delimiter, was any of it quoted?, index after it) for the shell word at
+    i, with quotes and escapes removed. The delimiter is None when shells read
+    the word differently ($'...', substitutions, a newline in it)."""
+    out, quoted, odd, n = [], False, False, len(cmd)
+    while i < n and cmd[i] not in " \t\n;&|<>()":
+        c = cmd[i]
+        if c == "\\":
+            if cmd[i + 1:i + 2] != "\n":
+                quoted = True
+                out.append(cmd[i + 1:i + 2])
+            i += 2
+        elif c in "'\"":
+            m = re.compile(r"'([^']*)'" if c == "'" else r'"((?:[^"\\]|\\.)*)"', re.S).match(cmd, i)
+            if not m:
+                return None, True, n
+            text = m.group(1)
+            if c == '"':
+                odd = odd or "`" in text or "$(" in text
+                text = re.sub(r'\\([$`"\\\n])', lambda e: e.group(1).strip("\n"), text)
+            quoted, i = True, m.end()
+            out.append(text)
+        else:
+            odd = odd or c == "`" or re.match(r"\$['\"({\[]", cmd[i:i + 2]) is not None
+            out.append(c)
+            i += 1
+    word = "".join(out)
+    return None if odd or "\n" in word else word, quoted, i
+
+
+def _heredoc_end(cmd, i, dash, word, quoted, nested):
+    """(start, end, certain?) of the line that closes a heredoc whose body starts
+    at i, or None when none does. Not certain: a shell may or may not stop at
+    that line (a CR, a line continuation), and something follows it."""
+    join = "" if quoted else r"(?:\\\n)*"
+    name = word.rstrip("\r")
+    close = re.compile("^%s%s%s%s" % ("\t*" if dash else "", join.join([""] + [re.escape(c) for c in name]), join,
+                                      r"(?:\r?$|(?=\)))" if nested and name else r"\r?$"), re.M)
+    m = close.search(cmd, i)
+    if not m:
+        return None
+    before = cmd[i:max(i, m.start() - 1)]
+    joined = not quoted and (len(before) - len(before.rstrip("\\"))) % 2
+    certain = (m.group(0).lstrip("\t") if dash else m.group(0)) == word and not joined and \
+        (cmd[m.end():m.end() + 1] != ")" or not close.search(cmd, m.end()))
+    return m.start(), m.end(), certain or not cmd[m.end():].strip()
+
+
+def split_heredocs(cmd):
+    """(command text without heredoc bodies, [(text of the line that opens it,
+    delimiter quoted?, body)]). A body is data to the parser: one apostrophe in
+    it must not hide the commands after it. A delimiter that never comes
+    (or `<<` in arithmetic) leaves the text as it is. "quoted?" is None when the
+    text doesn't settle where the heredoc ends."""
+    out, docs, pending, stack = [], [], [], []
+    i, n, q, start, word_end = 0, len(cmd), None, 0, -1
+    while i < n:
+        c = cmd[i]
+        if q in ("'", "$'"):
+            if c == "\\" and q == "$'":
+                out.append(cmd[i:i + 2])
+                i += 2
+                continue
+            q = None if c == "'" else q
+        elif c == "\\":
+            out.append(cmd[i:i + 2])
+            i += 2
+            continue
+        elif c == "$" and cmd[i + 1:i + 3] == "((" or q is None and cmd[i:i + 2] == "((":
+            j = _balanced(cmd, i + (3 if c == "$" else 2))[1]
+            if cmd[j:j + 1] == ")":
+                out.append(cmd[i:j + 1])
+                i = j + 1
+                continue
+        elif c == "$" and EXPANSION.match(cmd, i):
+            m = EXPANSION.match(cmd, i)
+            out.append(m.group(0))
+            i = m.end()
+            continue
+        elif c == "$" and cmd[i + 1:i + 2] == "(":
+            stack.append((q, start))
+            out.append("$(")
+            i, q = i + 2, None
+            start = len(out)
+            continue
+        elif q == '"':
+            q = None if c == '"' else q
+        elif c == "$" and cmd[i + 1:i + 2] == "'":
+            out.append("$'")
+            i, q = i + 2, "$'"
+            continue
+        elif c in "'\"":
+            q = c
+        elif c == ")" and stack:
+            q, start = stack.pop()
+            word_end = i + 1
+        elif c == "#" and i != word_end and (i == 0 or cmd[i - 1] in " \t\n;&|()<>"):
+            j = cmd.find("\n", i)
+            j = n if j < 0 else j
+            out.append(cmd[i:j])
+            i = j
+            continue
+        elif c == "<" and cmd[i:i + 3] == "<<<":
+            out.append("<<<")
+            i += 3
+            continue
+        elif c == "<" and cmd[i:i + 2] == "<<":
+            m = re.compile(r"<<(-?)(?:[ \t]|\\\n)*").match(cmd, i)
+            word, quoted, j = _heredoc_word(cmd, m.end())
+            if j > m.end():
+                pending.append((m.group(1), word, quoted))
+                out.append(cmd[i:j])
+                i = j
+                continue
+        elif c == "\n":
+            head, i = "".join(out[start:]), i + 1
+            for dash, word, quoted in pending:
+                if word is None or dash and word[:1] == "\t":
+                    docs.append((head, None, ""))
+                    break
+                end = _heredoc_end(cmd, i, dash, word, quoted, bool(stack))
+                if end:
+                    docs.append((head, quoted if end[2] else None, cmd[i:end[0]]))
+                    i = end[1] + (cmd[end[1]:end[1] + 1] == "\n")
+            pending = []
+            out.append("\n")
+            start = len(out)
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out), docs
+
+
+def shell_parts(cmd, powershell=False, state=None):
     """Parse shell syntax before anything is classified. Returns a list of
     pipelines; each pipeline is a list of (simple command text, [bodies of the
-    $(...), `...`, <(...) and >(...) inside it]). Splits on ; & && || | |& and
-    newlines only outside quotes; comments are dropped."""
+    $(...), `...`, <(...) and >(...) inside it]). Splits on ; & && || | |&, ( )
+    and newlines only outside quotes ({ } too in PowerShell); comments are
+    dropped and redirects are marked. state["open"] is set when a quote never
+    closes, so the text can't be trusted to mean what was parsed; state["and"]
+    says per pipeline whether it runs only after the one before it succeeded,
+    in the same shell; state["subshell"] names the ( ) groups it stands in."""
     pipelines, pipe, cur, nested = [], [], [], []
     i, n, q = 0, len(cmd), None
+    ands, joined, closed, piped = [], False, False, False
+    groups, group, standing, opened = [], (), (), 0
+
+    def last():
+        return cur[-1][-1:] if cur else ""
 
     def flush_cmd():
+        nonlocal standing
         text = "".join(cur).strip()
         if text or nested:
+            standing = standing if pipe else group
             pipe.append((text, list(nested)))
         del cur[:], nested[:]
 
-    def flush_pipe():
+    def flush_pipe(is_and=False):
+        nonlocal joined, closed, piped
         flush_cmd()
+        piped = False
         if pipe:
             pipelines.append(list(pipe))
+            ands.append(joined)
+            groups.append(standing)
+            joined = is_and and not closed  # a subshell's cd ends with it
+        closed = False
         del pipe[:]
 
     while i < n:
@@ -231,6 +477,12 @@ def shell_parts(cmd):
                 q = None
             i += 1
             continue
+        if c == "$" and cmd[i + 1:i + 2] == "'" and not powershell:
+            m = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S).match(cmd, i)
+            if m:  # ANSI-C quoting: \' does not close it
+                cur.append("'%s'" % m.group(1).replace("\\'", ""))
+                i = m.end()
+                continue
         if c in "<>" and cmd[i + 1:i + 2] == "(":
             body, j = _balanced(cmd, i + 2)
             nested.append(body)
@@ -242,9 +494,14 @@ def shell_parts(cmd):
             cur.append(c)
             i += 1
             continue
-        if c == "#" and (not cur or "".join(cur)[-1:].isspace()):
+        if c == "#" and (not cur or last().isspace()):
             j = cmd.find("\n", i)
             i = n if j < 0 else j
+            continue
+        m = REDIRECT.match(cmd, i) if c in "<>&*" or c.isdigit() and (not cur or last().isspace()) else None
+        if m:
+            cur.append(" %s%s " % (OP, m.group(0)))
+            i = m.end()
             continue
         if c == "|":
             if cmd[i + 1:i + 2] == "|":
@@ -252,28 +509,39 @@ def shell_parts(cmd):
                 i += 2
                 continue
             flush_cmd()
+            if not pipe:
+                pipe.append(("", []))  # a group that ended on its own line
+            piped = True
             i += 2 if cmd[i + 1:i + 2] == "&" else 1
             continue
-        if c == "&":
-            prev = "".join(cur).rstrip()[-1:] if cur else ""
-            if cmd[i + 1:i + 2] == "&":
-                flush_pipe()
-                i += 2
-                continue
-            if prev in ("<", ">") and not "".join(cur)[-1:].isspace() or cmd[i + 1:i + 2] == ">":
-                cur.append(c)  # a redirect: 2>&1, &>
-                i += 1
-                continue
-            flush_pipe()
+        if c == "\n" and piped and not "".join(cur).strip():  # the pipeline goes on after a trailing |
             i += 1
             continue
-        if c in ";\n":
+        if c == "&":
+            flush_pipe(cmd[i + 1:i + 2] == "&")
+            i += 2 if cmd[i + 1:i + 2] == "&" else 1
+            continue
+        if c == "(":  # a subshell keeps its pipeline; after a word it starts a new command
+            if "".join(cur).strip():
+                flush_pipe()
+            opened += 1
+            group += (opened,)
+            i += 1
+            continue
+        if c == ")":
+            flush_cmd()
+            closed, group = True, group[:-1]
+            i += 1
+            continue
+        if c in ";\n" or powershell and c in "{}":
             flush_pipe()
             i += 1
             continue
         cur.append(c)
         i += 1
     flush_pipe()
+    if state is not None:
+        state["open"], state["and"], state["subshell"] = q is not None, ands, groups
     return pipelines
 
 
@@ -306,26 +574,330 @@ def cmd_name(tok):
     return re.sub(r"^(python3|pip3)\.\d+$", r"\1", base)
 
 
+def split_redirects(toks):
+    """(words, [(operator, target)]): redirects may stand anywhere in a command."""
+    words, redirs, i = [], [], 0
+    while i < len(toks):
+        if toks[i].startswith(OP):
+            redirs.append((toks[i][1:], toks[i + 1] if i + 1 < len(toks) else ""))
+            i += 2
+            continue
+        words.append(toks[i])
+        i += 1
+    return words, redirs
+
+
+def short_value(flag, takes):
+    """(option, attached value) for the first option in a cluster such as -nu or
+    -ubob that takes a value; ("", "") when none does."""
+    for i, c in enumerate(flag[1:] if re.match(r"^-[A-Za-z0-9]", flag) else "", 2):
+        if "-" + c in takes:
+            return "-" + c, flag[i:]
+    return "", ""
+
+
 def strip_prefix(toks):
     """Drop env assignments, sudo/env/xargs and shell keywords (and their flags)."""
     toks = list(toks)
     assigns = []
-    while toks and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]) or cmd_name(toks[0]) in PREFIX_WORDS):
+    while toks and (ASSIGNMENT.match(toks[0]) or cmd_name(toks[0]) in PREFIX_WORDS):
         word = toks.pop(0)
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word):
+        if ASSIGNMENT.match(word):
             assigns.append(word)
             continue
         word = cmd_name(word)
+        word = "start-process" if word in ("start", "saps") else word
         takes_value = PREFIX_VALUE_FLAGS.get(word, set())
-        while toks and toks[0].startswith("-") and toks[0] != "-":
+        cleared = word in ("sudo", "doas")  # they reset the environment
+        while toks and toks[0].startswith("-") and (toks[0] != "-" or word == "env"):
             flag = toks.pop(0)
-            if flag in takes_value and toks:
-                toks.pop(0)
+            cleared = cleared or word == "env" and re.match(r"^(-$|-\w*i|--i)", flag) is not None or \
+                word == "exec" and re.match(r"^-\w*c", flag) is not None
+            split = re.match(r"^(?:-\w*S|--split-string=?)(.*)$", flag, re.S) if word == "env" else None
+            if split:  # env -S 'cmd args' is a command line of its own
+                toks = tokens_of(split.group(1) or (toks.pop(0) if toks else "")) + toks
+                continue
+            name, value = short_value(flag, takes_value)
+            if word == "start-process":  # PowerShell takes any unambiguous start of a name
+                name, value = next((f for f in takes_value if f.startswith(flag.lower())), ""), ""
+            if toks and not value and (name or flag) in takes_value:
+                value = toks.pop(0)
+            if word == "xargs" and re.match(r"^(-[IJi]|--rep)", name or flag):
+                mark = value or (re.sub(r"^(-i|--[a-z]+=?)", "", flag) if not name else "") or "{}"
+                assigns.append("--placeholder=" + mark)
+            if word == "sudo" and (flag == "--preserve-env" or re.match(r"^-[A-Za-z]*E", flag.split(name[1:] or "=", 1)[0])):
+                cleared = False
+            if word == "env" and (name == "-u" or flag.startswith("--u")):
+                cleared = cleared or IGNORE_SCRIPTS_ENV.match((value or flag.partition("=")[2]) + "=") is not None
+            moved = re.match(CHDIR_FLAGS.get(word, r"(?!)"), name or flag, re.I if word == "start-process" else 0)
+            if moved:
+                assigns.append("--chdir=" + (moved.group(1) or value or "$unknown"))
+        if cleared:
+            assigns = [a for a in assigns if not IGNORE_SCRIPTS_ENV.match(a)]
+        if word == "xargs":
+            assigns.append("--xargs")  # more arguments follow than the text shows
+        if word == "start-process":
+            words, toks = toks, []
+            while words:
+                t = words.pop(0)
+                if re.match(r"^(-wo[a-z]*|/d)$", t, re.I):
+                    assigns.append("--chdir=" + (words.pop(0) if words else "$unknown"))
+                elif not re.match(r"^(-(argumentlist|args|wait|nonewwindow|passthru|filepath)|/[a-z]+)$", t, re.I):
+                    toks += [x for x in re.split(r"[,\s]+", t) if x]
         while word == "env" and toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
             assigns.append(toks.pop(0))
+        if word in ("timeout", "gtimeout") and toks:
+            toks.pop(0)  # the duration
     if toks:
         toks[0] = cmd_name(toks[0])
-    return toks, assigns
+    return canonical(toks), assigns
+
+
+# --------------------------------------------------------------------------
+# Where an install lands. Every directory it may use is tracked; None means it
+# can't be told, and then no approval covers the package.
+# --------------------------------------------------------------------------
+
+NODE_TOOLS = {"npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx"}
+DIR_FLAGS = dict({t: ("--prefix", "-C") for t in NODE_TOOLS}, pnpm=("--prefix", "-C", "--dir"), pnpx=("--prefix", "-C", "--dir"),
+                 yarn=("--prefix", "-C", "--cwd"), bun=("--prefix", "-C", "--cwd"), bunx=("--prefix", "-C", "--cwd"),
+                 pip=("-t", "--target", "--prefix", "--root", "--src", "-d", "--dest", "-w", "--wheel-dir"),
+                 uv=("--directory", "--project", "-t", "--target", "--prefix", "--root"), uvx=("--directory", "--project"),
+                 poetry=("-C", "--directory", "-P", "--project"), pdm=("-p", "--project"),
+                 cargo=("-C", "--manifest-path", "--root"), go=("-C",), composer=("-d", "--working-dir"),
+                 gem=("-i", "--install-dir"), flutter=("-C", "--directory"), dart=("-C", "--directory"),
+                 conda=("--cwd",), mise=("-C", "--cd"))
+# A global install, workspaces picked by name, or a configuration file that may move it.
+ELSEWHERE_FLAGS = ("--global", "--location", "--workspace", "--workspaces", "--filter", "--recursive", "--ws", "--iwr",
+                   "--include-workspace-root", "--workspace-root", "--filter-prod", "--modules-dir", "--modules-folder",
+                   "--virtual-store-dir", "--lockfile-dir", "--userconfig", "--globalconfig")
+OTHER_ENVIRONMENT = {"pip": ("--user", "--python"), "pipenv": ("--system", "--python"), "pdm": ("-g", "--global", "--venv"),
+                     "uv": ("-p", "--python", "--system", "--package", "--script"), "composer": ("--global",)}
+# The same through the environment (PowerShell: $env:NAME = ...).
+TARGET_NAMES = (r"(?:npm_config_(?:prefix|local_prefix|global|location|workspaces?|include_workspace_root|dir|(?:user|global)config)"
+                r"|pip_(?:target|prefix|root|user|src|python|config_file)|pythonuserbase"
+                r"|uv_(?:project|project_environment|working_directory|directory|python|system_python|config_file)"
+                r"|bundle_gemfile|bundle_path|gem_home|composer|cargo_install_root)")
+TARGET_ENV = re.compile(r"^(\$env:)?" + TARGET_NAMES + r"(=|$)", re.I)
+# However the command text sets one: Set-Item Env:NAME, ${env:NAME} = ..., SetEnvironmentVariable('NAME', ...).
+TARGET_SET = re.compile(r"\benv:/?%s\b|(?<![\w$-])%s['\"]?\s*[=,]" % (TARGET_NAMES, TARGET_NAMES), re.I)
+# Variables that choose the registry, and the registries that are the default.
+SOURCE_NAMES = (r"(npm_config_(?:@[^=\s:]+:)?registry|yarn_(?:npm_)?registry(?:_server)?|bun_config_registry"
+                r"|pip_(?:extra_)?index_url|pip_find_links|uv_(?:default_index|index|index_url|extra_index_url"
+                r"|find_links)|goproxy|pub_hosted_url|cargo_registries_\w+_index|cargo_source_\w+)")
+SOURCE_SET = [re.compile(form % SOURCE_NAMES + r"[ \t]*(\"[^\"\n]*\"|'[^'\n]*'|[^\s'\";)&|]+)", re.I)
+              for form in (r"(?<![\w${-])%s['\"}]?[ \t]*[=,]", r"\benv:/?%s[ \t]")]
+SOURCE_ENV = {"npm": ("npm", "yarn", "bun"), "pypi": ("pip", "uv"), "go": ("goproxy",), "pub": ("pub",), "cargo": ("cargo",)}
+DEFAULT_SOURCE = re.compile(r"^(https://(registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org/simple|rubygems\.org"
+                            r"|proxy\.golang\.org(,direct)?|pub\.dev|api\.nuget\.org/v3/index\.json)|crates-io)/?$", re.I)
+# Flags that name a package source: {ecosystem: (instead of the default one, next to it)}.
+SOURCE_FLAGS = {"npm": (("--registry",), ()),
+                "pypi": (("-i", "--index-url", "--default-index"),
+                         ("--extra-index-url", "--index", "-f", "--find-links", "--source", "--trusted-host")),
+                "cargo": (("--registry", "--index", "--git", "--path"), ()),
+                "gem": ((), ("-s", "--source", "--git", "--github", "--path")),
+                "pub": (("--hosted-url", "--git-url", "--path"), ()),
+                "composer": ((), ("--repository", "--repository-url")), "nuget": (("-s", "--source"), ())}
+PROJECT_FILES = dict({t: ("package.json", "node_modules") for t in NODE_TOOLS}, uv=("pyproject.toml",),
+                     poetry=("pyproject.toml",), pdm=("pyproject.toml",), cargo=("Cargo.toml",), go=("go.mod",))
+CD_CMDS = {"cd", "chdir", "pushd", "popd", "set-location", "sl", "push-location", "pop-location"}
+CD_FIRST = re.compile(r"^(?:(?:\{|then|else|do)\s+)*(?:%s)\b" % "|".join(CD_CMDS), re.I)
+LOOP_FIRST = re.compile(r"^(?:(?:\{|then|else|do|if|!)\s+)*(?:for|while|until|select|function|repeat|foreach\S*|%)(?:\s|$)", re.I)
+FUNCTION = re.compile(r"(?:^|[;&|{\n])\s*[\w-]+\s*\(\s*\)")
+
+
+def resolve_dir(base, path):
+    """`path` as `cd` or a --prefix flag sees it from `base`, links resolved;
+    None when the text doesn't settle it."""
+    if re.match(r"^\$\(git rev-parse --show-toplevel\)$", path or "") and base:
+        return os.path.realpath(find_root(base))
+    if base is None or not path or path == "-" or re.search(r"[$`*?\[{%]", path):
+        return None
+    if os.name == "nt":  # Git Bash spells C:\\x as /c/x
+        path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", path) + ("/" if re.match(r"^/[A-Za-z]$", path) else "")
+    path = os.path.join(base, os.path.expanduser(path))
+    real = os.path.realpath(path)
+    # `link/..` is one place to a shell's cd and another to everything else.
+    return real if real == os.path.realpath(os.path.normpath(path)) else None
+
+
+def project_dir(d, tool):
+    """The project a package manager started in `d` works on: the nearest
+    directory up the tree with its project file, else `d`."""
+    here = d
+    while here and tool in PROJECT_FILES:
+        if any(os.path.exists(os.path.join(here, f)) for f in PROJECT_FILES[tool]):
+            return here
+        if os.path.dirname(here) == here:
+            break
+        here = os.path.dirname(here)
+    return d
+
+
+def flag_is(flag, names):
+    """`flag` is one of `names`, or an abbreviation of a long one (npm and pip
+    accept those, however short). pip --pre and npm --include are flags of their own."""
+    return flag in names or len(flag) > 2 and flag not in ("--pre", "--include") and any(n.startswith(flag) for n in names if n.startswith("--"))
+
+
+def moved_by(assigns, dirs):
+    """Where a command behind these prefixes and variables may run or install."""
+    for a in assigns:
+        if a.startswith("--chdir="):  # env -C, sudo -D
+            dirs = [resolve_dir(d, a[8:]) for d in dirs]
+        elif a == "--xargs" or TARGET_ENV.match(a):
+            return [None]
+    return dirs
+
+
+def target_dirs(toks, assigns, dirs, runner=False, project=True):
+    """The directories a package manager call installs into; with project=False,
+    the ones it runs another command in."""
+    dirs = moved_by(assigns, dirs)
+    tool, named = toks[0], []
+    for i, t in enumerate(toks[1:], 1):
+        if t == "--":
+            break
+        flag, eq, val = t.partition("=")
+        names = DIR_FLAGS.get(tool, ())
+        if not flag.startswith("-"):
+            continue
+        if tool in NODE_TOOLS and re.match(r"^--[A-Za-z]$", flag):
+            flag = flag[1:]  # npm reads --g as -g
+        if not project and re.match(r"^(--proj|-[pP])", flag):
+            return [None]  # names the wrapper's project, not where its command runs
+        if flag_is(flag, names):
+            val = val if eq else (toks[i + 1:] or [""])[0]
+            named.append(os.path.dirname(val) or "." if flag == "--manifest-path" else val)
+        elif flag[:2] in names and not flag.startswith("--"):  # -Cdir
+            named.append(t[2:])
+        elif tool in NODE_TOOLS and not runner and (
+                flag_is(flag, ELSEWHERE_FLAGS) or re.match(r"^-[A-Za-z]*[gwrF]", flag)):
+            return [None]
+        elif flag_is(flag, OTHER_ENVIRONMENT.get(tool, ())) or tool == "uv" and flag[:2] == "-p":
+            val = val if eq else flag[2:] if flag[1] != "-" and flag[2:] else (toks[i + 1:] or [""])[0]
+            if not (flag.startswith(("-p", "--p")) and re.match(r"^(python)?\d+(\.\d+)*$", val)):  # a version, not a place
+                return [None]
+    if named:
+        found = list(dict.fromkeys(resolve_dir(d, v) for d in dirs for v in dict.fromkeys(named)))
+        return found if len(found) <= MAX_DIRS else [None]
+    return [project_dir(d, tool) for d in dirs] if project else dirs
+
+
+def sets_target(toks, assigns):
+    """True when a command may redirect the installs after it: a variable, a
+    package manager's saved configuration, an alias or a trap."""
+    if not toks:
+        return any(TARGET_ENV.match(a) for a in assigns)
+    if toks[0] in MANAGERS:
+        return "set" in [t for t in toks[1:] if not t.startswith("-")][:2]
+    return toks[0] in ("alias", "trap") or any(TARGET_ENV.match(t) for t in toks)
+
+
+def sets_git_config(toks, assigns, network):
+    """True when a command gives git configuration through the environment that
+    can redefine a remote or an alias; a whole file matters to network commands."""
+    words = list(assigns) + list(toks) + (["=".join(toks[:1] + toks[2:3])] if toks[1:2] == ["="] else [])
+    for w in words:
+        m = re.match(r"^\$?\{?(?:env:)?GIT_CONFIG_(KEY_\d+|PARAMETERS|GLOBAL|SYSTEM)\}?=(.+)$", w, re.I | re.S)
+        if m and (re.match(r"alias\.", m.group(2), re.I) or GIT_SOURCE.match(m.group(2))
+                  if m.group(1)[:3].upper() == "KEY" else
+                  network and m.group(2).lower() not in ("/dev/null", "nul", "$null")):
+            return True
+    return False
+
+
+def moves_to(toks, assigns, base, powershell):
+    """The directory a cd-like command leaves the shell in."""
+    args = [t for t in toks[1:] if not t.startswith("-") or t == "-"]
+    if toks[0] in ("popd", "pop-location") or len(args) > 1 or any(a.startswith("CDPATH=") for a in assigns) \
+            or not args and (powershell or toks[0] != "cd"):
+        return None
+    return resolve_dir(base, args[0] if args else "~")
+
+
+PIP_SHORT = {"-r", "-c", "-e", "-t", "-i", "-f", "-d", "-w", "-C", "-b", "-p"}
+
+
+def canonical(toks):
+    """One spelling for a package-manager call, so the tables match however it
+    is written: `python -I -m pip`, `npm -g install`, `npm --prefix x i`,
+    `pnpm -C dir add`, `yarn workspace web add`, `npm isntall`. Flags before the
+    subcommand move behind it, in --flag=value form when they take a value."""
+    if toks[:1] == ["busybox"]:
+        toks = toks[1:]
+    if not toks:
+        return toks
+    if re.match(r"^(python[\d.]*|py)$", toks[0]):
+        i = 1
+        while i < len(toks) and toks[i].startswith("-") and toks[i] != "-":
+            m = re.match(r"^-[A-Za-z]*?m(.*)$", toks[i])
+            if m and not toks[i].startswith("--"):
+                mod, rest = (m.group(1), toks[i + 1:]) if m.group(1) else ((toks[i + 1:] or [""])[0], toks[i + 2:])
+                return canonical([mod] + rest) if mod in MANAGERS else toks
+            if re.match(r"^-[A-Za-z]*c", toks[i]):
+                return toks
+            i += 2 if toks[i] in ("-W", "-X") else 1
+        return toks
+    toks = [re.sub(r"^pip[\d.]+$", "pip", toks[0])] + toks[1:]
+    tool = toks[0]
+    if tool not in MANAGERS:
+        return toks
+    if tool == "pnpm":  # --config.ignoreScripts=false is --ignore-scripts=false
+        toks = [re.sub(r"^--config\.([\w-]+)", lambda m: "--" + re.sub(r"(?<=[a-z])([A-Z])", r"-\1", m.group(1)).lower(), t)
+                for t in toks]
+    if tool == "pip" or [t for t in toks[1:] if t[0] != "-"][:1] == ["pip"]:  # -Ut dir, -ihttps://..., -e.
+        toks = [x for t in toks for name, value in [short_value(t, PIP_SHORT)]
+                for x in ([t[:-len(value) - 1] if value else t[:-1], name, value] if name and t != name else [t]) if x not in ("", "-")]
+    if tool == "yarn" and toks[1:2] == ["global"]:
+        toks = [tool, "--global"] + toks[2:]
+    elif tool == "yarn" and toks[1:2] == ["workspace"]:
+        toks = [tool, "--workspace=" + (toks[2:] or [""])[0]] + toks[3:]
+    elif tool == "yarn" and toks[1:3] == ["workspaces", "foreach"]:
+        toks = [tool, "--workspaces"] + toks[3:]
+    aliases = SUB_ALIASES.get(tool, {})
+    subs = {p[1] for p, _ in INSTALLERS + RUNNERS if p[0] == tool and len(p) > 1} | set(aliases) | OTHER_SUBS
+    if tool == "dotnet":  # dotnet add [project] package X, dotnet package add X
+        at = next((k for k in (2, 3) if toks[1:2] == ["add"] and toks[k:k + 1] == ["package"]), 0)
+        toks = [tool, "add", "package"] + toks[at + 1:] if at else \
+            [tool, "add"] + toks[1:2] + toks[3:] if toks[1:3] == ["package", "add"] else toks
+    if tool == "composer" and "global" in toks[1:]:
+        toks = [tool, "--global"] + [t for t in toks[1:] if t != "global"]
+    lead, i = leading_options(toks, 1, subs)
+    if i >= len(toks):
+        if tool == "bundle" and not {"--version", "-v", "--help", "-h"} & set(toks):
+            return [tool, "install"] + lead  # bare `bundle` installs the project
+        return toks
+    sub = aliases.get(toks[i], toks[i])
+    if tool == "npm" and sub == "audit" and "fix" in toks[i + 1:]:
+        sub, toks = "update", [t for t in toks if t != "fix"]
+    rest = toks[i + 1:]
+    if [tool, sub] in (["uv", "pip"], ["uv", "tool"], ["flutter", "pub"], ["dart", "pub"], ["claude", "mcp"], ["bun", "pm"]):
+        more, j = leading_options(rest, 0, {p[2] for p, _ in INSTALLERS + RUNNERS if p[:2] == [tool, sub] and len(p) > 2} |
+                                  OTHER_SUBS | {"global", "get", "activate"})
+        if sub == "pub" and rest[j:j + 1] == ["global"]:
+            after, k = leading_options(rest, j + 1, {"activate", "deactivate", "list", "run"})
+            return [tool, sub] + ["global-" + t for t in rest[k:k + 1]] + lead + more + after + rest[k + 1:]
+        return [tool, sub] + rest[j:j + 1] + lead + more + rest[j + 1:]
+    return [tool, sub] + lead + rest
+
+
+def leading_options(toks, i, subs):
+    """(options, index of the first word after them) from toks[i] on. An option
+    that takes the next word comes back as --option=word."""
+    lead = []
+    while i < len(toks) and re.match(r"^[-+]\S", toks[i]):
+        flag, i = toks[i], i + 1
+        if flag.startswith("-") and "=" not in flag and i < len(toks) and not toks[i].startswith("-") and \
+                (flag in LEAD_VALUE_FLAGS and not (flag in ("--dir", "--cwd") and toks[0] in NODE_TOOLS and
+                                                   flag not in DIR_FLAGS[toks[0]]) or toks[i] not in subs):
+            flag, i = "%s=%s" % (flag, toks[i]), i + 1
+        lead.append(flag if flag.startswith("-") else "-" + flag)  # cargo's +toolchain
+    return lead, i
+
+
+# Tools whose first word is not yet the whole command (npx and uvx already are).
+MANAGERS = {p[0] for p, _ in INSTALLERS + RUNNERS if len(p) > 1}
 
 
 def strip_version(eco, name):
@@ -347,23 +919,47 @@ def strip_version(eco, name):
 # an inline npm_config_ignore_scripts=true); substrings never count.
 SCRIPTED_PREFIXES = {
     ("npm", "install"), ("npm", "i"), ("npm", "add"), ("npm", "ci"), ("npm", "rebuild"), ("npm", "install-test"),
-    ("npm", "it"), ("pnpm", "add"), ("pnpm", "install"), ("pnpm", "i"), ("pnpm", "rebuild"), ("yarn", "add"),
-    ("yarn", "install"), ("yarn",), ("bun", "install"), ("bun", "i"),
-    ("pip", "install"), ("pip3", "install"), ("python", "-m", "pip", "install"), ("python3", "-m", "pip", "install"),
-    ("py", "-m", "pip", "install"), ("uv", "add"), ("uv", "pip", "install"), ("uv", "pip", "sync"), ("uv", "sync"),
+    ("npm", "it"), ("pnpm", "add"), ("pnpm", "install"), ("pnpm", "i"), ("pnpm", "rebuild"), ("pnpm", "it"), ("yarn", "add"),
+    ("yarn", "install"), ("yarn",), ("bun", "install"), ("bun", "i"), ("npm", "update"), ("pnpm", "update"),
+    ("yarn", "upgrade"), ("bun", "update"),
+    ("pip", "install"), ("pip", "wheel"), ("pip", "download"), ("uv", "add"), ("uv", "pip", "install"), ("uv", "pip", "sync"), ("uv", "sync"),
     ("poetry", "add"), ("poetry", "install"), ("pipenv", "install"), ("pipenv", "sync"), ("pdm", "install"),
-    ("pdm", "sync"), ("pdm", "add"), ("pipx", "install"),
+    ("pdm", "sync"), ("pdm", "add"), ("pipx", "install"), ("pipx", "inject"), ("pipx", "upgrade"),
+    ("poetry", "update"), ("poetry", "sync"), ("bundle", "install"), ("bundle", "update"),
+    ("composer", "install"), ("composer", "update"), ("bun", "pm", "trust"),
 }
 
 
 def scripts_disabled(prefix, rest, assigns):
-    """True only when install-time scripts are verifiably off for this command."""
+    """True only when install-time scripts are verifiably off for this command:
+    the command line beats the environment, and one value that turns them on
+    (or that can't be read) is enough."""
     tool = prefix[0]
+    rest = rest[:rest.index("--")] if "--" in rest else rest
+    if prefix[1:] == ("pm", "trust"):  # its whole purpose
+        return False
+    if tool == "composer":
+        return "--no-scripts" in rest and "--no-plugins" in rest
+    if prefix == ("poetry", "update") and "--lock" in rest:  # writes the lockfile, installs nothing
+        return True
+    if any(re.match(r"^--(no-bi|only-b[a-z-]*=(?!:all:$))", t) for t in rest) or any(
+            re.match(r"^--only-b[a-z-]*$", t) and rest[i + 1:i + 2] != [":all:"] for i, t in enumerate(rest)):
+        return False
+    if tool in ("pnpm", "bun") and any(re.match(r"^--(trust|allow-build|dangerously|only-built|(global-)?pnpmfile)", t) for t in rest):
+        return False
     if tool in ("npm", "pnpm", "yarn", "bun"):
-        if any(re.match(r"^npm_config_ignore_scripts=(true|1)$", a, re.I) for a in assigns):
-            return True
-        if any(t in ("--ignore-scripts", "--ignore-scripts=true") for t in rest):
-            return True
+        cli = []
+        for i, t in enumerate(rest):
+            m = re.match(r"^--(no-)?(ignore-s[a-z-]*)(?:=(.*))?$", t)
+            if m and "ignore-scripts".startswith(m.group(2)):  # npm also takes abbreviations
+                value = m.group(3) if m.group(3) is not None else "false" if rest[i + 1:i + 2] == ["false"] else "true"
+                cli.append(not m.group(1) and m.group(2) == "ignore-scripts" and value.lower() in ("true", "1"))
+        if cli:
+            return all(cli)
+        env = [a.split("=", 1)[1].lower() in ("true", "1") for a in assigns
+               if re.match(r"^npm_config_ignore_scripts=", a, re.I)]
+        if env and tool != "bun":  # bun has no such variable
+            return all(env)
         if tool == "yarn":  # yarn berry: --mode skip-build
             return "--mode=skip-build" in rest or any(
                 rest[i] == "--mode" and rest[i + 1:i + 2] == ["skip-build"] for i in range(len(rest)))
@@ -373,24 +969,29 @@ def scripts_disabled(prefix, rest, assigns):
     only_binary = any(t == "--only-binary=:all:" for t in rest) or any(
         rest[i] == "--only-binary" and rest[i + 1:i + 2] == [":all:"] for i in range(len(rest)))
     no_build = "--no-build" in rest
-    if tool in ("pip", "pip3", "python", "python3", "py"):
+    if tool == "pip":
         return only_binary and not local
     if prefix[:2] == ("uv", "sync"):
         return no_build and "--no-install-project" in rest
     if tool == "uv":
         return (no_build or only_binary) and not local
-    return False  # poetry, pipenv, pdm, pipx: no flag turns build scripts off
+    return False  # poetry, pipenv, pdm, pipx, bundle: no flag turns build scripts off
 
 
 class Scan:
     """What a tool call would do. `pkgs` are judged by the policy mode;
     `floors` are mandatory boundaries that apply whatever the mode."""
 
-    def __init__(self):
-        self.pkgs = []     # (eco, name, spec, flags)
+    def __init__(self, cwd=None):
+        self.dirs = [os.path.realpath(cwd or os.getcwd())]  # where the command being read may run; None: unknown
+        self.start = self.course = self.dirs  # where it runs when every cd works
+        self.pkgs = []     # (eco, name, spec, flags, dirs), one per invocation
         self.floors = []   # (decision "ask"|"deny", message)
-        self.runners = []  # (eco, name, spec, how) how: "bin" | "pkg"
-        self.project_installs = []  # commands that install the whole project with scripts on
+        self.runners = []  # (eco, name, spec, how, dirs) how: "bin" | "pkg"
+        self.project_installs = []  # (command, dirs): installs of the whole project with scripts on
+        self.judged = set()  # commands behind a wrapper already judged: (words, environment, dirs)
+        self.reading = False  # every command in the text being read only reads
+        self.sources = []  # (variable, value): registries named through the environment
 
     def floor(self, decision, msg):
         if (decision, msg) not in self.floors:
@@ -435,7 +1036,7 @@ def git_subcommand(toks):
     i = 1
     while i < len(toks):
         t = toks[i]
-        if t in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+        if t in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"):
             i += 2
             continue
         if t.startswith("-"):
@@ -445,30 +1046,249 @@ def git_subcommand(toks):
     return "", []
 
 
-def check_git(toks, scan):
+# Configuration that says where a remote's commits come from.
+GIT_SOURCE = re.compile(r"^(remote|url|include|includeif)\.", re.I)
+GIT_VALUE_FLAGS = {"fetch": {"--depth", "--deepen", "--shallow-since", "--shallow-exclude", "-j", "--jobs", "--refmap",
+                             "--upload-pack", "-o", "--server-option", "--negotiation-tip"},
+                   "push": {"-o", "--push-option", "--repo", "--receive-pack", "--exec"},
+                   "config": {"-f", "--file", "--blob", "--type", "--default", "--value", "--comment", "--url"}}
+
+
+def operands(args, takes=()):
+    """The arguments that are neither options nor an option's value."""
+    return [a for i, a in enumerate(args) if not a.startswith("-") and not (i and args[i - 1] in takes)]
+
+
+def writes_tracking_ref(dest, push=False):
+    """"deny" when a refspec's destination is, or through a pattern may be, a
+    remote-tracking ref; "ask" when a variable hides it. git completes
+    remotes/x, and a push also finds an existing refs/remotes/origin/x as origin/x."""
+    dest = dest.lower()
+    dest = "refs/" + dest if dest.startswith("remotes/") else dest
+    fixed = re.split(r"[*?{$`]", dest)[0]
+    if dest.startswith("refs/remotes/") or push and re.match(r"origin(/|$)", dest):
+        return "deny"
+    if fixed != dest and "refs/remotes/".startswith(fixed):
+        return "ask" if dest[len(fixed)] in "$`" else "deny"
+    return None
+
+
+def config_change(args):
+    """(name, value) a `git config` call sets or removes, None when it only
+    reads; the name is "" when the call doesn't show it."""
+    ops = operands(args, GIT_VALUE_FLAGS["config"])
+    verb = ops[0] if ops and ops[0] in ("get", "list", "set", "unset", "edit", "rename-section", "remove-section") else ""
+    if verb in ("get", "list") or any(re.match(r"^(--get|--list$|-l$)", a) for a in args):
+        return None
+    if verb == "edit" or any(a in ("-e", "--edit") for a in args):
+        return "", ""
+    if verb:
+        ops = ops[1:]
+    elif len(ops) < 2 and not any(re.match(r"^--(unset|remove-section|add|replace-all)", a) for a in args):
+        return None
+    if verb == "rename-section" or "--rename-section" in args:
+        return next((o for o in ops if GIT_SOURCE.match(o)), (ops + [""])[0]) + ".", ""
+    return (ops + [""])[0], (ops[1:] + [""])[0]
+
+
+def check_git(toks, scan, assigns=(), depth=0):
     """Rewriting the refs or the remote that approvals are read from."""
     sub, args = git_subcommand(toks)
-    if sub in ("update-ref", "symbolic-ref") and any("refs/remotes/" in a for a in args):
+    options = toks[1:len(toks) - len(args) - 1]
+    settings = [v for t, v in zip(options, options[1:]) if t == "-c"]
+    for name, value in [c.partition("=")[::2] for c in settings]:
+        if name.lower() == "alias." + sub.lower():  # what this call really runs
+            check_git_alias(value, args, scan, assigns, depth)
+    if sub == "symbolic-ref" and "--xargs" not in assigns and len(args) - sum(
+            a in ("--short", "-q", "--quiet", "--recurse", "--no-recurse") for a in args) == 1 and \
+            re.match(r"^[\w./]+$", args[-1]):
+        return sub  # one plain ref name and no value or -d: prints where it points
+    hidden = [v for t, v in zip(options, options[1:]) if t == "--config-env"] + [
+        t[13:] for t in options if t.startswith("--config-env=")]
+    if any(GIT_SOURCE.match(v) for v in settings + hidden) or any(re.match(r"alias\.", v, re.I) for v in hidden):
+        scan.floor("ask", "approval-source change: this git call sets remote.*, url.* or include.* (or hides an alias), "
+                          "which changes where the base branch (and so every owner approval) comes from")
+    if sub == "replace" and any(a not in ("-l", "--list") for a in args) or sub == "fast-import" or \
+            sub in ("update-ref", "fetch", "send-pack") and any(re.match(r"^--s(t(d(in?)?)?)?$", a) for a in args):
+        scan.floor("deny", "approval-ref tampering: `git %s` can swap the commit approvals are read from" % sub)
+    if sub in ("filter-branch", "filter-repo"):
+        scan.floor("ask", "approval-source change: `git %s` can rewrite remote-tracking refs" % sub)
+    if "--xargs" in assigns and (sub in ("fetch", "pull", "update-ref", "config", "remote", "send-pack") or
+                                 sub == "push" and not {"-d", "--delete"} & set(args)):
+        scan.floor("ask", "approval-source change: `git %s` gets arguments from xargs that the guard can't see" % sub)
+    if sub in ("fetch", "pull", "push", "send-pack"):
+        push = sub in ("push", "send-pack")
+        ops = operands(args, GIT_VALUE_FLAGS["push" if push else "fetch"])
+        local = re.match(r"^([./~]|file:|[A-Za-z]:[\\/])", (ops + [""])[0])
+        specs = ops[1:] + [a for a in args if a.startswith("--")] + [v for t, v in zip(args, args[1:]) if t == "--refmap"]
+        dests = [a.rsplit(":", 1)[1] for a in specs if ":" in a]
+        if push and any(re.match(r"^(-[A-Za-z]*d|--de[a-z]*)$", a) for a in args):
+            dests += ops[1:]
+        # A pattern or variable pushed to another repository changes nothing here.
+        found = {writes_tracking_ref(d, push) for d in dests if local or not push or not re.search(r"[*?{$`]", d)}
+        if "deny" in found:
+            scan.floor("deny", "approval-ref tampering: `git %s` with a refspec that can write refs/remotes/" % sub)
+        elif found - {None} or push and local and any(re.match(r"^--mi", a) for a in args):
+            scan.floor("ask", "approval-source change: the guard can't tell whether this `git %s` writes refs/remotes/" % sub)
+    args = [re.sub(r"refs/remotes/", "refs/remotes/", a, flags=re.I) for a in args]  # case-insensitive filesystems
+    if sub == "push" and any(":refs/remotes/" in a for a in args):
+        scan.floor("deny", "approval-ref tampering: `git push` with a refspec that writes refs/remotes/")
+    elif sub == "branch" and any(re.match(r"^-[a-zA-Z]*r|^--rem", a) for a in args) and \
+            any(re.match(r"^-[a-zA-Z]*[dDfmM]|^--(de|forc|mo)[a-z]*$", a) for a in args):
+        scan.floor("deny", "approval-ref tampering: `git branch` deletes or moves a remote-tracking branch, "
+                           "which is where the policy floor and owner approvals are read from")
+    elif sub in ("update-ref", "symbolic-ref") and any("refs/remotes/" in a for a in args):
         scan.floor("deny", "approval-ref tampering: `git %s` rewrites a remote-tracking ref, which is "
                            "where owner approvals are read from" % sub)
-    elif sub == "fetch" and any(re.search(r":\+?refs/remotes/", a) or a.startswith("+refs/remotes/") or ":refs/remotes/" in a for a in args):
-        scan.floor("deny", "approval-ref tampering: `git fetch` with a refspec that writes refs/remotes/")
-    elif sub == "remote" and args[:1] == ["set-head"]:
+    elif sub in ("fetch", "pull") and any(re.search(r":\+?refs/remotes/", a) or a.startswith("+refs/remotes/") or ":refs/remotes/" in a for a in args):
+        scan.floor("deny", "approval-ref tampering: `git %s` with a refspec that writes refs/remotes/" % sub)
+    elif sub == "remote" and operands(args)[:1] == ["set-head"]:
         scan.floor("deny", "approval-ref tampering: `git remote set-head` moves origin/HEAD, the base "
                            "branch approvals are read from")
-    elif sub == "remote" and args[:1] and args[0] in ("set-url", "add", "remove", "rm", "rename") and "origin" in args:
-        scan.floor("ask", "approval-source change: `git remote %s origin` changes where the base branch "
-                          "(and so every owner approval) comes from" % args[0])
-    elif sub == "config" and any(a.lower().startswith("remote.origin.") for a in args):
-        scan.floor("ask", "approval-source change: `git config remote.origin.*` changes where the base "
-                          "branch (and so every owner approval) comes from")
+    elif sub == "remote" and operands(args)[:1] and (
+            operands(args)[0] in ("set-url", "add", "remove", "rm", "rename") and "origin" in args or
+            operands(args)[0] == "add" and any(re.match(r"^--mi[a-z]*(=f.*)?$", a) for a in args)):
+        scan.floor("ask", "approval-source change: `git remote %s` changes where the base branch "
+                          "(and so every owner approval) comes from" % " ".join(operands(args)[:2]))
+    elif sub == "config" and config_change(args):
+        name, value = config_change(args)
+        if name.lower().startswith("alias."):
+            check_git_alias(value, [], scan, (), depth)
+        m = re.match(r"^remote\.(.+)\.(\w+)$", name, re.I)
+        if m and m.group(1) != "origin":  # another remote matters when it writes outside its own refs
+            dest = value.rsplit(":", 1)[-1]
+            risky = m.group(2).lower() in ("fetch", "push") and not dest.startswith("refs/remotes/%s/" % m.group(1)) and \
+                writes_tracking_ref(dest, m.group(2).lower() == "push")
+        else:
+            risky = not name or GIT_SOURCE.match(name)
+        if risky:
+            scan.floor("ask", "approval-source change: `git config %s` can change where the base branch (and so "
+                              "every owner approval) comes from" % (name or "--edit"))
     return sub
 
 
-def _kind_of(toks):
+def check_gh(toks, scan, assigns):
+    """gh commands that rename origin or add a remote to this clone."""
+    ops = operands(toks[1:], {"-R", "--repo", "--hostname"})[:2]
+    def has(names):
+        return any(re.match(r"^(%s)(=(?!(false|f|0)$)|$)" % names, t, re.I) for t in toks)
+    if ops == ["repo", "new"]:
+        ops = ["repo", "create"]
+    if ops in (["repo", "fork"], ["repo", "rename"], ["repo", "create"]) and (
+            "--xargs" in assigns or ops[1] == "rename" or ops[1] == "fork" and has("--remote") or
+            ops[1] == "create" and (has("--source|--remote") or any(re.match(r"^-c?[sr]", t) for t in toks))):
+        scan.floor("ask", "approval-source change: `gh %s` can change what origin points to, which is where the base "
+                          "branch (and so every owner approval) comes from" % " ".join(ops))
+
+
+def check_git_alias(value, args, scan, assigns, depth):
+    """Judge what a git alias runs: shell code after !, a git command otherwise."""
+    if value.startswith("!") or depth > MAX_DEPTH:
+        packages_from_bash(value[1:] + " " + " ".join(shlex.quote(a) for a in args), scan, depth + 1)
+    else:
+        check_git(["git"] + tokens_of(value) + args, scan, assigns, depth + 1)
+
+
+def shell_code(toks):
+    """What a POSIX shell runs: ("code", text) for -c (also -lc, -xec), else
+    ("stdin", None) when it reads its script from stdin, else ("file", None)."""
+    has_c = has_s = False
+    i, args = 1, toks[1:]
+    while i < len(toks):
+        t = toks[i]
+        if t == "--":
+            i += 1
+            break
+        if not re.match(r"^[-+]\S", t):
+            break
+        if t.startswith("--"):
+            i += 2 if t in ("--rcfile", "--init-file", "--emulate") else 1
+            continue
+        has_c = has_c or "c" in t[1:] and t[0] == "-"
+        has_s = has_s or "s" in t[1:] and t[0] == "-"
+        i += 2 if re.search(r"[oO]", t) else 1
+    rest = toks[i:]
+    if has_c:
+        return "code", rest[0] if rest else ""
+    if has_s or not rest or rest[0] in ("-", "/dev/stdin", "/dev/fd/63"):
+        return "stdin", None
+    if "-c" in toks:  # an option this parser doesn't know stood in the way
+        return "code", (toks[toks.index("-c") + 1:] or [""])[0]
+    return "file", None
+
+
+def windows_shell_code(toks):
+    """The same for `cmd /c ...` and `powershell -Command ...`. An
+    -EncodedCommand is ("encoded", None): decoded code is never readable here."""
+    args = toks[1:]
+    if toks[0] == "cmd":
+        for i, a in enumerate(args):
+            if re.match(r"^/+[ckr]$", a, re.I):
+                return "code", " ".join(args[i + 1:]).replace("^", "")
+        return ("stdin", None) if not args else ("file", None)
+    i = 0
+    while i < len(args):
+        name = re.match(r"^[-/]([A-Za-z]*)", args[i])
+        if not name:
+            return "code", " ".join(args[i:])  # Windows PowerShell runs it as a command
+        name, i = name.group(1).lower(), i + 1
+        if name and "command".startswith(name):
+            return ("stdin", None) if args[i:i + 1] == ["-"] else ("code", " ".join(args[i:]))
+        if name and ("encodedcommand".startswith(name) or name == "ec"):
+            return "encoded", None
+        if name and "file".startswith(name):
+            return ("stdin", None) if args[i:i + 1] == ["-"] else ("file", None)
+        if name in ("ep", "wd") or name and any(
+                f.startswith(name) for f in ("executionpolicy", "windowstyle", "inputformat", "outputformat", "version",
+                                             "workingdirectory", "settingsfile", "psconsolefile", "custompipename",
+                                             "configurationname", "configurationfile")):
+            i += 1
+    return "stdin", None
+
+
+def powershell_text(cmd):
+    """PowerShell (or cmd) text in the shape the POSIX parser reads: backtick is
+    an escape or a line continuation there, and a backslash only separates paths."""
+    cmd = re.sub(r"<#|#>", "\n", cmd)  # a block comment's text is scanned too, so none can hide a command
+    return re.sub(r"`(.)", r"\1", re.sub(r"`\r?\n", " ", cmd)).replace("\\", "/")
+
+
+def split_here_strings(cmd):
+    """(PowerShell text without @'...'@ and @"..."@ bodies, the bodies)."""
+    bodies, out, i = [], [], 0
+    opening = re.compile(r"@(['\"])[ \t]*\r?\n")
+    while True:
+        m = opening.search(cmd, i)
+        end = cmd.find("\n%s@" % m.group(1), m.end() - 1) if m else -1
+        if end < 0:
+            return "".join(out) + cmd[i:], bodies
+        out.append(cmd[i:m.start()] + "''")
+        bodies.append(cmd[m.end():end])
+        i = end + 3
+
+
+PS_RUNS_TEXT = re.compile(r"\b(iex|invoke-expression)\b|\[scriptblock\]::create|\binvokescript\b", re.I)
+PS_FETCHES = re.compile(r"\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod|start-bitstransfer)\b"
+                        r"|\.download(string|data|file)\b|frombase64string", re.I)
+
+
+def _kind_of(toks, depth=0, cache={}):
+    key = (tuple(toks), depth)
+    if key not in cache:
+        cache[key] = _kind(toks, depth)
+    return cache[key]
+
+
+def _kind(toks, depth):
     """fetch | decode | code-from-stdin | None, for remote/decoded execution."""
     if not toks:
         return None
+    for words in wrapped_commands(toks) if depth < MAX_DEPTH else ():  # uv run python -
+        kind = _kind_of(strip_prefix(words)[0], depth + 1)
+        if kind:
+            return kind
+    if toks[:2] == ["uv", "run"] and "-" in first_operands(toks[2:], RUNNER_VALUE_FLAGS | RUNNER_PKG_FLAGS["pypi"]):
+        return "code-from-stdin"
     c = toks[0]
     if c in FETCHERS:
         return "fetch"
@@ -478,6 +1298,10 @@ def _kind_of(toks):
         return "decode"
     if c == "xxd" and "-r" in toks or c in ("uudecode", "gunzip", "zcat"):
         return "decode"
+    if c in SHELLS:
+        return "code-from-stdin" if shell_code(toks)[0] == "stdin" else None
+    if c in ("powershell", "pwsh", "cmd"):
+        return "code-from-stdin" if windows_shell_code(toks)[0] == "stdin" else None
     if c in INTERPRETERS:
         args = toks[1:]
         if c in ("eval", "iex", "invoke-expression", "source", "."):
@@ -490,65 +1314,805 @@ def _kind_of(toks):
     return None
 
 
+def simple(text):
+    """(words, inline assignments, redirects) of one simple command."""
+    words, redirs = split_redirects(tokens_of(text))
+    toks, assigns = strip_prefix(words)
+    return toks, assigns, redirs
+
+
 def _has_fetch_or_decode(body, depth):
-    for pipe in shell_parts(body):
-        for text, nested in pipe:
-            toks, _ = strip_prefix(tokens_of(text))
-            if _kind_of(toks) in ("fetch", "decode"):
-                return True
-            if depth < 3 and any(_has_fetch_or_decode(b, depth + 1) for b in nested):
+    if depth > MAX_DEPTH:
+        return True
+    return any(_kind_of(simple(text)[0]) in ("fetch", "decode") or any(_has_fetch_or_decode(b, depth + 1) for b in nested)
+               for pipe in shell_parts(split_heredocs(body)[0]) for text, nested in pipe)
+
+
+def uploads(toks, redirs, piped):
+    """True when a command sends local data out: a file or stdin as a request
+    body or upload (heuristic; the real control is the sandbox's network)."""
+    c, args = toks[0], toks[1:]
+    if c in ("nc", "ncat") and any(op.endswith("<") for op, _ in redirs):
+        return True
+    if c in ("curl", "wget", "nc", "ncat", "socat") and piped:
+        return True
+    if c not in ("curl", "wget"):
+        return False
+    for i, a in enumerate(args):
+        flag, eq, val = a.partition("=") if a.startswith("--") else (a, "", "")
+        val = val if eq else (args[i + 1] if i + 1 < len(args) else "")
+        if flag in ("--upload-file", "--post-file", "--body-file") or re.match(r"^-\w*T", a) and c == "curl":
+            return True
+        if flag.startswith("--data") and val.startswith("@") or flag == "--form" and re.search(r"=[@<]", val):
+            return True
+        m = re.match(r"^-\w*?([dF])(.*)$", a) if c == "curl" and not a.startswith("--") else None
+        if m:
+            v = m.group(2) or (args[i + 1] if i + 1 < len(args) else "")
+            if m.group(1) == "d" and v.startswith("@") or m.group(1) == "F" and re.search(r"=[@<]", v):
                 return True
     return False
 
 
-def packages_from_bash(cmd, scan=None, depth=0):
+def all_pipes(cmd, depth=0):
+    """Every pipeline in the text, those inside substitutions included:
+    [(text, words, redirects)] each."""
+    for pipe in shell_parts(cmd) if depth <= MAX_DEPTH else ():
+        yield [(text,) + simple(text)[::2] for text, _ in pipe]
+        for body in [b for _, nested in pipe for b in nested]:
+            yield from all_pipes(split_heredocs(body)[0], depth + 1)
+
+
+def names_file(name, words):
+    """Is the file `name` in these words, once quotes and escapes are gone?"""
+    return any(name in w for w in words)
+
+
+def fits(parts, name):
+    """Does `name` consist of these parts, in order, with anything between them?
+    Linear, unlike a pattern with many .* in it."""
+    if len(parts) == 1:
+        return name == parts[0]
+    if len(name) < len(parts[0]) + len(parts[-1]) or not name.startswith(parts[0]) or not name.endswith(parts[-1]):
+        return False
+    at, end = len(parts[0]), len(name) - len(parts[-1])
+    for part in parts[1:-1]:
+        at = name.find(part, at, end)
+        if at < 0:
+            return False
+        at += len(part)
+    return True
+
+
+def name_shape(word):
+    """A file name as its fixed parts, with anything possible between them."""
+    for w in (OUTSIDE, FILLED):
+        word = word.replace(w, FILLED)
+    return tuple(re.split(r"[\\/]", GLOB.sub(FILLED, word.lower()))[-1].split(FILLED))
+
+
+def may_meet(one, two):
+    """Can two name shapes stand for the same name?"""
+    if len(one) == 1 or len(two) == 1:
+        return fits(one, two[0]) if len(two) == 1 else fits(two, one[0])
+    return all(a.startswith(b) or b.startswith(a) for a, b in [(one[0], two[0]), (one[-1][::-1], two[-1][::-1])])
+
+
+def listed_names(toks):
+    """The name patterns that every file this command lists must match, if they are sure."""
+    if toks[:1] == ["ls"] and any(re.match(r"^(-I|--ignore|--hide)", w) for w in toks):
+        return []
+    if toks[:1] == ["find"] and not {"!", "-not", "-o", "-or", ",", "-prune"} & set(toks):
+        return [v.lower() for t, v in zip(toks, toks[1:]) if t in ("-name", "-iname")]
+    listed = [w for t, w in zip(toks[1:], toks[2:]) if not w.startswith(("-", ":!", ":^", ":(exclude)")) and not re.match(
+        r"^(-\w*[xX]|--exclude|--exclude-from|--exclude-per-directory)$", t)] if toks[:2] == ["git", "ls-files"] else \
+        operands(toks[1:]) if toks[:1] == ["ls"] else []
+    names = [re.split(r"[\\/]", w)[-1].lower() for w in listed]
+    sure = not any(w.startswith(":") for w in listed) and all("*" in n and os.path.splitext(n)[1] and (toks[0] != "ls" or os.path.splitext(n)[1] in SCRIPT_EXT) for n in names)
+    return names if sure else []
+
+
+@functools.lru_cache(maxsize=4096)
+def values(said, name):
+    """What a variable can hold, as far as the commands `said` tell: plain text
+    (FILLED where a command's output goes), OUTSIDE when only the environment can
+    set it, None when it can't be told."""
+    used = {n for n in re.findall(r"\$(?:\{=?)?(\w+)", said) if n.lower() == name.lower()}
+    name = used.pop() if len(used) == 1 else name  # a command's first word comes in small letters
+    if used or not re.match(r"^[a-z]\w*$", name, re.I) or name.upper() in ("REPLY", "MAPFILE", "COPROC") or re.search(
+            r"\$\{%s:?=|\b(?:read|mapfile|readarray|getopts|let|select|printf\s+-v|(?:declare|local|typeset)\s+-\w*n)\b"
+            r"[^\n;|&]*(?<![\w$-])%s\b|\(\([^\n)]*(?<![\w$])%s\b" % (name, name, name), said):
+        return None
+    out = []
+    loops = re.findall(r"\bfor\s+%s\b(?:\s+in\s+([^\n;]*))?" % name, said)
+    for v in loops:
+        inner = re.match(r"^\$\(([^()$`\\|&;]*)\)\s*$", v)
+        found = listed_names([w.strip("\"'") for w in inner.group(1).split()]) if inner else []
+        out += found or v.replace('"', "").replace("'", "").split() or [FILLED]
+    sets = re.findall(r"(?:^|[\s;&|'\"(])%s=((?:\"[^\"]*\"|'[^']*'|\$\([^()]*\)|[^\s;&|\"'])*)" % name, said, re.M)
+    if len(sets) != len(re.findall(r"(?<![\w$-])%s(?:\[[^\]\n]*\])?\+?=" % name, said)):
+        return None
+    for v in sets:
+        v = re.sub(r"\$\((?:command -v|which) ([\w.-]+)\)", r"\1", re.sub("[\"']", "", v))
+        out.append(re.sub(r"\$\([^()]*\)", FILLED, v))
+    if any(re.search(r"[\\`(){}]", re.sub(r"\$\{\w+(:?-[\w./ -]*)?\}", "", w)) for w in out):
+        return None
+    return tuple(out) if loops or sets else (OUTSIDE,)
+
+
+@functools.lru_cache(maxsize=4096)
+def spellings(said, word, depth=0):
+    """The word with its variables filled in, every way these commands allow."""
+    m = VARIABLE.search(word)
+    if not m:
+        return (word,)
+    if depth > 3:
+        return (VARIABLE.sub(FILLED, word),)
+    found = values(said, m.group(1) or m.group(3))
+    if found is None or len(found) > (4 if depth else 40):
+        found = (FILLED,)
+    if m.group(2):  # ${PYTHON:-python3}
+        found += (m.group(2),)
+    return tuple(w for v in found for w in spellings(said, word[:m.start()] + v + word[m.end():], depth + 1))
+
+
+def braces(word):
+    """s.{txt,sh} as the words the shell makes of it; a word with too many is left alone."""
+    words = [word]
+    while len(words) < 100:
+        m = re.search(r"(?<!\$)\{([^{}\s]*,[^{}\s]*)\}", words[0])
+        if not m:
+            return words
+        words = [w[:m.start()] + part + w[m.end():] for w in words for m in [re.search(r"(?<!\$)\{([^{}\s]*,[^{}\s]*)\}", w)] if m
+                 for part in m.group(1).split(",")]
+    return [word]
+
+
+def changed_names(name, how):
+    """The names that `how` ("${f%.tpl}", "$(echo "$f" | sed s/.tpl//)") can make of a
+    file's name: a part of it, or with one text replaced. Any name when it does more."""
+    part = r"\$\{\w+/[/#%]?([\w.-]+)/([\w./-]*)\}"
+    script = r"\bs([/|#,:])\^?((?:\\.|(?!\1)[\w./-])+)\$?\1((?:(?!\1)[\w./-])*)\1g?"
+    swaps = re.findall(part, how) + [(re.sub(r"\\", "", old), new) for _, old, new in re.findall(script, how)]
+    one = r"\btr (?:-s )?([\"']?)(.)\1 ([\"']?)(.)\3(?=[\s)`|\"'])|\btr ([\"']?)(?:A-Z|\[:upper:\]|a-z|\[:lower:\])\5 ([\"']?)(?:A-Z|\[:upper:\]|a-z|\[:lower:\])\6"
+    swaps += [(m.group(2), m.group(4)) for m in re.finditer(one, how) if m.group(2)]
+    how = re.sub(one, "echo", how)
+    rest = re.sub(script, "", re.sub(part, "", how))
+    used = set(re.findall(r"(?:\$\(|`(?=[^`]*`)|\|)\s*(\w+)", rest))
+    if re.search(r"\$\{\w+/|\bsed\b[^|)`]*[{}$^*\[]", rest) or len(swaps) > 4 or used - {"basename", "dirname", "mktemp", "pwd", "date", "echo", "printf", "cut", "sed"}:
+        return {"*"}
+    names = {name}
+    for old, new in swaps:
+        old, new = (re.split(r"[\\/]", w.lower())[-1] for w in (old, new))  # s|^docs/|site/|
+        names |= {w for n in names for w in (n.replace(old, new), n.replace(old, new, 1), new.join(n.rsplit(old, 1)))} if old else {new + n for n in names}
+    starts = {n: [0] + [m.end() for m in re.finditer(r"[._-]", n)][:8] for n in names}
+    return {n[i:j] for n in names for i in starts[n] for j in range(i + 1, min(len(n), i + 60) + 1)}
+
+
+
+def joined(toks):
+    """The words, with an unquoted $(basename $f .tpl) as one word."""
+    out = []
+    for t in toks:
+        if out and (out[-1].count("(") > out[-1].count(")") and "$(" in out[-1] or out[-1].count("`") % 2):
+            out[-1] += " " + t
+        else:
+            out.append(t)
+    return out
+
+
+def filled_pipes(everything, said):
+    """The pipelines, with a command that a variable names written out: CMD="npm test"; $CMD."""
+    def ways(text, toks, redirs):
+        toks = [x for t in toks for x in (braces(t) if "{" in t and t in text.split() else [t])]
+        only_sets = re.match(r"^[\s({!]*(?:(?:if|then|while|until|do|else|elif)\s+)?\w+\+?=\"?\$\(", text)
+        if only_sets and not text[_balanced(text, only_sets.end())[1]:].strip("\"; \t\n"):
+            return [(text, [], redirs)]  # F=$(dirname $(which x)): what is inside comes as commands of its own
+        if re.match(r"^[\s({!]*(?:(?:if|then|while|until|do|else|elif)\s+)?\w+\+?=\"?`[^`]*`\"?\s*$", text):
+            return [(text, [], redirs)]
+        found = re.match(r"^(?:\$\(|`)(?:command -v|which) ([\w.-]+)[)`] ?(.*)$", " ".join(toks), re.S)
+        if found:  # $(command -v sh) file
+            return [(text, [cmd_name(found.group(1))] + found.group(2).split(), redirs)]
+        if not any("$" in t for t in toks):
+            return [(text, toks, redirs)]
+        out = []
+        for w in spellings(said, toks[0]) if toks[0].startswith("$") else [toks[0]]:
+            args = []
+            for t in toks[1:]:  # bash $FLAGS file
+                one = spellings(said, t) if t.startswith("$") else ()
+                shells = [w for w in one if w.split() and cmd_name(w.split()[0]) in SHELLS]
+                plain = (shells or one)[0].split() if shells or len(one) == 1 and one[0].split() else [t]
+                args += plain if plain[0].startswith("-") and toks[0] in SHELLS or cmd_name(plain[0]) in SHELLS else [t]
+            words = w.split()
+            sure = words and not (FILLED in re.split(r"[\\/]", words[0])[-1] or OUTSIDE in re.split(r"[\\/]", words[0])[-1])
+            out.append((text, strip_prefix(words + args)[0] if sure else [toks[0]] + args, redirs))
+        return out
+    out = []
+    for p in everything:
+        stages = [ways(*stage) for stage in p]
+        out += [[w[min(k, len(w) - 1)] for w in stages] for k in range(max([len(w) for w in stages] or [0]))]
+    return out
+
+
+def runs_nothing(toks):
+    """bash -n, node --test, python3 --version: these don't run what is on stdin.
+    Only for text stored in the same call; downloaded code gets no such benefit."""
+    if not toks:
+        return False
+    c, flags = toks[0], list(itertools.takewhile(lambda w: w.startswith("-") and w not in ("-", "--"), toks[1:]))
+    if c in SHELLS:
+        if toks[1:] in (["--version"], ["--help"]):
+            return True
+        flags = list(itertools.takewhile(lambda w: re.match(r"^-[a-z]+$", w) and not re.search(r"[csi]", w), flags))
+        return any("n" in w for w in flags) and not any(w.startswith("+") or re.match(r"^-\w*i", w) for w in toks[1:])
+    return c in INTERPRETERS and (toks[1:] in (["--version"], ["--help"], ["-V"], ["-VV"], ["-h"]) or
+                                  toks[1:] == ["-v"] and not c.startswith("py") or c == "node" and "--test" in flags)
+
+
+def shells_in(toks):
+    """The shells this command starts itself or behind wrappers the guard knows."""
+    return [["sh"] + c[1:] if c[0] not in SHELLS else c for c in commands_in(toks)
+            if c[0] in SHELLS or re.match(r"^\$\{?(shell|bash)\b", c[0])]
+
+
+def reads_code(toks):
+    """Does this command run what it reads on stdin?"""
+    return (_kind_of(toks) == "code-from-stdin" or any(shell_code(c)[0] == "stdin" for c in shells_in(toks))) and \
+        not any(runs_nothing(c) for c in commands_in(toks) + shells_in(toks))
+
+
+def shell_calls(toks):
+    """The shells a command starts: itself, behind wrappers it knows, and after
+    ones it doesn't (docker exec app sh -c ..., su app -c ...)."""
+    out = shells_in(toks)
+    code = [v for t, v in zip(toks, toks[1:]) if t in ("-c", "--call", "--command")] if toks[0] in TAKES_CODE else \
+        toks[1:2] if toks[0] == "trap" else []
+    out += [["sh", "-c", body] for body in code]
+    if toks[0] in ASSISTANTS and not {"mcp", "sandbox"} & set(toks):
+        return out
+    for i, w in enumerate(toks[1:], 1):
+        call = [cmd_name(w)] + toks[i + 1:]
+        option_value = re.match(r"^(--(?!(?:command|cmd|exec|run)$).|-l$)", toks[i - 1]) and toks[0] not in CONTAINERS | TAKES_CODE and \
+            not re.match(r"^-[a-z]*[cs]$", "".join(call[1:2]))  # --lang bash, but --command bash -c ...
+        if call[0] in SHELLS and not option_value and call not in out:
+            out.append(call)
+    return out
+
+
+def script_of(c):
+    """The word a shell takes as its script file, in a list, or []."""
+    return [w for i, w in enumerate(c) if i and not w.startswith(("-", "+")) and
+            not re.match(r"^([-+]\w*[oO]|--rcfile|--init-file)$", c[i - 1])][:1]
+
+
+def commands_in(toks):
+    """This command and those it starts: behind wrappers, one after another,
+    and after find's -exec."""
+    out = []
+    todo = [toks]
+    while todo:
+        toks = todo.pop()
+        if toks and toks not in out:
+            out.append(toks)
+            inner = [toks[i + 1:] for i, t in enumerate(toks) if t in FIND_EXEC] if toks[0] in ("find", "fd", "gfind") else []
+            inner = [w if toks[0] != "fd" or any("{" in t for t in w) else w + ["{}"] for w in inner]
+            todo += [strip_prefix(words)[0] for words in inner + wrapped_commands(toks)]
+    return out
+
+
+def may_run(head, everything):
+    """Can the text of a heredoc opened on the line `head` run as commands? Yes,
+    unless that line only stores or shows it and nothing else in the same call
+    (`everything`: its pipelines) runs the file or variable it ends up in."""
+    def opens(redirs):
+        return any("<<" in op and op != "<<<" for op, _ in redirs)
+
+    def base(path):
+        return re.split(r"[\\/]", path)[-1]
+
+    def may_be_stored(word, marks=(), names=(), command=False):
+        """Can this word, once filled in, name one of the stored files?"""
+        if base(word) in bases:
+            return True
+        limited = any(m in word for m in marks) or re.search(r"\$\{?[\d@*]", word)
+        for m in marks:
+            word = word.replace(m, FILLED)
+        for w in spellings(said, word):
+            if command and w == OUTSIDE:  # "$PYTHON" -m pytest
+                continue
+            if command and len(w.split()) > 1 and SHELLS & {cmd_name(t) for t in w.split()}:
+                return True
+            for shape in {name_shape(t) for t in [w] + re.sub(r"\$\([^()]*\)", FILLED, w).split()}:
+                if any(may_meet(shape, b) and (not names or not limited or any(may_meet(name_shape(n), b) for n in names))
+                       for b in stored):
+                    return True
+        return False
+
+    def runs_stored(c, marks, names, words, fed, depth=0):
+        """Does this command run a stored file: as its own name, as the script of a
+        shell, or through the code a shell or eval is given? `words` are those of
+        its pipeline, `fed` those that can name what it reads."""
+        if may_be_stored(c[0], marks, names, command=True):
+            return True
+        if c[0] in ("source", "."):
+            return any(may_be_stored(w, marks, names) for w in c[1:2])
+        if c[0] == "eval":
+            inside = " ".join(c[1:]).replace("$(", "", 1)
+            spelled = spellings(said, inside)
+            return any(GLOB.search(w) or any(names_file(b, [w]) for b in bases) for w in spelled)
+        if c[0] not in SHELLS or runs_nothing(c):
+            return False
+        how, body = shell_code(c)
+        if how == "stdin":
+            return "/dev/fd/63" in fed or any(names_file(b, words) for b in bases) or any(may_be_stored(w) for w in fed if not re.search(r"\s", w))
+        if how == "file":
+            return any(may_be_stored(w, marks, names) for w in script_of(c))
+        if any(b in body for b in bases) and (">" in body or any(
+                toks and toks[0] not in SHOWS for p in all_pipes(body) for _, toks, _ in p)):
+            return True
+        for m in marks:
+            body = body.replace(m, FILLED)
+        unsure = GLOB.search(body) and may_be_stored(FILLED, (), names)
+        return depth < MAX_DEPTH and any(
+            unsure and reads_code(toks) or any(runs_stored(inner, [FILLED], names, words, fed, depth + 1) for inner in commands_in(toks))
+            for p in all_pipes(body) for _, toks, _ in p if toks and toks[0] != "*")
+
+    def found_names(toks, pipe):
+        """The name patterns that the files reaching a placeholder must match, if they are sure."""
+        if len(pipe) == 2 and re.search(r"\s-\w*a(\s|$)|--arg-file|<", pipe[1][0]):
+            return []
+        return listed_names(toks if toks[0] == "find" else pipe[0][1] if len(pipe) == 2 else [])
+    built = {}  # how the name of a written file was put together: "${f%.tpl}", "$(basename "$f" .tpl)"
+
+    def written(toks, redirs):
+        """The files this command writes, with the variables whose value is known filled in."""
+        out = []  # > $(basename $f .tpl): the rest of the name stands among the words
+        redirs = [(op, t + " " + " ".join(toks) if re.match(r"^[^)`]*(\$\([^)]*|`[^`]*)$", t) else t) for op, t in redirs]
+        for f in bash_write_targets(joined(toks) or [":"], redirs):
+            known = spellings(said, f) if not re.search(r"\$\(|`", f) else [f]
+            out += [f] if any(FILLED in base(w) or OUTSIDE in base(w) for w in known) else known
+            if re.search(r"[$`]", f):
+                built.update((base(w), f) for w in ([f] if f in out else known))
+        return out
+    opening = list(all_pipes(head))
+    own = [p for p in opening if any(opens(redirs) for _, _, redirs in p)] or opening
+    if any(toks and toks[0] not in HEREDOC_SINKS for p in own for _, toks, _ in p):
+        return True
+    if any(toks and toks[0] not in NEVER_RUN and "/dev/fd/63" in toks + [t for _, t in redirs]
+           for p in opening for _, toks, redirs in p):  # make -f <(cat <<EOF ...)
+        return True
+    said = []
+    read_again = any("<" in op for p in everything for _, toks, redirs in p if toks[:1] == ["done"] for op, _ in redirs)
+    for p in everything:  # git ls-files '*.sh' | while read -r f: the same as a for loop
+        loop = re.match(r"^\W*while\s+(?:IFS=\S*\s+)?read\s+(?:-r\s+)?(\w+)\s*$", p[1][0]) if len(p) == 2 else None
+        names = listed_names(p[0][1]) if loop and not read_again else []
+        said += ["for %s in %s" % (loop.group(1), " ".join(names))] if names else [text for text, _, _ in p]
+    said = "\n".join(said)
+    everything = filled_pipes(everything, said)
+    commands = [(text, toks, redirs) for p in everything for text, toks, redirs in p]
+    # An interpreter that reads a pipe, a group's input or <(...): what it gets can't be told apart.
+    if any(reads_code(toks) and not opens(redirs) for text, toks, redirs in commands if not re.match(
+            r"^[\s({!]*(?:(?:if|then|while|until|do|else|elif)\s[\s({!]*)?command\s+-[vV]\s", text)):
+        return True
+    closes_group = any(not toks and opens(redirs) for p in own for _, toks, redirs in p)  # { sh; } <<EOF
+    continued = head.rstrip().endswith("|")
+    files = [f for p in own + (everything if continued else []) for _, toks, redirs in p
+             for f in written(toks, redirs)]
+    groups = {"}", "done", "fi", "esac"}  # what ends a group, or calls one: { ...; } > file, f | tee file
+    groups |= {toks[1] for _, toks, _ in commands if toks[:1] == ["function"] and len(toks) > 1}
+    groups |= {p[0][1][0] for p, q in zip(everything, everything[1:])  # f() { ...; }
+                  if len(p) == 1 and len(p[0][1]) == 1 and not p[0][2] and q and q[0][0].lstrip().startswith(("{", "("))}
+    variable = any(toks[:1] == ["read"] for p in own for _, toks, _ in p) or \
+        any(re.match(r"^(\w+ +(-\w+ +)*)?\w+\+?=.*(\$\(|`).*<<", text, re.S) for text, _, _ in commands)
+    fed = any("/dev/fd/63" in [t for _, t in redirs] or opens(redirs) for _, toks, redirs in commands if toks[:1] == ["done"])
+    names = {w for p in (everything if fed else own) for _, toks, _ in p if toks[:1] == ["read"] for w in operands(toks[1:])}
+    names |= {m.group(1) for text, _, _ in commands for m in [re.match(r"^(?:\w+ +(?:-\w+ +)*)?(\w+)\+?=.*(?:\$\(|`).*<<", text, re.S)] if m}
+    sets = [(m.group(1) or m.group(3), set(re.findall(r"\$\{?(\w+)", m.group(2) or m.group(4) or "")))
+            for text, _, _ in commands for m in [SETS.match(text)] if m]
+    sets += [(w, set(re.findall(r"\$\{?(\w+)", t))) for _, toks, redirs in commands if toks[:1] == ["read"]
+             for op, t in redirs if "<<<" in op for w in operands(toks[1:])]
+    grown = None
+    while grown != len(names):  # T="$S" holds the text too
+        grown = len(names)
+        names |= {name for name, uses in sets if uses & names}
+    used = re.compile(r"\$\{?(%s)\b" % "|".join(map(re.escape, sorted(names))) if names else r"(?!)", re.I)
+    for text, toks, redirs in commands:
+        if not toks or toks[0] in NEVER_RUN:
+            continue
+        if any("<<<" in op and used.search(t) for op, t in redirs) and (
+                toks[0] in RUNS_ANY_FILE or any(shell_code(c)[0] == "stdin" for c in shell_calls(toks))):
+            return True  # make -f - <<<"$S"
+        if not used.search(text) and not (re.search(r"\$\(.*<<", text, re.S) and head.strip() in text):
+            continue
+        if toks[0] in RUNS_ANY_TEXT or any(used.match(c[0]) or c[0] == "eval" for c in commands_in(toks)):
+            return True  # ssh host "$S", uv run $S
+        if any(toks[0] in CONTAINERS or shell_code(c)[0] != "file" for c in shell_calls(toks)):
+            return True  # docker exec app sh -c "$S" or "$(cat <<EOF ...)"
+    if variable:  # echo "$S" > file
+        files += [f for text, toks, redirs in commands if "$" in text for f in written(toks, redirs)]
+    # The text stays in its own file: cat > file <<EOF. Otherwise a later group may print it too.
+    kept = not continued and all(any(re.match(r"^(1|&)?>>?\|?$", op) and re.match(r"^(?!/dev/|/proc/)", t)
+                                     for op, t in redirs) for p in own for _, _, redirs in p if opens(redirs))
+    # while read -r l; do ...; done < s.txt, cat s.txt | while read -r l; do ...
+    looped = [t for _, toks, redirs in commands if toks[:1] == ["done"] for op, t in redirs if op.endswith("<")]
+    if "/dev/fd/63" in looped:  # done < <(ls *.tpl)
+        looped += [w for _, toks, _ in commands for w in toks]
+    looped += [w for p in everything for q in range(1, len(p)) if re.match(r"^\W*while\b.*\bread\b", p[q][0]) for c in p[:q] for w in c[1]]
+    held = {}  # what a variable was read from: X=$(cat s.txt), mapfile -t L < s.txt
+    for text, toks, redirs in commands:
+        m = SETS.match(text)
+        if m and re.search(r"\$\(|`", m.group(2) or m.group(4) or ""):
+            held.setdefault(m.group(1) or m.group(3), []).extend(re.split(r"[\s\"'()`;|&<>]+", m.group(2) or m.group(4)))
+        elif toks[:1] in (["read"], ["mapfile"], ["readarray"]):
+            for name in re.findall(r"\w+", " ".join(toks[1:])):
+                held.setdefault(name, []).extend([t for _, t in redirs] + looped)
+        elif toks[:1] == ["for"] and re.search(r"\$\(|`", text):  # for f in $(ls *.tpl)
+            held.setdefault(toks[1], []).extend(re.split(r"[\s\"'()`;|&<>]+", text.split(" in ", 1)[-1]))
+    for _ in sets:  # Y="$X"
+        for name, source in sets:
+            more = {w for v in source for w in held.get(v, [])} - set(held.get(name, []))
+            if more:
+                held.setdefault(name, []).extend(more)
+    held = {name: {x for w in found if w for x in {w, *spellings(said, w)}} for name, found in held.items()}
+    moves, before, shown, unsure = [], [], set(), False  # what each pipeline that writes a file can have read
+    for p in everything:
+        words = [] if any(opens(redirs) for _, _, redirs in p) else [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]]
+        printed = {t for _, toks, _ in p if toks[:1] in (["echo"], ["printf"]) for t in toks[1:]}  # text, not a file it reads
+        targets = [f for _, toks, redirs in p for f in written(toks, redirs)]
+        for _, toks, _ in p:
+            if toks and toks[0] in SHELLS and shell_code(toks)[0] == "code":
+                inner = [(t, r) for q in all_pipes(shell_code(toks)[1]) for _, t, r in q]
+                words += [w for t, r in inner for w in t + [source for _, source in r]]
+                targets += [f for t, r in inner for f in written(t, r)]
+        spelled = {(w, x) for w in words if w not in printed for x in spellings(said, w) if not re.search(r"\s", x)}
+        shapes = {name_shape(x) for w, x in spelled if x != w or FILLED in x or re.search(r"[*?\[]", x)}
+        sure = {name_shape(x) for w, x in spelled if FILLED not in x and OUTSIDE not in x and (x != w or re.search(r"[*?\[]", x))}
+        uses = {v for w in words if w not in targets for v in re.findall(r"\$\{?(\w+)", w)}
+        inside = [w for v in uses for w in held.get(v, []) if w]
+        if inside and targets:  # echo "$X" > file
+            moves.append((inside, {name_shape(x) for w in inside for x in spellings(said, w) if re.search(r"[*?\[]", x)}, False, targets, True))
+            words = words + inside
+        before += words
+        shown |= shapes
+        unsure = unsure or any(toks[:1] == ["xargs"] or {"-exec", "-execdir"} & set(toks) or re.match(r"^\W*(\w+\s+)?xargs\b", text) or
+                               toks[:1] == ["grep"] and any(re.match(r"^-\w*[rR]|^--recursive", t) for t in toks) or
+                               any(re.search(r"\$\(|`", t) for t in toks) for text, toks, _ in p)
+        if not targets:
+            continue
+        if any(not toks or toks[0] in groups for _, toks, _ in p):
+            if not kept:
+                files += targets
+            if re.match(r"^\W*exec\b", p[0][0]):  # exec > file: what every later command prints
+                everything_read = [w for q in everything if not any(opens(r) for _, _, r in q) for _, t, r in q for w in t + [f for _, f in r]]
+                moves.append((everything_read, set(shown), unsure, targets, True))
+            else:
+                moves.append((list(before), set(shown), unsure, targets, True))
+        else:
+            moves.append((words[:len(words) - len(inside)], sure, False, targets, False))
+    loose, known, maybe = [], set(), set()  # loose: files that may hold the text, which count when a later command names them
+    while True:  # copies, and copies of copies; each pass looks only for the names that the last one added
+        new, perhaps = {base(f) for f in files} - {""} - known, {base(f) for f in loose} - {""} - maybe
+        if not new and not perhaps and known | maybe:
+            break
+        known |= new
+        maybe |= perhaps
+        shaped = {name_shape(b) for b in new | perhaps}
+        for words, shapes, unsure, targets, group in moves:
+            if not group and any(names_file(b, words) for b in new):
+                files += [f for f in targets if f not in files]
+            elif unsure or any(may_meet(x, b) for x in shapes for b in shaped) or any(names_file(b, words) for b in new | perhaps):
+                loose += [f for f in targets if f not in loose]
+        if not known | maybe:
+            break
+    bases = {base(f) for f in files} - {""}
+    stored = {name_shape(b) for b in bases}
+    docs = {b for b in bases if os.path.splitext(b)[1].lower() in DOC_EXT or re.match(r"(docker|container)file", b, re.I)}
+    docs |= {base(f) for f in files if re.search(r"(^|[\\/])\.github[\\/]workflows[\\/][^\\/]+\.ya?ml$", f)}
+    script = any(re.search(r"[$*?`\[{]", b) or os.path.splitext(b)[1].lower() in SCRIPT_EXT for b in bases - docs)
+    targets = files + loose + [f for move in moves for f in move[3]]
+    loose = {base(f) for f in loose} - bases - {""}
+    bases |= loose
+    docs |= {b for b in loose if os.path.splitext(b)[1].lower() not in SCRIPT_EXT - {""} | CODE_EXT}
+    stored |= {shape for b in loose for w in spellings(said, base(built.get(b, b))) for shape in [name_shape(w)] if any(shape)}
+    # A copy under a name made from that of the stored file: t.sh.tpl without its suffix, with one part
+    # replaced, or, when the change can't be followed, any name.
+    literal = {b for b in bases if not re.search(r"[$`*?\[{]", b)}
+    shapes = {name_shape(b) for b in literal}
+    carriers = {v for v in re.findall(r"\$\{?(\w+)", said) if any(names_file(b, held.get(v, ())) for b in literal) or any(
+        may_meet(name_shape(w), b) for w in [*spellings(said, "$" + v), *(x for x in held.get(v, ()) if re.search(r"[*?]", x))]
+        if OUTSIDE not in w and w != FILLED for b in shapes)}
+    grown = None
+    while grown != len(carriers):  # n=$(basename "$f")
+        grown = len(carriers)
+        carriers |= {name for name, uses in sets if uses & carriers}
+    named = set()  # files whose name comes from that of a stored one
+    for b in loose & set(built):
+        how = built[b]
+        for _ in range(3):  # o=$(basename "$f" .tpl); cp "$f" "$o"
+            for text, _, _ in commands:
+                m = SETS.match(text)
+                if m and (m.group(1) or m.group(3)) in carriers and text not in how and re.search(
+                        r"\$\{?%s\b" % re.escape(m.group(1) or m.group(3)), how):
+                    how += " " + text
+        for _ in range(4):  # $(git rev-parse --show-toplevel)/site/$f: a command that gets no stored name changes none
+            how = re.sub(r"\$\([^()]*\)|`[^`]*`", lambda m: m.group(0) if carriers & set(re.findall(r"\$\{?(\w+)", m.group(0))) else "x", how)
+        if carriers & set(re.findall(r"\$\{?(\w+)", how)):
+            stored |= {name_shape(n) for name in literal for n in changed_names(name, how)}
+            named.add(b)
+    # Git runs a hook when the text can have the name of one and the call puts files in a hooks folder.
+    def a_hook(shape):
+        return any(may_meet(shape, (hook,)) for hook in GIT_HOOKS)
+    hooks = any(re.search(r"core\.hookspath(?![ =\"']*/dev/null)|--git-path\s+hooks", text, re.I) for text, _, _ in commands)
+    hooks = hooks or any(HOOKS_DIR.search(w) for _, toks, _ in commands if toks and toks[0] in COPIES | {"cd", "pushd", "ln", "install", "rsync"}
+                         for t in toks[1:] for w in spellings(said, t))
+    into = [f for f in targets if HOOKS_DIR.search(re.split(r"[^\\/]*$", f)[0]) and a_hook(name_shape(f))]
+    hooks = (hooks or bool(into)) and any(a_hook(s) for s in stored if any(s)) or any(base(f) in (loose | bases) - named - literal for f in into)
+    for p in everything:
+        risky = [(text, toks) for text, toks, _ in p if toks and toks[0] not in COPIES and
+                 (toks[0] not in NEVER_RUN or hooks and toks[0] == "git")]
+        if not risky:
+            continue
+        if closes_group or script or hooks and any(toks[0] == "git" for _, toks in risky):
+            return True
+        if any(toks[0] in RUNS_ANY_FILE for _, toks in risky) and {b.lower() for b in loose} & {"makefile", "gnumakefile", "justfile"}:
+            return True
+        words = [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]] + [text for text, _, _ in p]
+        if any(names_file(b, words) for b in bases - docs):
+            return True
+        # A document runs only when it is the command, or a shell or make gets it.
+        for text, toks in risky:
+            if toks[0] in RUNS_ANY_FILE and any(names_file(b, words) for b in docs):
+                return True
+            marks = ["{}", "{.}", "{/}", "{/.}"] + [m.strip("'\"") for m in re.findall(
+                r"\bxargs\b.*?\s(?:-[IJ]\s*|--replace=)(\S+)", text)]
+            names = found_names(toks, p)
+            fed = [w for _, t, r in p for w in (t if t is not toks else []) + [source for _, source in r]]
+            pattern = GLOB.search(toks[0]) and not re.search(r"[$`]|^\W*\w*\s*\.?/", toks[0] + " " + text)  # case x in *.md) ...
+            reads = len(p) > 1 or toks[0] in CONTAINERS | RUNS_ANY_FILE or len(toks) < len(words) - len(p)  # a pipe or redirect
+            for c in commands_in(toks) + [c for c in shell_calls(toks) if shell_code(c)[0] != "stdin" or reads]:
+                if not (pattern and c == toks) and runs_stored(c, [m for m in marks if m], names, words, fed):
+                    return True
+    return False
+
+
+def without_recipe_marks(body):
+    """A heredoc body with a makefile's @, + and - taken off its recipe lines. A
+    line that continues the one before it keeps its first character."""
+    out, goes_on = [], False
+    for line in body.split("\n"):
+        out.append(line if goes_on else re.sub(r"^(\t\s*)(?:[@+]|-(?!-))+(?=[\w./$\"'(])", r"\1", line))
+        goes_on = re.search(r"(?<!\\)(\\\\)*\\$", line) is not None
+    return "\n".join(out).replace("$(SHELL)", "sh")
+
+
+OUTBOUND = "outbound transfer: this command sends local data (a file or piped output) to a network endpoint"
+
+
+def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan = scan if scan is not None else Scan()
-    # Sending local data out: a file or stdin as a request body or upload (heuristic, raw text).
-    if re.search(r"\b(curl|wget)\b[^|;&]*(\s-d\s*@|\s--data(-binary|-raw|-urlencode|-ascii)?[ =]@"
-                 r"|\s-T\s|\s--upload-file\b|\s-F\s*['\"]?[^\s=]+=@|\s--form\s*['\"]?[^\s=]+=@|\s--post-file[ =])", cmd) or \
-       re.search(r"\|\s*(curl|wget|nc|ncat|socat)\b", cmd) or re.search(r"\b(nc|ncat)\b[^|;&]*<\s*\S", cmd):
-        scan.floor("ask", "outbound transfer: this command sends local data (a file or piped output) to a "
-                          "network endpoint")
-    for pipe in shell_parts(cmd):
+    if depth > MAX_DEPTH:
+        scan.floor("deny", "nested too deeply to check: shells, eval or substitutions more than %d levels deep" % MAX_DEPTH)
+        return scan
+    cmd = cmd.replace(OP, "")
+    if powershell:
+        cmd, bodies = split_here_strings(cmd)
+        for body in bodies:
+            packages_from_bash(body, scan, depth + 1, powershell)
+        cmd = powershell_text(cmd)
+        if PS_RUNS_TEXT.search(cmd) and PS_FETCHES.search(cmd):
+            scan.floor("deny", "remote or decoded execution: this PowerShell command downloads or decodes text and "
+                               "runs it (Invoke-Expression or a script block)")
+        if re.search(r"\b(iwr|irm|invoke-webrequest|invoke-restmethod)\b", cmd, re.I) and (
+                re.search(r"-infile\b", cmd, re.I) or
+                re.search(r"-body\b", cmd, re.I) and re.search(r"\b(gc|get-content)\b", cmd, re.I)):
+            scan.floor("ask", OUTBOUND)
+    else:
+        cmd, docs = split_heredocs(cmd)
+        moves = re.search(r"\b(cd|chdir|pushd|popd)\b", cmd) or TARGET_SET.search(cmd)
+        everything = list(all_pipes(cmd)) if docs else []
+        for head, quoted, body in docs:
+            if quoted is None:
+                scan.floor("ask", "unparsed heredoc: shells disagree on where it ends, so the guard can't tell which "
+                                  "lines are commands")
+            cmds = [simple(t)[:2] for pipe in shell_parts(head) for t, _ in pipe]
+            if may_run(head, everything):
+                here = scan.dirs
+                scan.dirs = list(here) + [None] if moves or any(moved_by(a, here) != here for _, a in cmds) else here
+                packages_from_bash(without_recipe_marks(body), scan, depth + 1)
+                scan.dirs = here
+            elif not quoted:  # data, but its substitutions run
+                for m in re.finditer(r"\$\((?!\()", body):
+                    packages_from_bash(_balanced(body, m.end())[0], scan, depth + 1)
+                for part in body.split("`")[1::2]:
+                    packages_from_bash(part, scan, depth + 1)
+    scan.sources += [(n.lower(), v.strip("'\"")) for form in SOURCE_SET for n, v in form.findall(cmd)
+                     if v.strip("'\"") and not DEFAULT_SOURCE.match(v.strip("'\""))]
+    state, fetched = {}, False
+    pipes = [[(text, nested) + simple(text) for text, nested in pipe] for pipe in shell_parts(cmd, powershell, state)]
+    entry_dirs = possible = here = scan.dirs
+    entry_course, courses = scan.course, {(): scan.course}
+    words = [(text, toks) for parsed in pipes for text, _, toks, _, _ in parsed if toks]
+    if any(toks[0] in CD_CMDS for _, toks in words) and (
+            "CDPATH" in cmd or FUNCTION.search(cmd) or any(LOOP_FIRST.match(text) for text, _ in words)) or \
+            any(toks[0] in ("ln", "mklink", "junction", "mount", "new-item", "ni") for _, toks in words) or \
+            any(sets_target(toks, assigns) for parsed in pipes for _, _, toks, assigns, _ in parsed) or \
+            TARGET_SET.search(cmd):
+        possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
+    outer_reading, scan.reading = scan.reading, all(
+        (not toks or toks[0] in READ_ONLY_CMDS | {"for", "done"}) and not nested and not bash_write_targets(toks or [":"], redirs)
+        for parsed in pipes for _, nested, toks, _, redirs in parsed)
+    git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
+    if git_calls and any(sets_git_config(toks, assigns, git_calls & {"fetch", "pull", "push", "remote"})
+                         for parsed in pipes for _, _, toks, assigns, _ in parsed):
+        scan.floor("ask", "approval-source change: GIT_CONFIG_* variables can point origin, and so every owner "
+                          "approval, somewhere else")
+    for parsed, after, group in zip(pipes, state["and"], state["subshell"]):
         kinds = []
-        for text, nested in pipe:
-            toks, assigns = strip_prefix(tokens_of(text))
+        # A package runner is judged where the cds lead when each works; a subshell's end with it.
+        course = next(courses[group[:n]] for n in range(len(group), -1, -1) if group[:n] in courses)
+        scan.course = scan.start if course == [None] else course
+        # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
+        scan.dirs = here = here if after else possible
+        read_only_pipe = all(not toks or toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or validates(toks)
+                             for _, _, toks, _, _ in parsed)
+        for n, (text, nested, toks, assigns, redirs) in enumerate(parsed):
             kind = _kind_of(toks)
             # Remote or decoded code executed: fetch/decode | interpreter, or an
             # interpreter / eval / source over $(curl ...) or <(curl ...).
             if kind == "code-from-stdin" and any(k in ("fetch", "decode") for k in kinds):
                 scan.floor("deny", "remote or decoded execution: `%s` runs code piped in from a download or a "
-                                   "decoder" % " | ".join(t.split()[0] for t, _ in pipe if t)[:120])
-            if toks and toks[0] in INTERPRETERS and nested and depth < 3 and \
+                                   "decoder" % " | ".join(t[0].split()[0] for t in parsed if t[0])[:120])
+            elif kind == "code-from-stdin" and n and fetched:  # { curl ...; } | sh
+                scan.floor("deny", "remote or decoded execution: a shell runs piped code in a command that also "
+                                   "downloads or decodes something")
+            if nested and (toks and toks[0] in INTERPRETERS or re.match(r"""^["']?(\$\(|`)""", text)) and \
                     any(_has_fetch_or_decode(b, depth + 1) for b in nested):
                 scan.floor("deny", "remote or decoded execution: `%s` runs code from a download or a decoder "
-                                   "(command or process substitution)" % toks[0])
+                                   "(command or process substitution)" % (toks or ["$("])[0])
+            if toks and uploads(toks, redirs, n > 0):
+                scan.floor("ask", OUTBOUND)
             kinds.append(kind)
             for body in nested:  # substitutions run too
-                if depth < 3:
-                    packages_from_bash(body, scan, depth + 1)
-            if toks:
-                classify(toks, assigns, scan, depth)
+                packages_from_bash(body, scan, depth + 1, powershell)
+            if toks or redirs:
+                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe)
+            if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
+                moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
+                new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
+                # Every cd may or may not have happened, so the list can double each time. Past the limit: can't be followed.
+                possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None][None in possible:])
+                if len(parsed) == 1:
+                    full = any(os.path.isabs(os.path.expanduser(t)) for t in toks[1:])  # settles the place wherever it was
+                    courses[group] = [moves_to(toks, assigns, scan.start[0] if full else d, powershell)
+                                      if toks[0] in CD_CMDS else None for d in course]
+                here = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
+        fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
+    scan.dirs, scan.course, scan.reading = entry_dirs, entry_course, outer_reading
+    if state["open"] and depth == 0:
+        scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
     return scan
 
 
-def classify(toks, assigns, scan, depth):
+# Tools that run the command they are given, and how many words come before it.
+WRAPPERS = {(t, "run"): 0 for t in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye", "yarn", "conda", "mamba", "micromamba",
+                                    "volta", "dotenvx", "doppler", "op")}
+WRAPPERS.update({(t, "exec"): 0 for t in ("pnpm", "yarn", "npm", "bundle", "mise", "asdf", "pyenv", "rbenv", "fnm")})
+WRAPPERS.update({("nvm", "exec"): 1, ("direnv", "exec"): 1, ("mise", "x"): 0, ("corepack",): 0, ("dotenv",): 0})
+WRAPPERS.update({tuple(p): 0 for p, _ in RUNNERS if p[1:] not in (["init"], ["create"], ["tool", "install"])})
+
+
+def wrapped_commands(toks):
+    """The commands a wrapper may run: what follows its own options. A word after
+    an option may be that option's value or the command, so both are returned."""
+    prefix = next((p for p in WRAPPERS if tuple(toks[:len(p)]) == p), None)
+    if not prefix:
+        return []
+    skip, rest, out, unsure = WRAPPERS[prefix], toks[len(prefix):], [], False
+    if toks[0] == "corepack" and rest[:1] in (["use"], ["up"]):  # these run the project's install
+        return [[(rest[1:] + ["pnpm"])[0].split("@")[0], "install"]]
+    for i, t in enumerate(rest):
+        if t == "--":
+            return out + [rest[i + 1:]]
+        if t.startswith("-"):
+            unsure = "=" not in t
+        elif skip:
+            skip -= 1
+        else:
+            out.append([re.sub(r"(?<=\w)@[^/\\]*$", "", t)] + rest[i + 1:])  # corepack pnpm@9
+            if not unsure:
+                return out + ([rest[rest.index("--") + 1:]] if toks[0] == "mise" and "--" in rest else [])
+            unsure = False
+    return out
+
+
+def validates(toks):
+    """This script's own validate-* commands, which only read the file they are given."""
+    return bool(re.match(r"^(python3?|py)$", toks[0]) and len(toks) > 2 and
+                re.search(r"(^|/)scripts/dependency_guard\.py$", toks[1].replace("\\", "/")) and toks[2].startswith("validate-") and
+                not any("integration-policy" in t or ".craftsman" in t for t in toks[2:]))
+
+
+def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     """One simple command (already tokenized, prefix stripped)."""
-    # Nested shells: look inside `bash -c "..."`, `eval "..."` and `npm exec -c "..."`.
-    if depth < 3 and toks[0] in SHELLS and "-c" in toks[1:]:
-        i = toks.index("-c")
-        if i + 1 < len(toks):
-            packages_from_bash(toks[i + 1], scan, depth + 1)
+    if depth > MAX_DEPTH:
+        scan.floor("deny", "nested too deeply to check: wrappers more than %d levels deep" % MAX_DEPTH)
         return
-    if depth < 3 and toks[0] in ("eval", "iex", "invoke-expression"):
+    if re.match(r"git-[a-z]", toks[0]):  # .../git-core/git-update-ref
+        toks = ["git", toks[0][4:]] + toks[1:]
+    here, scan.dirs = scan.dirs, moved_by(assigns, scan.dirs)
+    course, scan.course = scan.course, moved_by(assigns, scan.course)
+    passed_on = [a for a in assigns if not a.startswith("--chdir=")]
+
+    def inside(words, dirs, course):
+        """Judge a command that this one runs in `dirs`, with this one's environment."""
+        inner, env = strip_prefix(words)
+        key = (tuple(inner), tuple(passed_on + env), tuple(dirs), tuple(course))
+        if inner and key not in scan.judged:
+            scan.judged.add(key)
+            outer, scan.dirs, scan.course = (scan.dirs, scan.course), dirs, course
+            classify(inner, passed_on + env, scan, depth + 1)
+            scan.dirs, scan.course = outer
+
+    # Nested shells: look inside `bash -c "..."`, `eval "..."` and `npm exec -c "..."`,
+    # then judge the outer command's own arguments and redirects.
+    if toks[0] in SHELLS:
+        how, body = shell_code(toks)
+        if how == "code":
+            packages_from_bash(body, scan, depth + 1)
+            toks = [t for t in toks if t != body]
+        for op, text in redirs:
+            if op == "<<<" and how == "stdin":
+                packages_from_bash(text, scan, depth + 1)
+    elif toks[0] in ("eval", "iex", "invoke-expression"):
         packages_from_bash(" ".join(toks[1:]), scan, depth + 1)
-        return
-    sub = check_git(toks, scan) if toks[0] == "git" else ""
-    refs_policy = any(("integration-policy" in t.lower() or re.search(r"(^|[/\\])\.craftsman([/\\]|$)", t))
-                      for t in toks[1:])
-    refs_decisions = any(re.search(r"(^|[/\\])docs[/\\]decisions([/\\]|$)", t) for t in toks[1:])
-    writes = bash_write_targets(toks)
-    read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT)) and not writes
+        toks = toks[:1]
+    elif toks[0] in ("cmd", "powershell", "pwsh"):
+        how, body = windows_shell_code(toks)
+        if any(re.match(r"^[-/]wo?(d|r[a-z]*)$", t, re.I) for t in toks):  # -WorkingDirectory
+            scan.dirs = [None]
+        if how == "encoded":
+            scan.floor("deny", "remote or decoded execution: `%s -EncodedCommand` hides what it runs" % toks[0])
+        elif how == "code":
+            packages_from_bash(body, scan, depth + 1, powershell=True)
+            toks = toks[:1]
+    elif toks[0] in ("find", "fd", "gfind"):  # find ... -exec CMD {} ;
+        for i, t in enumerate(toks):
+            if t in FIND_EXEC and toks[i + 1:]:
+                inside(toks[i + 1:], [None] if t in ("-execdir", "-okdir") else scan.dirs, scan.course)
+    for words in wrapped_commands(toks):
+        moved, led = (target_dirs(toks[:max(1, len(toks) - len(words))], [], d, project=False) for d in (scan.dirs, scan.course))
+        inside(words, moved, led)
+        if words and re.search(r"\s", words[0]):  # pnpm exec -c 'npm ci'
+            outer, scan.dirs, scan.course = (scan.dirs, scan.course), moved, led
+            packages_from_bash(words[0], scan, depth + 1)
+            scan.dirs, scan.course = outer
+    scan.dirs, scan.course = here, course
+    sub = check_git(toks, scan, assigns, depth) if toks[0] == "git" else ""
+    if toks[0] == "gh":
+        check_gh(toks, scan, assigns)
+    named = toks
+    # A setting given with -c can be a program git starts (core.pager, core.sshCommand).
+    before_sub = toks[:len(toks) - len(git_subcommand(toks)[1]) - 1] if sub else []
+    settings = [w for t, v in zip(before_sub, toks[1:]) if t in ("-c", "--config-env") for w in [v] + re.split(r"[\s;&|'\"]+", v)]
+    if toks[0] == "gh" or sub in ("commit", "tag", "merge", "notes", "stash"):  # prose, not paths
+        before, attached = (r"^(-[aqsvenpz]*m|--message)$", r"^(-[aqsvenpz]*m.|--message=)") if sub else \
+            (r"^(-[mtbn]|--(message|title|body|subject|notes))$", r"^(-m.|--(message|title|body|subject|notes)=)")
+        named = [t for i, t in enumerate(toks) if not (i and re.match(before, toks[i - 1])) and not re.match(attached, t, re.S)]
+    if sub in ("branch", "switch", "push"):  # these take no paths, but push can name a program to start
+        named = [t for i, t in enumerate(toks) if "::" in t or any(
+            re.match(r"^--(rece|e)", x) for x in toks[max(0, i - 1):i + 1])]
+    elif sub in ("checkout", "worktree"):
+        named = [t for i, t in enumerate(toks) if not (i and toks[i - 1] in ("-b", "-B", "--orphan"))]
+    named = named + [t for op, t in redirs if op != "<<<" and not op.startswith("<<")]
+    in_name = r"(^|[^\w-])integration-policy" if toks[0] in ("git", "gh") else "integration-policy"  # not in a branch's name
+
+    def on_policy(words):
+        return any(re.search(in_name, t.lower()) or re.search(r"(^|[^\w.-])\.craftsman(/|$)", canon(t)) for t in words)
+    refs_policy = on_policy(named + settings)
+    refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
+    writes = bash_write_targets(toks, redirs, here)
+    read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not on_policy(settings)) or
+                 validates(toks) or
+                 toks[0] == "for" and scan.reading) and not writes and read_only_pipe
     if refs_policy and not read_only:
         scan.floor("deny", "policy tamper: `%s` touches the integration policy and may write or delete it. "
                            "Only the owner changes the policy, through the Edit/Write tools or by hand"
@@ -561,39 +2125,62 @@ def classify(toks, assigns, scan, depth):
             scan.floor("ask", "decision record %s written through Bash (only the owner approves; an agent may "
                               "draft AWAITING_OWNER_DECISION)" % os.path.basename(target))
         elif manifest_kind(target):
-            scan.pkgs.append(("bash-write", "%s (written through Bash)" % os.path.basename(target), "", set()))
+            scan.pkgs.append(("bash-write", "%s (written through Bash)" % os.path.basename(target), "", set(), ()))
     staging = toks[0] == "git" and sub in ("add", "commit", "stage", "restore", "reset")
     if refs_decisions and not read_only and not staging and not any(is_decision_record(t) for t in writes):
         scan.floor("ask", "decision record changed through Bash (`%s`); only the owner approves"
                    % " ".join(toks)[:100])
     runner = next(((p, e) for p, e in RUNNERS if toks[: len(p)] == p), None)
     if runner:
-        parse_runner(toks, runner, scan, depth)
+        parse_runner(toks, runner, scan, depth, assigns)
         return
-    if toks[:1] == ["yarn"] and (len(toks) == 1 or all(t.startswith("-") for t in toks[1:])):
+    words = [t for t in toks if not t.startswith("-")]
+    marks = [a.partition("=")[2] for a in assigns if a.startswith("--placeholder=")]
+    if "--xargs" in assigns and toks[0] != "claude" and toks[0] in MANAGERS and (
+            leading_options(toks, 1, ())[1] >= len(toks) or
+            any(m in words[n] and len(p) > n and p[:n] == words[:n]
+                for m in marks for n in range(1, min(3, len(words))) for p, _ in INSTALLERS + RUNNERS) or
+            any(p[:len(words)] == words and len(p) > len(words) for p, _ in INSTALLERS + RUNNERS)):
+        scan.floor("deny", "hidden install: xargs gives `%s` its subcommand, so the guard can't tell what it fetches or "
+                           "runs" % " ".join(words))
+    if toks[:1] == ["yarn"] and all(t.startswith("-") for t in toks[1:]) and \
+            not {"--version", "-v", "--help", "-h"} & set(toks[1:]):
         prefix, eco = ["yarn"], "npm"   # bare `yarn` installs the project
     else:
         prefix, eco = next(((p, e) for p, e in INSTALLERS if toks[: len(p)] == p), (None, None))
     if not prefix:
         return
     flag_key = "npm-other" if eco == "npm" and toks[0] != "npm" else eco
-    value_flags = VALUE_FLAGS_COMMON | VALUE_FLAGS.get(flag_key, set())
-    names, skip, registry = [], False, []
+    common = NODE_VALUE_FLAGS.get(toks[0], {"--registry"}) if eco == "npm" else VALUE_FLAGS_COMMON
+    value_flags = common | VALUE_FLAGS.get(flag_key, set()) | set(DIR_FLAGS.get(toks[0], ()))
+    names, skip, registry, local = [], False, [], False
     rest = toks[len(prefix):]
+    if toks[0] == "pipx":  # --pip-args holds pip options
+        rest = [x for i, t in enumerate(rest) for x in (
+            tokens_of(t.partition("=")[2]) if t.startswith("--pip-args=") else tokens_of(t) if i and rest[i - 1] == "--pip-args" else [t])]
+    instead, beside = SOURCE_FLAGS.get(eco, ((), ()))
+    sources = {"default"} - ({"default"} if "--no-index" in rest else set())
     for i, t in enumerate(rest):
         if skip:
             skip = False
             continue
-        if re.match(r"^(\d*(>>?|<)|&>)$", t):  # bare redirect: the next token is its target
-            skip = True
-            continue
-        if re.match(r"^\d*[<>]|^&", t):  # redirect with its target attached: 2>&1, >log
-            continue
         if t.startswith("-"):
             base = t.split("=", 1)[0]
-            if base in REGISTRY_FLAGS and eco in ("npm", "pypi"):
-                registry.append(t if "=" in t else "%s %s" % (t, rest[i + 1] if i + 1 < len(rest) else ""))
-            if t in value_flags or (base in REGISTRY_FLAGS and "=" not in t and eco in ("npm", "pypi")):
+            local = local or eco == "pypi" and re.match(r"^(-[re]$|--req|--edit)", t) is not None
+            if eco == "npm" and re.match(r"^--@[^:]+:registry$", base):
+                base = "--index"  # one scope's registry, next to the default
+            elif toks[0] in ("npm", "pnpm", "pip") and len(base) > 4:  # abbreviations
+                base = next((f for f in instead + beside if f.startswith(base)), base)
+            named = base in instead + beside or base == "--index"
+            if named:
+                value = t.partition("=")[2] if "=" in t else (rest[i + 1:] or [""])[0]
+                if base in instead:
+                    sources.discard("default")
+                value = re.sub(r"^[\w-]+=(?=\w+:)", "", value)  # uv: name=url
+                sources.add("default" if DEFAULT_SOURCE.match(value) else value.rstrip("/"))
+                if base != "--path":
+                    registry.append("%s %s" % (t.partition("=")[0], value))
+            if t in value_flags or named and "=" not in t:
                 skip = True
             continue
         if re.match(r"^((https?|git\+\w+|git|ftp)://|(github|gitlab|bitbucket|git\+\w+):)", t) or re.search(r"\.(tgz|tar\.gz|zip)$", t) and "://" in t:
@@ -601,36 +2188,80 @@ def classify(toks, assigns, scan, depth):
                               "metadata" % t[:100])
             names.append((t, t))
             continue
-        if t.startswith((".", "/", "~")) or (eco == "pypi" and t.endswith((".txt", ".whl"))):
+        if eco == "pypi" and re.search(r"@\s*(\w+\+)?\w+://", t):  # name @ url
+            scan.floor("ask", "direct URL install (%s) bypasses the registry and its integrity metadata" % t[:100])
+        elif t.startswith((".", "/", "~")) or (eco == "pypi" and t.endswith((".txt", ".whl"))):
+            local = local or not t.endswith(".whl")
             continue  # a local path or file, not a new package
         if eco == "mcp":
             names.append((t, t))  # `claude mcp add <name> ...`: only the server name
             break
         names.append((strip_version(eco, t), t))
-    flags = set()
+    if prefix == ["pipx", "inject"]:
+        names = names[1:]  # the first one is the environment
+    elif prefix[-1] == "global-activate":
+        names = names[:1]  # then its version
+    if "--xargs" in assigns:
+        names.append(("packages named through xargs", ""))
+    for variable, value in scan.sources:
+        if variable.startswith(SOURCE_ENV.get(eco, ("-",))):
+            registry.append("%s=%s" % (variable, value))
+            sources.add(value.rstrip("/"))
+    flags = {"from: " + x for x in sources}
     if registry:
         flags.add("registry")
         scan.floor("ask", "untrusted registry or index (%s): a package from a non-default source "
                           "is the dependency-confusion path" % ", ".join(registry)[:120])
-    scripted = tuple(prefix) in SCRIPTED_PREFIXES and not scripts_disabled(tuple(prefix), rest, assigns)
+    dirs = target_dirs(toks, assigns, scan.dirs)
+    trusts = prefix == ["bun", "add"] and any(t.startswith("--trust") for t in rest)  # else bun add runs no scripts
+    scripted = (tuple(prefix) in SCRIPTED_PREFIXES or trusts) and not scripts_disabled(tuple(prefix), rest, assigns)
     if scripted and names:
         flags.add("scripts")
-    elif scripted:
-        scan.project_installs.append(" ".join(toks[:len(prefix) + 2])[:80])
+    if scripted and (local or not names):  # an approval of the named package says nothing about the rest
+        scan.project_installs.append((" ".join(toks[:len(prefix) + 2])[:80], dirs))
     for n, spec in names:
         if n:
-            scan.pkgs.append((eco, n, spec, set(flags)))
+            scan.pkgs.append((eco, n, spec, set(flags), dirs))
 
 
-def parse_runner(toks, runner, scan, depth):
+def parse_runner(toks, runner, scan, depth, assigns):
     """Every package a runner invocation selects: each -p/--package (npm) or
     --from/--spec/--with/-w (uv, pipx) value, also in --flag=value form and
     comma lists, and, when none is given, the first positional token.
     `npm exec -c '...'` is parsed as a command too. `uv run` fetches only its
-    --with packages."""
+    --with packages and a script given as a URL, `go run` only module@version."""
     prefix, eco = runner
     rest = toks[len(prefix):]
     pkg_flags = RUNNER_PKG_FLAGS[eco]
+    value_flags = GO_RUN_VALUE_FLAGS if eco == "go" else RUNNER_VALUE_FLAGS
+    if eco == "npm":
+        value_flags = {"--registry", "--cache", "--userconfig"} | NODE_VALUE_FLAGS.get(toks[0], set()) | set(DIR_FLAGS[toks[0]])
+    if eco == "go":
+        rest = [re.sub(r"^--(?=\w)", "-", t) for t in rest]
+    given = first_operands(rest, value_flags | pkg_flags, eco == "go")
+    if "--xargs" in assigns:
+        marks = [a.partition("=")[2] for a in assigns if a.startswith("--placeholder=")]
+        calls = [v for t, v in zip(rest, rest[1:]) if t in ("-c", "--call")] + [t[7:] for t in rest if t.startswith("--call=")]
+        calls = calls if eco == "npm" else []
+        given = [t for t in given if t not in calls]
+        filled = any(t.startswith(m) or eco == "go" and m in t and not t.startswith((".", "/")) for m in marks for t in given)
+        # npm exec -c 'eslint {}' fills in an argument; '{}' or 'sh -c {}' a command.
+        for m in marks:
+            calls = [body.replace(m, "xargs-word") for body in calls]
+        starts = [c[0] for body in calls for p in all_pipes(body) for _, toks, _ in p for c in commands_in(toks)]
+        into_call = any("xargs-word" in c or c in SHELLS | {"eval"} for c in starts)
+        if calls and (not marks or into_call) or not given and not calls or filled:
+            scan.runners.append((eco, "", "whatever xargs passes to `%s`" % " ".join(prefix), "pkg", [None]))
+        elif given:  # what follows the command can't choose another directory
+            assigns = [a for a in assigns if a != "--xargs"]
+    dirs = target_dirs(toks, assigns, scan.course, runner=True)
+    if prefix == ["uv", "run"] and any(re.match(r"^https?://", t, re.I) for t in given):
+        scan.floor("deny", "remote or decoded execution: `uv run` downloads and runs a script from a URL")
+    if eco == "go":
+        for t in given:
+            if "@" in t and not t.startswith((".", "/")):
+                scan.runners.append((eco, strip_version(eco, t), t, "pkg", dirs))
+        return
     selected, positional, skip = [], None, False
     for i, t in enumerate(rest):
         if skip:
@@ -643,8 +2274,7 @@ def parse_runner(toks, runner, scan, depth):
         base, eq, val = t.partition("=")
         if base in ("-c", "--call") and eco == "npm":
             body = val if eq else (rest[i + 1] if i + 1 < len(rest) else "")
-            if depth < 3:
-                packages_from_bash(body, scan, depth + 1)
+            packages_from_bash(body, scan, depth + 1)
             skip = not eq
             continue
         if base in pkg_flags:
@@ -653,43 +2283,106 @@ def parse_runner(toks, runner, scan, depth):
             skip = not eq
             continue
         if t.startswith("-"):
-            skip = t in RUNNER_VALUE_FLAGS
+            skip = t in value_flags
             continue
         if positional is None:
             positional = t
             break
     for spec in selected:
-        scan.runners.append((eco, strip_version(eco, spec), spec, "pkg"))
+        scan.runners.append((eco, strip_version(eco, spec), spec, "pkg", dirs))
     if prefix == ["uv", "run"]:
         return
+    if prefix[1:] in (["init"], ["create"]) and positional and not positional.startswith((".", "/", "~")):
+        scan.runners.append((eco, "create-" + positional, positional + " (its create-* package)", "pkg", dirs))
+        return
     if positional and not selected and not positional.startswith((".", "/", "~")):
-        scan.runners.append((eco, strip_version(eco, positional), positional, "bin"))
+        scan.runners.append((eco, strip_version(eco, positional), positional, "bin", dirs))
 
 
-def bash_write_targets(toks):
+# Runner options that take no value.
+SWITCH = re.compile(r"^(-[qvsnyU]+|--(quiet|verbose|yes|locked|frozen|isolated|exact|active|offline|native-tls|dev|only-dev|script|preview"
+                    r"|gui-script|managed-python|refresh|reinstall|upgrade|compile-bytecode|all-[a-z-]+"
+                    r"|no-(?!group|extra|(binary|build|sources|build-isolation)-package)[a-z-]+))$")
+
+
+def first_operands(rest, value_flags, all_known=False):
+    """The word a runner takes as its package or command. A word after an option
+    this parser doesn't know may be that option's value, so then the next one is
+    returned too, and so on."""
+    out, i = [], 0
+    while i < len(rest):
+        t = rest[i]
+        if t == "--":
+            return out + rest[i + 1:i + 2]
+        if t in ("-m", "--module"):
+            return out + rest[i + 1:i + 2]
+        if t.startswith("-") and t != "-":
+            i += 2 if t in value_flags or re.match(r"^--?(index|default-index|extra-index-url|find-links|f|p)$", t) else 1
+            continue
+        out.append(t)
+        before = rest[i - 1] if i else ""
+        if all_known or not before.startswith("-") or "=" in before or SWITCH.match(before):
+            break
+        i += 1
+    return out
+
+
+def bash_write_targets(toks, redirs=(), dirs=()):
     """Files a simple command writes: redirect targets, tee arguments, the file
-    operands of sed -i / perl -i, and the last operand of cp / mv."""
-    out = []
-    for i, t in enumerate(toks):
-        m = re.match(r"^\d*(>>?|>\|)(.*)$", t)
-        if m:
-            if m.group(2) and not m.group(2).startswith("&"):
-                out.append(m.group(2))
-            elif not m.group(2) and i + 1 < len(toks):
-                out.append(toks[i + 1])
-    cmd, args = toks[0], [a for a in toks[1:] if not re.match(r"^\d*[<>]", a)]
+    operands of sed -i / perl -i / yq -i, output options, and the last operand
+    of cp / mv."""
+    out = [t for op, t in redirs if ">" in op and t and not re.match(r"^(\d+|-|/dev/(null|stdout|stderr|tty)|nul|\$null)$", t, re.I)]
+    cmd, args = toks[0], toks[1:]
     plain = [a for a in args if not a.startswith("-")]
+    out += [a.split("=", 1)[1] for a in args if re.match(r"^(--output|--output-file|of)=", a)]
+    out += [v for a, v in zip(args, args[1:]) if a in ("-o", "--output") and cmd in ("sort", "git", "curl", "wget")
+            or a == "-O" and cmd == "wget"]
+    if cmd in ("yq", "jq") and any(re.match(r"^-\w*i|^--in-?place", a) for a in args):
+        out += plain
     if cmd == "tee":
         out += plain
     elif cmd in ("sed", "gsed", "perl") and any(a.startswith("-i") or a == "--in-place" or re.match(r"^-\w*i", a) for a in args):
         out += plain[1:]  # the first operand is the script
-    elif cmd in ("cp", "mv", "install", "ln") and len(plain) >= 2:
-        out.append(plain[-1])
+    elif cmd in ("cp", "mv", "install", "ln", "copy", "move", "copy-item", "move-item", "cpi", "mi"):
+        if cmd == "install":
+            plain = operands(args, {"-m", "-o", "-g", "-S"})
+        into = next((a.split("=", 1)[1] if "=" in a else a[2:] if re.match(r"^-t.", a) else v for a, v in zip(args, args[1:] + [""])
+                     if cmd in ("cp", "mv", "install", "ln") and re.match(r"^(-t|-[A-Za-z]*t$|--t[a-z-]*(=|$))", a)), "")
+        dest, sources = (into, [p for p in plain if p != into]) if into else ((plain or [""])[-1], plain[:-1])
+        if sources:
+            out += [] if into else [dest]
+            if into or len(sources) > 1 or re.search(r"(^|[\\/])\.{0,2}$", dest) or any(
+                    d and os.path.isdir(resolve_dir(d, dest) or "") for d in dirs):
+                out += [f for f in (dest + "/" + re.split(r"[\\/]", p)[-1] for p in sources)
+                        if manifest_kind(f) or is_policy_file(f) or is_decision_record(f)]
+    elif cmd in ("set-content", "sc", "add-content", "ac", "out-file", "tee-object", "new-item", "ni", "clear-content"):
+        out += [a for a in re.split(r"[:,]", " ".join(args).replace(" ", ","))
+                if manifest_kind(a) or is_policy_file(a) or is_decision_record(a)]
     return out
 
 
+def canon(path):
+    """A path as Windows and case-insensitive filesystems see it: one separator,
+    no `.`, `..` or empty segments, no trailing dots or spaces and no NTFS
+    stream (`package.json::$DATA` is package.json), lower case."""
+    out = []
+    for i, seg in enumerate(re.split(r"[\\/]+", path.strip())):
+        if not (i == 0 and re.match(r"^[A-Za-z]:$", seg)):
+            seg = seg.split(":", 1)[0] if ":" in seg and "=" not in seg else seg
+            if seg not in (".", ".."):
+                seg = seg.rstrip(". ")
+        if seg == "..":
+            if out and out[-1] not in ("", ".."):
+                out.pop()
+                continue
+        elif seg == "." or (seg == "" and i):
+            continue
+        out.append(seg)
+    return "/".join(out).lower()
+
+
 def _base(path):
-    return re.split(r"[\\/]", path)[-1]
+    return canon(path).rsplit("/", 1)[-1]
 
 
 def is_policy_file(path):
@@ -697,7 +2390,7 @@ def is_policy_file(path):
 
 
 def is_decision_record(path):
-    p = path.replace("\\", "/")
+    p = canon(path)
     return p.endswith(".md") and ("/docs/decisions/" in p or p.startswith("docs/decisions/"))
 
 
@@ -893,6 +2586,10 @@ def _gradle_deps(text):
     return out
 
 
+def protected(path):
+    return bool(is_policy_file(path) or is_decision_record(path) or manifest_kind(path))
+
+
 def eco_of(kind, path):
     base = _base(path).lower()
     return {"json": "composer" if base == "composer.json" else "npm", "mcp": "mcp", "pubspec": "pub",
@@ -1026,16 +2723,25 @@ def norm(name):
     return re.sub(r"[-_.]+", "-", str(name).strip().strip("'\"").lower())
 
 
+def name_key(eco, name):
+    """What makes two spellings one package in `eco`: PyPI ignores the choice of
+    "-", "_" and ".", Cargo that of "-" and "_"; elsewhere they are other packages."""
+    eco = str(eco or "").strip().lower()
+    if eco in ("", "pypi"):
+        return norm(name)
+    name = str(name).strip().strip("'\"").lower()
+    return name.replace("_", "-") if eco == "cargo" else name
+
+
+@functools.lru_cache(maxsize=None)
 def find_root(start):
     """git toplevel of the nearest existing directory, else the nearest ancestor
     holding .craftsman/ or docs/decisions/, else that directory."""
-    import subprocess
     d = os.path.abspath(start)
     while not os.path.isdir(d) and os.path.dirname(d) != d:
         d = os.path.dirname(d)
     try:
-        out = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"],
-                             capture_output=True, text=True, timeout=3)
+        out = git(d, "rev-parse", "--show-toplevel")
         if out.returncode == 0 and out.stdout.strip():
             return out.stdout.strip()
     except Exception:
@@ -1076,9 +2782,53 @@ def front_matter_text(text):
     return data
 
 
-def git(root, *args):
+# Variables that point git at another repository, object store or ref namespace.
+GIT_REDIRECTS = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE"}
+
+
+def git(root, *args, **kw):
     import subprocess
-    return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, timeout=3)
+    env = {k: v for k, v in os.environ.items() if k.upper() not in GIT_REDIRECTS}
+    return subprocess.run(["git", "--no-replace-objects", "-C", root] + list(args), capture_output=True,
+                          text=kw.get("text", True), timeout=3, env=env)
+
+
+def git_object(root, kind, oid, cache={}):
+    """The raw object, or None unless its bytes hash to `oid`. Git doesn't check
+    that on a read, so an alternate or an edited object file could otherwise
+    serve other content under the base commit's id."""
+    import hashlib
+    if (root, oid) not in cache:
+        out = git(root, "cat-file", kind, oid, text=False)
+        ok = out.returncode == 0 and hashlib.sha1(
+            ("%s %d\0" % (kind, len(out.stdout))).encode() + out.stdout).hexdigest() == oid
+        cache[root, oid] = out.stdout if ok else None
+    return cache[root, oid]
+
+
+def tree_at(root, sha, rel):
+    """{name: (is a directory, oid)} of directory `rel` at commit `sha`, {} when
+    the commit has no such directory. Raises ValueError on an object that is
+    missing or not what its id says."""
+    commit = git_object(root, "commit", sha)
+    if commit is None:
+        raise ValueError("commit")
+    oid = commit[5:45].decode("ascii")
+    for part in [""] + [x for x in rel.split("/") if x]:
+        if part:
+            is_dir, oid = entries.get(part, (False, None))
+            if not is_dir:
+                return {}
+        raw, entries = git_object(root, "tree", oid), {}
+        if raw is None:
+            raise ValueError("tree")
+        while raw:
+            head, raw = raw.split(b"\0", 1)
+            mode, name = head.split(b" ", 1)
+            entries[name.decode("utf-8", "replace")] = (mode == b"40000", raw[:20].hex())
+            raw = raw[20:]
+    return entries
 
 
 def _rev(root, ref):
@@ -1113,15 +2863,14 @@ def base_commit(root, user_texts):
 def show_at_status(root, sha, rel):
     """(text, status) of a file at a commit: missing, ok or unreadable."""
     try:
-        ls = git(root, "ls-tree", sha, "--", rel)
-        if ls.returncode != 0:
-            return "", "unreadable"
-        if not ls.stdout.strip():
+        folder, _, name = rel.rpartition("/")
+        is_dir, oid = tree_at(root, sha, folder).get(name, (False, None))
+        if oid is None:
             return "", "missing"
-        out = git(root, "cat-file", "-p", "%s:%s" % (sha, rel))
-        if out.returncode != 0 or "\x00" in out.stdout:
+        text = None if is_dir else git_object(root, "blob", oid)
+        if text is None or b"\0" in text:
             return "", "unreadable"
-        return out.stdout, "ok"
+        return text.decode("utf-8").replace("\r\n", "\n"), "ok"
     except Exception:
         return "", "unreadable"
 
@@ -1141,13 +2890,20 @@ def not_expired(value, today):
 
 
 def records_at(root, sha):
-    """[(path, front matter)] for docs/decisions/*.md as they are at commit `sha`, in file-name order."""
+    """[(path, front matter)] for docs/decisions/*.md as they are at commit `sha`,
+    in file-name order; none at all when one can't be read, since that one may
+    be a revocation."""
     try:
-        names = git(root, "ls-tree", "--name-only", sha, "docs/decisions/").stdout.split()
+        names = sorted(n for n in tree_at(root, sha, "docs/decisions") if n.endswith(".md"))
     except Exception:
         return []
-    return [(os.path.normpath(os.path.join(root, rel)), front_matter_text(show_at(root, sha, rel)))
-            for rel in sorted(n for n in names if n.endswith(".md"))]
+    out = []
+    for n in names:
+        text, status = show_at_status(root, sha, "docs/decisions/" + n)
+        if status != "ok":
+            return []
+        out.append((os.path.normpath(os.path.join(root, "docs", "decisions", n)), front_matter_text(text)))
+    return out
 
 
 def records_local(root):
@@ -1170,9 +2926,10 @@ def approvals_from(records, today):
         ok = state in APPROVED_STATES and not_expired(fm.get("expires"), today)
         for p in _as_list(fm.get("packages")):
             if ok:
-                approved[norm(p)] = dict(fm, _path=path, _state=state)
+                approved[name_key(fm.get("ecosystem"), p)] = dict(fm, _path=path, _state=state)
             elif state in REVOKING_STATES or state in APPROVED_STATES:
-                approved.pop(norm(p), None)
+                for known in [k for k in approved if norm(k) == norm(p)]:
+                    del approved[known]
     return approved
 
 
@@ -1260,7 +3017,7 @@ class Policy:
 
     def __init__(self, root):
         rel = ".craftsman/integration-policy.yaml"
-        self.errors, self.texts, self.trusted, sources = [], [], [], []
+        self.errors, self.texts, self.trusted, self.user, sources = [], [], [], [], []
         env = os.environ.get("CRAFTSMAN_DEPENDENCY_GUARD", "").strip().lower()
         if env:
             sources.append(("CRAFTSMAN_DEPENDENCY_GUARD", env))
@@ -1288,6 +3045,8 @@ class Policy:
             self.texts.append(text)
             if trusted:
                 self.trusted.append(text)
+            if any(src == u for u, _, _ in user):
+                self.user.append(text)
             m = mode_in(text)
             if m is not None:
                 sources.append((src, m))
@@ -1302,9 +3061,9 @@ class Policy:
     def trusted_list(self, key):
         return [x for t in self.trusted for x in policy_list(t, key)]
 
-    def trusted_flag(self, key):
+    def trusted_flag(self, key, texts=None):
         return any(str(policy_scalar(t, key) or "").lower() in ("approved", "true", "allow", "allowed")
-                   for t in self.trusted)
+                   for t in (self.trusted if texts is None else texts))
 
 
 # --------------------------------------------------------------------------
@@ -1517,7 +3276,7 @@ def integrity_for(fm, name, version):
     """The digest the record approves for name@version, or None. Entries are
     `name@version <digest>` (or name==version); a bare digest counts only for a
     single-package record whose versions pin that one version."""
-    pkgs = _as_list(fm.get("packages"))
+    pkgs, eco = _as_list(fm.get("packages")), fm.get("ecosystem")
     for e in _as_list(fm.get("integrity")):
         parts = str(e).split()
         if len(parts) == 2:
@@ -1527,23 +3286,24 @@ def integrity_for(fm, name, version):
             else:
                 at = who.rfind("@")
                 n, v = (who[:at], who[at + 1:]) if at > 0 else (who, "")
-            if norm(n) == norm(name) and v == version:
+            if name_key(eco, n) == name_key(eco, name) and v == version:
                 return dig
-        elif len(parts) == 1 and len(pkgs) == 1 and norm(pkgs[0]) == norm(name) and \
+        elif len(parts) == 1 and len(pkgs) == 1 and name_key(eco, pkgs[0]) == name_key(eco, name) and \
                 re.sub(r"^==?", "", str(fm.get("versions", "")).strip()) == version:
             return parts[0]
     return None
 
 
-def lock_entry(root, eco, name, version):
-    """(present, integrity) for name@version in the project's npm lockfile."""
-    if eco != "npm":
-        return False, None
-    d = _lock_packages(_read(os.path.join(root, "package-lock.json")))
-    meta = (d or {}).get("node_modules/" + name)
-    if not meta or str(meta.get("version")) != version:
-        return False, None
-    return True, meta.get("integrity")
+def lock_entries(root, eco, name, version, where):
+    """The integrity (or None) of name@version in each npm lockfile that governs
+    `where`: its own and, for workspaces, those above it up to the root."""
+    out, parts = [], [] if where == "." else where.split("/")
+    for n in range(len(parts), -1, -1) if eco == "npm" else ():
+        for lock in ("npm-shrinkwrap.json", "package-lock.json"):
+            meta = (_lock_packages(_read(os.path.join(root, *(parts[:n] + [lock])))) or {}).get("node_modules/" + name)
+            if meta and str(meta.get("version")) == version:
+                out.append(meta.get("integrity"))
+    return out
 
 
 def in_paths(fm, where):
@@ -1558,7 +3318,7 @@ def in_paths(fm, where):
     return False
 
 
-def binding_problems(fm, eco, name, spec, flags, root, where, owners):
+def binding_problems(fm, eco, name, spec, flags, root, dirs, owners):
     """[] when the base-commit record fully binds this package: approved state,
     scope, paths, ecosystem, an exact pinned version inside versions, a digest
     for that version (equal to the lockfile's when it has one), a passed
@@ -1568,13 +3328,24 @@ def binding_problems(fm, eco, name, spec, flags, root, where, owners):
         errs.append("no ecosystem")
     elif norm(fm["ecosystem"]) != norm(eco):
         errs.append("approved for ecosystem %s, not %s" % (fm["ecosystem"], eco))
+    places = sorted({_rel(d, root) or "" for d in dirs} or {""})
+    if places[0] == "":
+        errs.append("the directory it installs into is outside this repository or can't be told from the command")
     if not fm.get("paths"):
         errs.append("no paths (the approval's scope in the tree)")
-    elif not in_paths(fm, where):
-        errs.append("%s is outside the approved paths %s" % (where, ", ".join(_as_list(fm["paths"]))))
+    for where in places:
+        if where and fm.get("paths") and not in_paths(fm, where):
+            errs.append("%s is outside the approved paths %s" % (where, ", ".join(_as_list(fm["paths"]))))
     src = source_of(spec)
     if src != "registry" and str(fm.get("source", "")).strip() != spec.strip():
         errs.append("source %s (%s) is not the approved source" % (src, spec[:80]))
+    approved_from = str(fm.get("source") or "").strip()
+    approved_from = "default" if not approved_from or DEFAULT_SOURCE.match(approved_from) else approved_from.rstrip("/")
+    for found in sorted(f[6:] for f in flags if f.startswith("from: ")) if src == "registry" else ():
+        if found != approved_from:
+            errs.append("it may come from %s, not from the approved source (%s)" % (
+                "the default registry" if found == "default" else found[:80],
+                "the default registry" if approved_from == "default" else approved_from[:80]))
     if "mutable" in flags or (spec and is_mutable_spec(eco, spec)):
         errs.append("mutable ref %r; approvals bind to a pinned version" % spec)
     v = exact_version(eco, spec) if spec else None
@@ -1588,11 +3359,11 @@ def binding_problems(fm, eco, name, spec, flags, root, where, owners):
             errs.append("no integrity digest approved for %s@%s" % (name, v))
         elif not DIGEST.match(dig):
             errs.append("integrity %r is not a digest" % dig[:40])
-        present, lock_dig = lock_entry(root, eco, name, v)
-        if present and not lock_dig:
-            errs.append("package-lock.json has no integrity for %s@%s" % (name, v))
-        elif present and dig and lock_dig != dig:
-            errs.append("package-lock.json integrity for %s@%s differs from the approved digest" % (name, v))
+        for lock_dig in [x for where in places if where for x in lock_entries(root, eco, name, v, where)]:
+            if not lock_dig:
+                errs.append("package-lock.json has no integrity for %s@%s" % (name, v))
+            elif dig and lock_dig != dig:
+                errs.append("package-lock.json integrity for %s@%s differs from the approved digest" % (name, v))
     if not str(fm.get("preflight", "")).lower().startswith("passed"):
         errs.append("no passed preflight on the record (preflight: passed <date>)")
     if owners and str(fm.get("approved_by", "")).strip().lower() not in [o.lower() for o in owners]:
@@ -1661,7 +3432,7 @@ def preflight(root, ref=None):
                 findings.append(("deny", "%s resolves outside the default registry: %s" % (name, res[:100])))
             if not meta.get("integrity") and not meta.get("link"):
                 findings.append(("deny", "%s has no integrity hash" % name))
-            fm = approved.get(norm(name))
+            fm = approved.get(name_key("npm", name))
             if fm:
                 dig = integrity_for(fm, name, ver)
                 if not dig:
@@ -1831,14 +3602,14 @@ def scan_edit(tool, ti, path, scan, pol):
     if not kind:
         return False
     old, new = before_and_after(tool, ti, path)
-    olds = {(e, norm(n)): (n, v) for (e, n), v in dep_specs(kind, old, path).items()}
+    olds = {(e, name_key(e, n)): (n, v) for (e, n), v in dep_specs(kind, old, path).items()}
     for (e, n), v in sorted(dep_specs(kind, new, path).items()):
-        prev = olds.get((e, norm(n)))
+        prev = olds.get((e, name_key(e, n)))
         if e in ("override", "source"):
             if prev is None or re.sub(r"\s+", "", prev[1]) != re.sub(r"\s+", "", v):
                 scan.pkgs.append(("override", "%s %s in %s (rewrites what a dependency resolves to)"
                                   % (e == "override" and "dependency override" or "dependency source", n,
-                                     os.path.basename(path)), v, set()))
+                                     os.path.basename(path)), v, set(), ()))
             continue
         spec = manifest_spec(e, n, v) if e not in ("mcp", "image", "maven", "nuget") else str(v)
         flags = set()
@@ -1847,14 +3618,14 @@ def scan_edit(tool, ti, path, scan, pol):
         if e == "npm" and str(v).strip() in ("*", "latest", ""):
             flags.add("mutable")
         if prev is None:
-            scan.pkgs.append((e, n, spec, flags))
+            scan.pkgs.append((e, n, spec, flags, scan.dirs))
             continue
         if re.sub(r"\s+", "", prev[1]) == re.sub(r"\s+", "", v):
             continue
         if source_of(prev[1]) != source_of(v) or source_of(v) != "registry":
-            scan.pkgs.append((e, n, spec, flags | {"changed", "source: %s -> %s" % (prev[1][:60], str(v)[:60])}))
+            scan.pkgs.append((e, n, spec, flags | {"changed", "source: %s -> %s" % (prev[1][:60], str(v)[:60])}, scan.dirs))
         else:
-            scan.pkgs.append((e, n, spec, flags | {"bump", "version: %s -> %s" % (prev[1][:40], str(v)[:40])}))
+            scan.pkgs.append((e, n, spec, flags | {"bump", "version: %s -> %s" % (prev[1][:40], str(v)[:40])}, scan.dirs))
     if kind == "json":
         try:
             os_ = (json.loads(old).get("scripts") or {}) if old.strip().startswith("{") else {}
@@ -1868,22 +3639,23 @@ def scan_edit(tool, ti, path, scan, pol):
     return True
 
 
-def judge(scan, root, pol, today, where):
+def judge(scan, root, pol, today):
     """(uncovered, covered) package labels; adds floors for lookalikes,
-    private-package confusion and unapproved lifecycle scripts."""
+    private-package confusion and unapproved lifecycle scripts. Every invocation
+    is judged: the same package can come with other flags, version or target."""
     import fnmatch
     on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}
     revoked = revoked_locally(records_local(root), today)
     allow = {norm(x) for x in pol.trusted_list("lookalike_allow")}
-    known = declared(root) | {(str(fm.get("ecosystem", "*")).lower(), k) for k, fm in on_base.items()}
+    known = declared(root) | {(str(fm.get("ecosystem", "*")).lower(), norm(k)) for k, fm in on_base.items()}
     private = [p for t in pol.texts for p in policy_list(t, "private_packages")]
     owners = pol.trusted_list("owners")
     uncovered, covered, seen = [], [], set()
-    for eco, name, spec, flags in scan.pkgs:
+    for eco, name, spec, flags, dirs in scan.pkgs:
         key = norm(name)
-        if (key, eco) in seen:
+        if (eco, name, spec, frozenset(flags), tuple(dirs)) in seen:
             continue
-        seen.add((key, eco))
+        seen.add((eco, name, spec, frozenset(flags), tuple(dirs)))
         if eco in ("bash-write", "override"):
             uncovered.append(name)
             continue
@@ -1893,8 +3665,8 @@ def judge(scan, root, pol, today, where):
                 scan.floor("ask", "lookalike package: %s is one edit away from %s (possible typosquat)" % (name, twin))
         if any(fnmatch.fnmatch(name.lower(), p.lower()) for p in private) and "registry" not in flags:
             scan.floor("ask", "dependency confusion: %s matches private_packages but no private registry is named" % name)
-        fm = on_base.get(key) if key not in revoked else None
-        problems = binding_problems(fm, eco, name, spec, flags, root, where, owners) if fm else None
+        fm = on_base.get(name_key(eco, name)) if key not in revoked else None
+        problems = binding_problems(fm, eco, name, spec, flags, root, dirs, owners) if fm else None
         if "scripts" in flags:
             lifecycle_ok = (fm and not problems and fm["_state"] in LIFECYCLE_LEVELS
                             and str(fm.get("lifecycle_scripts", "")).lower() in ("approved", "allow", "allowed", "true"))
@@ -1916,17 +3688,19 @@ def judge(scan, root, pol, today, where):
             uncovered.append("%s (record %s: %s)%s" % (name, label, "; ".join(problems), " [%s]" % note if note else ""))
             continue
         covered.append("%s → %s" % (name, label))
-    return uncovered, covered
+    return list(dict.fromkeys(uncovered)), list(dict.fromkeys(covered))
 
 
 def _rel(path, root):
-    """path relative to root with / separators; '?' when it can't be placed
-    (another drive, a Windows path on POSIX), which matches no specific paths."""
+    """path relative to root with / separators ("." for the root itself); None
+    when it is unknown or lies outside (another drive included)."""
+    if path is None or "\\" in path and os.sep == "/":
+        return None
     try:
-        r = os.path.relpath(path, root).replace("\\", "/")
+        r = os.path.relpath(os.path.realpath(path), os.path.realpath(root)).replace("\\", "/")
     except ValueError:
-        return "?"
-    return "?" if r.startswith("..") or re.match(r"^[A-Za-z]:", r) or "\\" in path and os.sep == "/" else r
+        return None
+    return None if r == ".." or r.startswith("../") else r
 
 
 def respond(decision, reason):
@@ -1945,16 +3719,37 @@ def respond(decision, reason):
 
 _OUT_LOCK = threading.Lock()
 _DONE = [False]
-_STATE = {"mandatory": False}
-MANDATORY_HINT = re.compile(r"npx|bunx|pnpx|dlx|uvx|pipx|uv\s+(tool|run|sync)|npm\s+(exec|x)\b|install|\badd\b|\bci\b|"
-                            r"\b(npm|pnpm|yarn|bun)(\s+(i|it)\b|\s*\"|\s*$)|\bpip3?\b|"
-                            r"rebuild|curl|wget|base64|eval|update-ref|symbolic-ref|set-head|refs/remotes|"
-                            r"integration-policy|\.craftsman|docs/decisions|\|\s*(ba|z|da|k)?sh\b", re.I)
+_STATE = {"mandatory": True}  # until the call has been read and looks ordinary
+MANIFEST_HINT = (r"(package|composer|\.mcp)\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^/\s]*\.(txt|in)|"
+                 r"go\.mod|\.gradle|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^/\s]*\.ya?ml")
+MANDATORY_HINT = re.compile(r"npx|powershell|pwsh|bunx|pnpx|dlx|uvx|pipx|uv\s+(tool|run|sync)|install|\badd\b|\bci\b|"
+                            r"\b(npm|pnpm|yarn|bun)\b|\bpip[\d.]*\b|\b(iex|iwr|irm|invoke-\w+)\b|encodedcommand|scriptblock|"
+                            r"\b(go|composer|bundle|poetry|pdm|cargo|gem)\s+(get|require|update|sync|run)\b|"
+                            r"rebuild|curl|wget|base64|eval|\bsource\b|<\(|update-ref|symbolic-ref|set-head|refs/remotes|"
+                            r"\bgit\b.*\b(replace|branch|remote|config|fast-import|filter-branch|send-pack|include)\b|git_config_|"
+                            r"\bfetch\b.*\s--st|:\+?remotes/|\bpush\b.*:origin|corepack|"
+                            r"\bxargs\b|\b(uv|bundle|composer|poetry)\b|\b(trust|inject|activate)\b|\bgo\b.*\s(run|get)\b|"
+                            r"\bgh\b.*\srepo\s+(fork|rename|create|new)\b|\b(pub|composer|bundle)\b|"
+                            r"integration-policy|\.craftsman|docs[/\\]+decisions|\|\s*\S*(ba|z|da|k)?sh\b|"
+                            r"(>|\b(tee|sed|perl|cp|mv|yq|jq|\w+-(content|file|item|object))\b).*(" + MANIFEST_HINT + ")", re.I)
+
+
+def looks_protected(tool, ti, cwd):
+    """The quick answer for a call the guard could not finish checking."""
+    if tool in ("Bash", "PowerShell"):
+        cmd = ti.get("command")
+        return not isinstance(cmd, str) or bool(
+            MANDATORY_HINT.search(cmd) or MANDATORY_HINT.search(re.sub(r"[\"'`\\^]", "", cmd)))
+    path = ti.get("file_path")
+    return not isinstance(path, str) or not path or protected(path) or \
+        protected(os.path.realpath(os.path.join(cwd, path)))
 
 
 def watchdog(seconds):
     """A guard that hangs has checked nothing: after `seconds`, answer deny for
-    anything that looks like a mandatory-class call and ask otherwise."""
+    anything that looks like a mandatory-class call (or was never read) and ask
+    otherwise. The hook script has its own deadline for a Python that never gets
+    this far or never lets this thread run."""
     def fire():
         respond("deny" if _STATE["mandatory"] else "ask",
                 "craftsman dependency guard timed out after %ss, so this call could not be checked; it fails "
@@ -1968,7 +3763,6 @@ def watchdog(seconds):
 
 def main():
     raw = sys.stdin.read()
-    _STATE["mandatory"] = bool(MANDATORY_HINT.search(raw))
     try:
         d = json.loads(raw)
     except Exception:
@@ -1978,24 +3772,28 @@ def main():
     if not isinstance(d, dict):
         respond("deny", "craftsman dependency guard: the hook input is not a JSON object; failing closed.")
         return
-    tool = d.get("tool_name") or ""
+    tool = d.get("tool_name")
+    if not isinstance(tool, str) or not tool:
+        respond("deny", "craftsman dependency guard: the hook input names no tool; failing closed.")
+        return
     ti = d.get("tool_input")
     cwd = d.get("cwd") or os.getcwd()
-    if tool not in ("Bash", "Edit", "Write", "MultiEdit"):
+    if tool not in ("Bash", "PowerShell", "Edit", "Write", "MultiEdit"):
         return
     if not isinstance(ti, dict) or not isinstance(cwd, str):
         respond("deny", "craftsman dependency guard: malformed tool arguments for %s; failing closed." % tool)
         return
+    _STATE["mandatory"] = looks_protected(tool, ti, cwd)
     delay = os.environ.get("CRAFTSMAN_GUARD_SELFTEST_SLEEP")
     if delay:  # test hook for the watchdog; it can only make the answer stricter
         time.sleep(min(float(delay), 30))
-    scan = Scan()
-    if tool == "Bash":
+    scan, shell = Scan(cwd), tool in ("Bash", "PowerShell")
+    if shell:
         cmd = ti.get("command")
         if not isinstance(cmd, str):
-            respond("deny", "craftsman dependency guard: Bash command is not a string; failing closed.")
+            respond("deny", "craftsman dependency guard: %s command is not a string; failing closed." % tool)
             return
-        packages_from_bash(cmd, scan)
+        packages_from_bash(cmd, scan, powershell=tool == "PowerShell")
         what, start = "command", cwd
     else:
         path = ti.get("file_path")
@@ -2004,45 +3802,52 @@ def main():
             return
         if not os.path.isabs(path) and not re.match(r"^[A-Za-z]:[\\/]", path):
             path = os.path.join(cwd, path)
-        if not (is_policy_file(path) or is_decision_record(path) or manifest_kind(path)):
-            return  # an ordinary source edit: none of the guard's business
+        if not protected(path):
+            # A link or a Windows short name (INTEGR~1.YAM) to a protected file is that file.
+            path = os.path.realpath(path)
+            if not protected(path):
+                return  # an ordinary source edit: none of the guard's business
         what, start = "edit", re.split(r"[\\/](?=[^\\/]*$)", path)[0] if re.search(r"[\\/]", path) else cwd
-    if tool == "Bash" and not (scan.pkgs or scan.floors or scan.runners or scan.project_installs):
+    if shell and not (scan.pkgs or scan.floors or scan.runners or scan.project_installs):
         return
     root = find_root(start)
     pol = Policy(root)
     mode = pol.mode
-    if tool != "Bash":
+    if not shell:
+        scan.dirs = [start]
+    if not shell:
         if not scan_edit(tool, ti, path, scan, pol):
             return
         what = "manifest edit" if manifest_kind(path) else "edit"
-        where = _rel(start, root)
-    else:
-        where = _rel(os.path.abspath(cwd), root)
-    where = "." if where in ("", ".") else where
     import datetime
     today = datetime.date.today()
-    for eco, name, spec, how in scan.runners:
-        local = False
-        if eco == "npm" and spec == name:
+    for eco, name, spec, how, dirs in scan.runners:
+        local = bool(dirs) and eco == "npm" and spec == name
+        for d in dirs if local else ():
+            mods = os.path.join(find_root(d), "node_modules") if d else ""
             if how == "bin":
-                b = os.path.join(root, "node_modules", ".bin", name)
-                local = any(os.path.isfile(b + ext) for ext in ("", ".cmd", ".ps1", ".exe"))
+                b = os.path.join(mods, ".bin", name)
+                found = any(os.path.isfile(b + ext) for ext in ("", ".cmd", ".ps1", ".exe"))
             else:
-                local = os.path.isfile(os.path.join(root, "node_modules", name, "package.json"))
+                found = os.path.isfile(os.path.join(mods, name, "package.json"))
+            local = local and bool(d) and found
         if not local:
             scan.floor("deny", "implicit package runner: %s would fetch and execute %s outside the project's "
                                "installed dependencies (only a binary already in node_modules/.bin counts as local). "
                                "Approved execution happens only in a disposable sandbox, never through npx/uvx/dlx "
-                               "or @latest" % (eco == "npm" and "npx/dlx" or "uvx/pipx/uv", spec))
-    if scan.project_installs and not pol.trusted_flag("project_install_scripts"):
+                               "or @latest" % ({"npm": "npx/dlx", "go": "go run"}.get(eco, "uvx/pipx/uv"), spec))
+    # The base branch's exception is for this repository; only the user-level one goes further.
+    unapproved = [c for c, dirs in scan.project_installs if not pol.trusted_flag(
+        "project_install_scripts", None if all(_rel(d, root) for d in dirs) else pol.user)]
+    if unapproved:
         scan.floor("deny", "lifecycle scripts: `%s` installs the project and runs its dependencies' install-time "
                            "scripts. Turn them off (npm/pnpm/yarn/bun --ignore-scripts; pip --only-binary=:all: "
-                           "without local or editable targets; uv --no-build, and --no-install-project for uv sync), "
+                           "without local or editable targets; uv --no-build, and --no-install-project for uv sync; "
+                           "composer --no-scripts --no-plugins; bundle, poetry and pipx have no such flag), "
                            "or the owner sets project_install_scripts: approved in the user-level or base-branch "
-                           "policy" % scan.project_installs[0])
-    uncovered, covered = judge(scan, root, pol, today, where) if scan.pkgs else ([], [])
-    if mode in ("ask", "deny") and any(e == "bash-write" for e, _, _, _ in scan.pkgs):
+                           "policy" % unapproved[0])
+    uncovered, covered = judge(scan, root, pol, today) if scan.pkgs else ([], [])
+    if mode in ("ask", "deny") and any(p[0] == "bash-write" for p in scan.pkgs):
         scan.floor("deny", "manifest written through Bash: the guard can't verify what the command writes, so in "
                            "%s mode it fails closed; use the Edit/Write tools" % mode)
     for sev, msg in pol.errors:

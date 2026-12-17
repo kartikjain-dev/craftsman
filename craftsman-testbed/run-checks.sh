@@ -217,6 +217,22 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# hooks/run-hook.cmd + hooks.json for the dependency guard
+# Proves: the guard blocks when it can't run (no bash, a broken or missing
+# script, a hook that can't start); cmd.exe and PowerShell cases on Windows
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if dispatch_out=$("$pybin" -B "$TESTBED/tests/test_guard_dispatch.py" 2>&1); then
+    ok "guard dispatch: fails closed when the guard can't run ($(printf '%s\n' "$dispatch_out" | grep -E '^Ran ') $(printf '%s\n' "$dispatch_out" | tail -1))"
+  else
+    printf '%s\n' "$dispatch_out" | tail -60
+    fail "guard dispatch: fails closed when the guard can't run"
+  fi
+else
+  fail "guard dispatch: no working python3/python found"
+fi
+
+# ---------------------------------------------------------------------------
 # profiles/ + scripts/profiles.py
 # Proves: shipped profiles are valid, unsafe edits are rejected, and resolving
 # a profile never adds a tool or drops a denial or approval gate
