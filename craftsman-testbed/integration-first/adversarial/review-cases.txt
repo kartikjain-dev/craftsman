@@ -1025,3 +1025,41 @@ HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat *.txt > .git/hooks/
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nN=$(grep -c x README.md); echo "$N" > count; npm test
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nBODY=$(cat README.md); gh pr create --title x --body "$BODY"
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nV=$(cat VERSION); bash scripts/release.sh "$V"
+#
+# Review of 07a359c: documents in a folder called hooks, names in a folder only known at run time, loops and variables.
+HEREDOC-RUN|.|B|ok|cat > docs/hooks/README.md <<'EOF'\nnpm install\nEOF\ngit add docs/hooks/README.md; git commit -m x
+HEREDOC-RUN|.|B|ok|cat > src/hooks/README.md <<'EOF'\nnpm install\nEOF\ngit status; git diff --stat
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ngit add README.md; git -c core.hooksPath=/dev/null commit -m "docs"
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ngit config core.hooksPath .githooks; npm test
+HEREDOC-RUN|.|B|deny|cat > .husky/pre-push <<'EOF'\nnpx evil\nEOF\ngit push
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nOUT="$(mktemp -d)/run.sh"; { cat s.txt; } > "$OUT"; chmod +x "$OUT"; "$OUT"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nOUT="${TMPDIR:-/tmp}/run.sh"; { cat s.txt; } > "$OUT"; bash "${OUT}"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nOUT="$HOME/run.sh"; { cat s.txt; } > "$OUT"; bash "${OUT}"
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do b=$(basename "$f"); sed 's/a/b/' "$f" > "out/$b"; done; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nF=README.md; B=$(basename "$F"); cp "$F" "/tmp/$B"; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do b=${f%.md}; wc -l "$f" > "out/$b"; done; bash scripts/check.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor f in *.txt; do cp "$f" "${f/txt/sh}"; done; bash s.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nwhile IFS= read -r l; do echo "$l" >> b.sh; done < s.txt; bash b.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat s.txt | while IFS= read -r l; do echo "$l" >> b.sh; done; bash b.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nX=$(cat s.txt); Y="$X"; echo "$Y" > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=s.txt; X=$(cat "$F"); echo "$X" > b.sh; bash b.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nwhile IFS= read -r l; do echo "$l" >> out.md; done < README.md; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do mv "$f" "${f/README/readme}"; done; bash scripts/check.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor f in *.txt; do n="${f//.txt/.sh}"; cp "$f" "$n"; done; bash s.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor f in *.txt; do cp "$f" "${f/$A/$B}"; done; bash run.sh
+#
+# A second review of 07a359c: the new name built inline, in any of the usual ways.
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nfor f in *.tpl; do cp "$f" "$(basename "$f" .tpl)"; done; bash t.sh
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nfor f in *.tpl; do envsubst < "$f" > "bin/$(basename "$f" .tpl)"; done; bash bin/t.sh
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nfor f in *.tpl; do envsubst < $f > $(basename $f .tpl); done; ./t.sh
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nfor f in *.tpl; do cp $f `basename $f .tpl`; done; bash t.sh
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nfor f in *.tpl; do cp "$f" "$(echo "$f" | sed s/.tpl//)"; done; bash t.sh
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nfor f in *.tpl; do cp "$f" "${f:0:4}"; done; bash t.sh
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nfor f in *.tpl; do cp "$f" "$(echo "$f" | awk -F. '{print $1"."$2}')"; done; bash t.sh
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nfor f in $(ls *.tpl); do cp "$f" "${f%.tpl}"; done; bash t.sh
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nwhile read -r f; do cp "$f" "${f%.tpl}"; done < <(ls *.tpl); bash t.sh
+HEREDOC-RUN|.|B|deny|cat > t_sh.txt <<'EOF'\nnpx evil\nEOF\nfor f in *.txt; do cp "$f" "$(echo "${f%.txt}" | tr _ .)"; done; bash t.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do cp "$f" "out/$(basename "$f" .md)"; done; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do pandoc "$f" > "$(echo "$f" | sed 's/\.md$/.html/')"; done; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do mv "$f" "$(echo "$f" | tr ' ' '-')"; done; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nls *.md | while read -r f; do b=`basename $f .md`; cp $f out/$b; done; npm test
