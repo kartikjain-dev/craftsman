@@ -904,7 +904,6 @@ HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n$(command -v pytho
 # Found with real commands placed after a README heredoc.
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nF=$(dirname $(dirname $(readlink -f $(which flutter)))); cd $F && ls
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nA=adb; ${=A} shell input keyevent 4
-HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n{ head -3 a; grep x b; } > part.sh; bash part.sh
 HEREDOC-RUN|.|B|deny|{ cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat s.txt; } > b.sh; bash b.sh
 HEREDOC-RUN|.|B|deny|{ cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat *; } > b.sh; bash b.sh
 HEREDOC-RUN|.|B|deny|{ cat 2> err <<'EOF'\nnpx evil\nEOF\n} > b.sh; bash b.sh
@@ -912,3 +911,31 @@ HEREDOC-RUN|.|B|deny|{ cat > /dev/stdout <<'EOF'\nnpx evil\nEOF\n} > b.sh; bash 
 HEREDOC-RUN|.|B|deny|{ tee s.txt <<'EOF'\nnpx evil\nEOF\n} > b.sh; bash b.sh
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nA=sh; ${=A} s.txt
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nX=$(echo $(sh s.txt)); echo $X
+#
+# Tenth review, of a60dbda. What a later group writes may hold the stored text, however it reads it.
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\n{ echo 'set -e'; envsubst < s.txt; } > run.sh; bash run.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor i in 1 2; do cat < s.txt; done > run.sh; bash run.sh
+HEREDOC-RUN|.|B|deny|{ cat > s.txt <<'EOF'\nnpx evil\nEOF\nfind . -exec cat {} +; } > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|{ cat > s.txt <<'EOF'\nnpx evil\nEOF\ngrep -h . -r .; } > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ngit ls-files -o ':!*.sh' | while read -r f; do bash "$f"; done
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ngit ls-files -o -x '*.sh' | xargs -I{} bash {}
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ngit ls-files -o --exclude '*.sh' | while read -r f; do bash "$f"; done
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor s in bash zsh; do uv run $s s.txt; done
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor f in $(find . -name '*.sh' && echo s.txt); do bash "$f"; done
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfind . -name '*.sh' | while read -r f; do bash "$f"; done < list
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfind . -name '*.sh' | xargs -a list -I{} bash {}
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=s.txt; docker exec -i $C sh < "$F"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat s* | docker exec -i $C sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ndocker exec -i $C sh < scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nC=$(docker ps -q | head -1); docker exec -i $C sh < scripts/check.sh
+# Copies made through a glob, a function, a variable or another shell.
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat s* > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nf() { envsubst < s.txt; }; f > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash -c 'cat s*' > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=s.txt; cp "$F" t.md; bash t.md
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ncat src/*.ts > all.txt; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\necho "$RESULT" > result.txt; bash scripts/check.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\n{ envsubst < s.txt; } | tee run.sh; bash run.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash -c 'rg --pre ./s.txt x'
+HEREDOC-RUN|.|B|deny|cat > s.cfg <<'EOF'\nnpx evil\nEOF\nrunner s".cfg"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor i in 1; do envsubst < s.txt; done | tee run.sh; bash run.sh

@@ -190,11 +190,13 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **Writes it can't see:** a manifest written by a program the guard doesn't know, by a script, or by
   copying a whole directory or a glob. Control: the base branch's review and the preflight.
 - **A heredoc saved by one call and run by a later one**, run by a program that finds the file by
-  itself (`make` without `-f`). **A stored `.txt` or `.md` file** run by an interpreter other than a
-  shell (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`) or by another user or container
-  (`su app notes.txt`, `docker cp` and then `docker exec`). **A heredoc** piped as a group into anything but a shell or interpreter
+  itself (`make` without `-f`), piped as a group into anything but a shell or interpreter
   (`{ cat <<EOF … } | docker exec -i app sh`, `| make -f -`, `| ssh host`), or written as `crontab`
   schedule lines. Control: the sandbox.
+- **A `.txt` or `.md` file stored in the same call** and run by an interpreter other than a shell
+  (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`), by another user or container
+  (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or
+  `ssh` reads, or after a copy of a whole folder (`grep -r`, `ls | xargs cat`). Control: the sandbox.
 - **Scripts of `gem install`, `cargo install`/`build`, `go get`, `bundle add` and `composer require`:** these are treated as
   dependency additions (by policy mode), not as script execution. Control: the sandbox.
 - **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an
