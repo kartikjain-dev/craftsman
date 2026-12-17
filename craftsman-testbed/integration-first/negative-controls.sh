@@ -247,11 +247,19 @@ py_mutant "one option list for every Node tool (4th, M3)" "SUB-FLAG" '"    commo
 # Fifth review, of 29a270f.
 py_mutant "only a plain shell counts as reading code (5th, H1)" "HEREDOC-RUN" '"if any(_kind_of(toks) == \"code-from-stdin\" and not opens(redirs)"' '"if any(toks and toks[0] in SHELLS and _kind_of(toks) == \"code-from-stdin\" and not opens(redirs)"'
 py_mutant "stored text given to a shell in a container ignored (5th, H1)" "HEREDOC-RUN" '"(used.search(text) or re.search("' '"(False and re.search("'
-py_mutant "a file that find or xargs fills in ignored (5th, H1)" "HEREDOC-RUN" '" or filled_in(c, text)) for text, c in started"' '") for text, c in started"'
+py_mutant "a file that find or xargs fills in ignored (5th, H1)" "HEREDOC-RUN" '"if any(runs_stored(c, "' '"if any(False and runs_stored(c, "'
 py_mutant "a version check counts as reading code (5th, H1)" "HEREDOC-RUN" '"    if toks[1:] in ([\"--version\"], [\"--help\"]) or ("' '"    if False and ("'
-py_mutant "git settings that name a program ignored (5th, M1)" "PROSE" '"        named = settings + ["' '"        named = ["'
+py_mutant "git settings that name a program ignored (5th, M1)" "PROSE" '"on_policy(named + settings)"' '"on_policy(named)"'
 py_mutant "a pager setting on a reading git call ignored (5th, M1)" "PROSE" '" and not on_policy(settings))"' '")"'
 py_mutant "every placeholder in npm exec -c denied (5th, M2)" "XARGS" '"into_call = any("' '"into_call = True or any("'
+
+# Sixth review, of b5b23d1.
+py_mutant "a test run counts as reading code (6th, H1)" "HEREDOC-RUN" '", \"--test\", \"-VV\")"' '")"'
+py_mutant "any word that names a shell counts (6th, H1)" "HEREDOC-RUN" '"if toks[0] in CONTAINERS or any("' '"if True or any("'
+py_mutant "a syntax check counts as running the file (6th, M1)" "HEREDOC-RUN" '"if c[0] not in SHELLS or only_checks(c):"' '"if c[0] not in SHELLS:"'
+py_mutant "the names find looks for ignored (6th, M1)" "HEREDOC-RUN" '"and (not names or any("' '"and (True or any("'
+py_mutant "a document run through a placeholder ignored (6th, M3)" "HEREDOC-RUN" '"        if any(m in c[0] for m in marks) and"' '"        if False and"'
+py_mutant "a folder named before a semicolon ignored (6th, L)" "PROSE" '"for w in [v] + re.split("' '"for w in [v] + 0 * re.split("'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"

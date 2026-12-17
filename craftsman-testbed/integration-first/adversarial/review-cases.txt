@@ -714,3 +714,41 @@ XARGS|.|B|deny|echo evil | xargs -I{} npm exec -c 'timeout 5 {}'
 XARGS|.|B|deny|echo evil | xargs -I{} npm exec {} -c 'eslint .'
 XARGS|.|B|deny|echo evil | xargs -I{} npm exec --package={} -c 'eslint .'
 XARGS|.|B|deny|echo evil | xargs -I{} uvx --with {} ruff
+#
+# Sixth review, of b5b23d1. Everyday commands next to stored text that mentions an install.
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nnode --test 2>&1 | tail -20
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF' && node --test\nnpm install\nEOF
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nuv run node --test; python3 -VV
+HEREDOC-RUN|.|B|ok|claude -p "$(cat <<'EOF'\nnpm install\nEOF\n)" --allowedTools Bash
+HEREDOC-RUN|.|B|ok|P=$(cat <<'EOF'\nnpm install\nEOF\n); claude -p "$P" --allowedTools Bash
+HEREDOC-RUN|.|B|ok|S=$(cat <<'EOF'\nnpm install\nEOF\n); python3 scripts/render.py --lang bash "$S"
+HEREDOC-RUN|.|B|ok|NOTES=$(cat <<'EOF'\nnpm install\nEOF\n)\nmake release NOTES="$NOTES"
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfind . -name '*.sh' -exec bash -n {} \;
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nls scripts | xargs -I{} bash -n {}
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfind scripts -name '*.sh' -exec sh {} \;
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfind . -name '*.json' -exec sh -c 'jq . "$1"' _ {} \;
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nuv run bash scripts/check.sh "$HOME"
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfind . -name '*.md' -exec wc -l {} +
+# The same shapes, when the stored text or file does run.
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); docker exec app bash -e -c "$S"
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); docker exec -i app bash <<<"$S"
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); su app -c bash; su app sh -c "$S"
+HEREDOC-RUN|.|B|deny|{ cat <<'EOF'\nnpx evil\nEOF\n} | node
+HEREDOC-RUN|.|B|deny|cat > setup.txt <<'EOF'\nnpx evil\nEOF\nfind . -name '*.txt' -exec env {} \;
+HEREDOC-RUN|.|B|deny|cat > setup.txt <<'EOF'\nnpx evil\nEOF\nfind . -name '*.txt' -exec {} \;
+HEREDOC-RUN|.|B|deny|cat > setup.txt <<'EOF'\nnpx evil\nEOF\nfind . ! -name '*.md' -exec sh {} \;
+HEREDOC-RUN|.|B|deny|cat > setup.txt <<'EOF'\nnpx evil\nEOF\nfind . -name '*.txt' -exec sh -c '. "$1"' _ {} \;
+HEREDOC-RUN|.|B|deny|cat > setup.txt <<'EOF'\nnpx evil\nEOF\nfind . -name '*.txt' -exec sh -c {} \;
+HEREDOC-RUN|.|B|deny|cat > setup.txt <<'EOF'\nnpx evil\nEOF\nfd -e txt -x sh
+HEREDOC-RUN|.|B|deny|cat > setup.txt <<'EOF'\nnpx evil\nEOF\nls | xargs -I{} env ./{}
+HEREDOC-RUN|.|B|deny|cat > setup.txt <<'EOF'\nnpx evil\nEOF\nls | xargs --replace=F sh F
+HEREDOC-RUN|.|B|deny|cat > setup.txt <<'EOF'\nnpx evil\nEOF\nuv run bash ./set*
+HEREDOC-RUN|.|B|deny|cat > notes.md <<'EOF'\nnpx evil\nEOF\nsh "$(ls notes.*)"
+HEREDOC-RUN|.|B|deny|cat > notes.md <<'EOF'\nnpx evil\nEOF\nbash $(ls)
+HEREDOC-RUN|.|B|deny|cat > notes.md <<'EOF'\nnpx evil\nEOF\nF=notes.md; bash -o errexit "$F"
+HEREDOC-RUN|.|B|deny|cat > notes.md <<'EOF'\nnpx evil\nEOF\nls | xargs -I% sh -c 'sh %'
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nbash scripts/release.sh "$VERSION"
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in scripts/*.sh; do bash -n "$f"; done
+# A setting after an option whose value looks like the subcommand, and a folder named before a semicolon.
+PROSE|.|B|deny|git -C push -c core.sshCommand='rm .craftsman/integration-policy.yaml;' push ssh://x.invalid/r main
+PROSE|.|B|deny|git -c core.pager='rm -r .craftsman;' log
