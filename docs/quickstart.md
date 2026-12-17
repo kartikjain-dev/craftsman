@@ -8,6 +8,8 @@ Craftsman is a Claude Code plugin that guides engineering workflows. Start in a 
 
 ## 1. Install
 
+Installing is tested on macOS only. Installing on Windows and Linux has not been tested.
+
 Check that `claude plugin --help` works. On Windows, Git for Windows provides Bash for the hooks.
 
 ~~~sh
