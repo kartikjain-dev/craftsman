@@ -227,7 +227,7 @@ py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '"
 # Third review, of 1b781f5.
 py_mutant "a program reading <(...) not judged (3rd, H1)" "HEREDOC-RUN" '"\"/dev/fd/63\" in toks + [t for _, t in redirs]"' '"False"'
 py_mutant "file names compared as raw text (3rd, M2)" "HEREDOC-RUN" '"        words = [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]] + [text for text, _, _ in p]"' '"        words = [text for text, _, _ in p]"'
-py_mutant "copies not followed (3rd, M3)" "HEREDOC-RUN" '"    while seen != len(files):"' '"    while False:"'
+py_mutant "copies not followed (3rd, M3)" "HEREDOC-RUN" '"    while True:  # copies"' '"    while False:  # copies"'
 py_mutant "a document read by any command judged (3rd, M3)" "HEREDOC-RUN" '"for b in bases - docs):\n            return True"' '"for b in bases):\n            return True"'
 py_mutant "an option's dash taken for a recipe mark (3rd, M1)" "HEREDOC-RUN" '"out.append(line if goes_on else re.sub("' '"out.append(re.sub("'
 py_mutant "npm given directory options it lacks (3rd, H2)" "SUB-FLAG" '"{t: (\"--prefix\", \"-C\") for t in NODE_TOOLS}"' '"{t: (\"--prefix\", \"-C\", \"--dir\", \"--cwd\") for t in NODE_TOOLS}"'
@@ -272,11 +272,11 @@ py_mutant "shell code given to su, trap or npm exec ignored (7th)" "HEREDOC-RUN"
 
 # Eighth review, of 203a962.
 py_mutant "a tool list of an assistant taken for a shell (8th, H1)" "HEREDOC-RUN" '"if toks[0] in ASSISTANTS and not {\"mcp\", \"sandbox\"} & set(toks):"' '"if False:"'
-py_mutant "a variable in the stored file name not filled in (8th, H2)" "HEREDOC-RUN" '"stored = {name_shape(w) for b in bases for w in spellings(said, b)}"' '"stored = {tuple([b.lower()]) for b in bases}"'
+py_mutant "a variable in the stored file name not filled in (8th, H2)" "HEREDOC-RUN" '"in known) else known"' '"in known) else [f]"'
 py_mutant "a default given to a variable ignored (8th, M1)" "HEREDOC-RUN" '"r\"\\$\\{%s:?=|\\b(?:read|"' '"r\"\\$\\{%s:::|\\b(?:read|"'
 py_mutant "a copy of the variable that holds the text ignored (8th, M2)" "HEREDOC-RUN" '"        names |= {name for name, uses in sets if uses & names}"' '"        pass"'
 py_mutant "the names a find looks for applied to every word (8th, M2)" "HEREDOC-RUN" '"not names or not limited or any(may_meet("' '"not names or any(may_meet("'
-py_mutant "braces not read as a list of names (8th)" "HEREDOC-RUN" '"\\{[^{}]*(?:,|\\.\\.)[^{}]*\\}|"' '""'
+py_mutant "braces not read as a list of names (8th)" "HEREDOC-RUN" '"    if not m or depth > 3:"' '"    if True:"'
 
 # Ninth review, of 1d631fc.
 py_mutant "a command held in a variable not written out (9th, H1)" "HEREDOC-RUN" '"    everything = filled_pipes(everything, said)"' '"    pass"'
@@ -290,13 +290,15 @@ py_mutant "an assignment read as a command (9th)" "HEREDOC-RUN" '"        if onl
 
 # Tenth review, of a60dbda.
 py_mutant "what a group or loop writes to a file ignored (10th, H1)" "HEREDOC-RUN" '"        if any(not toks or toks[0] in groups for _, toks, _ in p):"' '"        if False:"'
-py_mutant "files that git leaves out taken for those it lists (10th, M2)" "HEREDOC-RUN" '"if toks[:2] == [\"git\", \"ls-files\"] and any("' '"if False and any("'
+py_mutant "files that git leaves out taken for those it lists (10th, M2)" "HEREDOC-RUN" '"if not w.startswith((\"-\", \":\"))"' '"if not w.startswith(\"-\")"'
 py_mutant "the name of a container taken for what its shell reads (10th, M3)" "HEREDOC-RUN" '"for w in (t if t is not toks else [])"' '"for w in (t if True else [])"'
 py_mutant "a shell among several values of a variable ignored (10th, L)" "HEREDOC-RUN" '"                shells = [w for w in one if"' '"                shells = [w for w in [] if"'
 py_mutant "a loop fed from a file taken to read the pipe (10th)" "HEREDOC-RUN" '"if loop and not read_again else []"' '"if loop else []"'
-py_mutant "a copy made through a glob or a variable not followed (10th)" "HEREDOC-RUN" '" or any(may_meet(x, b) for x in shapes for b in shaped):"' '":"'
+py_mutant "a copy made through a glob or a variable not followed (10th)" "HEREDOC-RUN" '"unsure or any(may_meet(x, b) for x in shapes for b in shaped)"' '"unsure"'
 py_mutant "what a function writes to a file ignored (10th)" "HEREDOC-RUN" '"    groups |= {p[0][1][0] for"' '"    _ = {p[0][1][0] for"'
 py_mutant "a copy made in bash -c not followed (10th)" "HEREDOC-RUN" '"if toks and toks[0] in SHELLS and shell_code(toks)[0] == \"code\""' '"if False"'
+py_mutant "a name in an earlier command not held against a later group (11th)" "HEREDOC-RUN" '"moves.append((list(before), set(shown), unsure, targets))"' '"pass"'
+py_mutant "a possible copy not judged when it is run (11th)" "HEREDOC-RUN" '"    loose = {base(f) for f in loose} - bases - {\"\"}"' '"    loose = set()"'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"

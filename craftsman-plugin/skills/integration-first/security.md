@@ -196,7 +196,8 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **A `.txt` or `.md` file stored in the same call** and run by an interpreter other than a shell
   (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`), by another user or container
   (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or
-  `ssh` reads, or after a copy of a whole folder (`grep -r`, `ls | xargs cat`). Control: the sandbox.
+  `ssh` reads, or after a copy of a whole folder (`grep -r`, `ls | xargs cat`)
+  or one made by a program or function the hook does not follow (`rsync`, `find -exec cp`). Control: the sandbox.
 - **Scripts of `gem install`, `cargo install`/`build`, `go get`, `bundle add` and `composer require`:** these are treated as
   dependency additions (by policy mode), not as script execution. Control: the sandbox.
 - **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an

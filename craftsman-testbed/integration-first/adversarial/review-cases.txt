@@ -853,7 +853,7 @@ HEREDOC-RUN|.|B|deny|mkdir scripts.d; cat > scripts.d/s.txt <<'EOF'\nnpx evil\nE
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=s.txt; docker exec -i app sh < "$F"
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash -c 'cp s.txt t.txt; bash t.txt'
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nclaude mcp add x -- bash s.txt
-HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash ./{a,s.txt}
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash ./{s.txt,a}
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nnix develop --command bash s.txt
 HEREDOC-RUN|.|B|deny|{ cat <<'EOF'\nnpx evil\nEOF\n} | command sh
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nif command -v node >/dev/null 2>&1; then npm test; fi
@@ -939,3 +939,37 @@ HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\n{ envsubst < s.txt; } |
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash -c 'rg --pre ./s.txt x'
 HEREDOC-RUN|.|B|deny|cat > s.cfg <<'EOF'\nnpx evil\nEOF\nrunner s".cfg"
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor i in 1; do envsubst < s.txt; done | tee run.sh; bash run.sh
+#
+# Eleventh review, of 33345cc. A file that only might hold the text counts when something runs it.
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nF=README.md; sed 's/a/b/' "$F" > "$F.tmp" && mv "$F.tmp" "$F"; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nF=README.md; sed -i '' 's/a/b/' "$F"; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nF=README.md; wc -l "$F" | tee n; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ngrep -rn foo src/* > hits; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nmarkdownlint *.md > /tmp/lint; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nls docs/* > /tmp/files; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n(cd web && npm test) > /tmp/web-test 2>&1; tail /tmp/web-test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n(cd web && npm test) 2>&1 | tee /tmp/web | tail -5
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nLOG=out.log; { npm test; npm run lint; } > "$LOG" 2>&1; tail "$LOG"
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in tests/*.sh; do bash "$f"; done > results 2>&1; cat results
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n{ echo dist; echo node_modules; } >> .gitignore; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n{ echo "a=1"; } >> "$GITHUB_OUTPUT"; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n{ echo '#!/bin/sh'; echo 'npm test'; } > run.sh; bash run.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n{ head -3 a; grep x b; } > part.sh; bash part.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nf() { npm test; }; f > /tmp/out; tail /tmp/out
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ngit ls-files '*.sh' ':!vendor' | while read -r f; do bash "$f"; done
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ngit ls-files -o --exclude-standard '*.sh' | while read -r f; do bash "$f"; done
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nmv s.{txt,sh}; bash s.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncp {s,b}.txt; bash b.txt
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncp s.txt{,.sh}; bash s.txt.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\n{ cat s*; } > run; ./run
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\n{ cat s*; } > "$OUT"; bash "$OUT"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat s* > a.md; cat a* > b.md; bash b.md
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncp s.txt Makefile; make
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nls -I '*.sh' | while read -r f; do bash "$f"; done
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfind . -name '*.sh' | xargs -ra list -I{} bash {}
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ndocker exec -i $C sh < <(cat s.txt)
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat * > b.sh; bash b.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n{ echo '#!/bin/sh'; echo "$STEPS"; } > run.sh; bash run.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash -c 'cp s* b.sh'; bash b.sh
+HEREDOC-RUN|.|B|ok|F=README.md\ncat > "$F" <<'EOF'\nnpm install\nEOF\nnpm test
+HEREDOC-RUN|.|B|deny|F=s.txt\ncat > "$F" <<'EOF'\nnpx evil\nEOF\nbash s.txt
