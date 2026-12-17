@@ -67,7 +67,7 @@ dependency-guard hook are the two things standing in the way there.
 
 ## Negative controls
 
-`negative-controls.sh` (run from `run-checks.sh` in CI, or with `CRAFTSMAN_NEGATIVE_CONTROLS=1`) runs `check-hooks.sh` against deliberately broken
+`negative-controls.sh` (run from `run-checks.sh`) runs `check-hooks.sh` against deliberately broken
 copies of the guard and fails unless each one makes the checks for **its own boundary** fail: the
 original eight (no-op, boundaries removed, self-approval via the working tree, mode ignored, no
 version binding, fail-open without Python, empty preflight, permissive L1 validator) and one per
