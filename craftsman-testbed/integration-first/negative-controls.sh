@@ -171,12 +171,12 @@ py_mutant "object ids not verified (Codex 3)" "GIT-OBJECTS" '").hexdigest() == o
 py_mutant "git environment trusted (Codex 3)" "GIT-OBJECTS" '" if k.upper() not in GIT_REDIRECTS"' '""'
 py_mutant "packages judged once per name (Codex 4)" "PER-CALL" \
   '"if (eco, name, spec, frozenset(flags), tuple(dirs)) in seen:"' '"if any(x[:2] == (eco, name) for x in seen):"'
-py_mutant "directory flags ignored (Codex 5)" "TARGET" '"    if named:\n        return [resolve"' '"    if False:\n        return [resolve"'
+py_mutant "directory flags ignored (Codex 5)" "TARGET" '"    if named:\n        found = list("' '"    if False:\n        found = list("'
 py_mutant "global and workspace installs bound to the cwd (Codex 5)" "TARGET" '"flag_is(flag, ELSEWHERE_FLAGS) or re.match("' '"False and re.match("'
 py_mutant "a setting changed earlier in the command ignored (Codex 5)" "TARGET" '"any(sets_target(toks, assigns) for"' '"any(False for"'
 py_mutant "cd ignored (Codex 5)" "TARGET" '"            if toks and (toks[0] in CD_CMDS or"' '"            if False and (toks[0] in CD_CMDS or"'
 py_mutant "a cd that may have failed is trusted (Codex 5)" "TARGET" '"here = here if after else possible"' '"here = here"'
-py_mutant "directories past the limit forgotten" "TARGET" '"<= MAX_DIRS else [None])"' '"<= MAX_DIRS else [])"'
+py_mutant "directories past the limit forgotten" "TARGET" '"<= MAX_DIRS else [None][None in possible:])"' '"<= MAX_DIRS else [])"'
 py_mutant "a cd outlives its subshell (Codex 5)" "TARGET" '"joined = is_and and not closed"' '"joined = is_and"'
 py_mutant "loops read as one pass (Codex 5)" "TARGET" '"any(LOOP_FIRST.match(text) for text, _ in words)"' '"False"'
 py_mutant "the project above the cwd not looked up (Codex 5)" "TARGET" '"while here and tool in PROJECT_FILES:"' '"while False:"'
@@ -319,6 +319,11 @@ py_mutant "a hook copied by the name of its folder ignored (15th, H1)" "HEREDOC-
 py_mutant "a command that only supplies the folder held against the name (15th, H2)" "HEREDOC-RUN" '" else \"x\", how)"' '" else m.group(0), how)"'
 py_mutant "a name computed in a hooks folder taken for any hook (16th, H1)" "HEREDOC-RUN" '" - named - literal for f in into)"' '" for f in into)"'
 py_mutant "a hook put there from inside the hooks folder ignored (16th, H2)" "HEREDOC-RUN" '"COPIES | {\"cd\", \"pushd\", "' '"COPIES | {"'
+py_mutant "a runner judged by every folder it might be in (17th, H3 and H4)" "TARGET-RUNNER" '"dirs = target_dirs(toks, assigns, scan.course, runner=True)"' '"dirs = target_dirs(toks, assigns, scan.dirs, runner=True)"'
+py_mutant "a cd outlives its subshell for a runner (17th)" "TARGET-RUNNER" '"closed, group = True, group[:-1]"' '"closed = True"'
+py_mutant "a runner after a cd taken to be in the project (17th)" "TARGET-RUNNER" '"scan.course = scan.start if course == [None] else course"' '"scan.course = scan.start"'
+py_mutant "a name only a variable holds taken for a hook (17th, H1)" "HEREDOC-RUN" '"any(a_hook(s) for s in stored if any(s))"' '"any(map(a_hook, stored))"'
+py_mutant "a hooks folder written with a trailing dot ignored (17th, H2)" "HEREDOC-RUN" '"|\\.husky)(?:[\\\\/]+\\.?)*$\")"' '"|\\.husky)[\\\\/]*$\")"'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"

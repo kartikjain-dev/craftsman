@@ -220,8 +220,9 @@ NEVER_RUN = HEREDOC_SINKS | FILTERS | {"mkdir", "touch", "chmod", "chown", "cd",
 SCRIPT_EXT = {"", ".sh", ".bash", ".zsh", ".ksh", ".dash", ".fish", ".command", ".mk", ".bats", ".ps1", ".cmd", ".bat", ".envrc"}
 GIT_HOOKS = """applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit
     pre-rebase post-checkout post-merge pre-push pre-receive post-receive post-update push-to-checkout reference-transaction
-    pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman post-index-change""".split()
-HOOKS_DIR = re.compile(r"(^|[\\/=])([\w.-]*hooks|\.husky)[\\/]*$")
+    pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman post-index-change update proc-receive
+    p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit""".split()
+HOOKS_DIR = re.compile(r"(^|[\\/=])([\w.-]*hooks|\.husky)(?:[\\/]+\.?)*$")
 CODE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua"}  # run by an interpreter of their own
 # Files that are read, not run, unless a command below or a shell gets them.
 DOC_EXT = {".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc", ".html", ".css", ".csv", ".log", ".svg"}
@@ -413,17 +414,20 @@ def shell_parts(cmd, powershell=False, state=None):
     dropped and redirects are marked. state["open"] is set when a quote never
     closes, so the text can't be trusted to mean what was parsed; state["and"]
     says per pipeline whether it runs only after the one before it succeeded,
-    in the same shell."""
+    in the same shell; state["subshell"] names the ( ) groups it stands in."""
     pipelines, pipe, cur, nested = [], [], [], []
     i, n, q = 0, len(cmd), None
     ands, joined, closed, piped = [], False, False, False
+    groups, group, standing, opened = [], (), (), 0
 
     def last():
         return cur[-1][-1:] if cur else ""
 
     def flush_cmd():
+        nonlocal standing
         text = "".join(cur).strip()
         if text or nested:
+            standing = standing if pipe else group
             pipe.append((text, list(nested)))
         del cur[:], nested[:]
 
@@ -434,6 +438,7 @@ def shell_parts(cmd, powershell=False, state=None):
         if pipe:
             pipelines.append(list(pipe))
             ands.append(joined)
+            groups.append(standing)
             joined = is_and and not closed  # a subshell's cd ends with it
         closed = False
         del pipe[:]
@@ -519,11 +524,13 @@ def shell_parts(cmd, powershell=False, state=None):
         if c == "(":  # a subshell keeps its pipeline; after a word it starts a new command
             if "".join(cur).strip():
                 flush_pipe()
+            opened += 1
+            group += (opened,)
             i += 1
             continue
         if c == ")":
             flush_cmd()
-            closed = True
+            closed, group = True, group[:-1]
             i += 1
             continue
         if c in ";\n" or powershell and c in "{}":
@@ -534,7 +541,7 @@ def shell_parts(cmd, powershell=False, state=None):
         i += 1
     flush_pipe()
     if state is not None:
-        state["open"], state["and"] = q is not None, ands
+        state["open"], state["and"], state["subshell"] = q is not None, ands, groups
     return pipelines
 
 
@@ -772,7 +779,8 @@ def target_dirs(toks, assigns, dirs, runner=False, project=True):
             if not (flag.startswith(("-p", "--p")) and re.match(r"^(python)?\d+(\.\d+)*$", val)):  # a version, not a place
                 return [None]
     if named:
-        return [resolve_dir(d, v) for d in dirs for v in named]
+        found = list(dict.fromkeys(resolve_dir(d, v) for d in dirs for v in dict.fromkeys(named)))
+        return found if len(found) <= MAX_DIRS else [None]
     return [project_dir(d, tool) for d in dirs] if project else dirs
 
 
@@ -976,6 +984,7 @@ class Scan:
 
     def __init__(self, cwd=None):
         self.dirs = [os.path.realpath(cwd or os.getcwd())]  # where the command being read may run; None: unknown
+        self.start = self.course = self.dirs  # where it runs when every cd works
         self.pkgs = []     # (eco, name, spec, flags, dirs), one per invocation
         self.floors = []   # (decision "ask"|"deny", message)
         self.runners = []  # (eco, name, spec, how, dirs) how: "bin" | "pkg"
@@ -1836,7 +1845,7 @@ def may_run(head, everything):
     hooks = hooks or any(HOOKS_DIR.search(w) for _, toks, _ in commands if toks and toks[0] in COPIES | {"cd", "pushd", "ln", "install", "rsync"}
                          for t in toks[1:] for w in spellings(said, t))
     into = [f for f in targets if HOOKS_DIR.search(re.split(r"[^\\/]*$", f)[0]) and a_hook(name_shape(f))]
-    hooks = (hooks or bool(into)) and any(map(a_hook, stored)) or any(base(f) in (loose | bases) - named - literal for f in into)
+    hooks = (hooks or bool(into)) and any(a_hook(s) for s in stored if any(s)) or any(base(f) in (loose | bases) - named - literal for f in into)
     for p in everything:
         risky = [(text, toks) for text, toks, _ in p if toks and toks[0] not in COPIES and
                  (toks[0] not in NEVER_RUN or hooks and toks[0] == "git")]
@@ -1920,6 +1929,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     state, fetched = {}, False
     pipes = [[(text, nested) + simple(text) for text, nested in pipe] for pipe in shell_parts(cmd, powershell, state)]
     entry_dirs = possible = here = scan.dirs
+    entry_course, courses = scan.course, {(): scan.course}
     words = [(text, toks) for parsed in pipes for text, _, toks, _, _ in parsed if toks]
     if any(toks[0] in CD_CMDS for _, toks in words) and (
             "CDPATH" in cmd or FUNCTION.search(cmd) or any(LOOP_FIRST.match(text) for text, _ in words)) or \
@@ -1935,8 +1945,11 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                          for parsed in pipes for _, _, toks, assigns, _ in parsed):
         scan.floor("ask", "approval-source change: GIT_CONFIG_* variables can point origin, and so every owner "
                           "approval, somewhere else")
-    for parsed, after in zip(pipes, state["and"]):
+    for parsed, after, group in zip(pipes, state["and"], state["subshell"]):
         kinds = []
+        # A package runner is judged where the cds lead when each works; a subshell's end with it.
+        course = next(courses[group[:n]] for n in range(len(group), -1, -1) if group[:n] in courses)
+        scan.course = scan.start if course == [None] else course
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
         scan.dirs = here = here if after else possible
         read_only_pipe = all(not toks or toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or validates(toks)
@@ -1966,10 +1979,14 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
                 new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
                 # Every cd may or may not have happened, so the list can double each time. Past the limit: can't be followed.
-                possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None])
+                possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None][None in possible:])
+                if len(parsed) == 1:
+                    full = any(os.path.isabs(os.path.expanduser(t)) for t in toks[1:])  # settles the place wherever it was
+                    courses[group] = [moves_to(toks, assigns, scan.start[0] if full else d, powershell)
+                                      if toks[0] in CD_CMDS else None for d in course]
                 here = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
         fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
-    scan.dirs, scan.reading = entry_dirs, outer_reading
+    scan.dirs, scan.course, scan.reading = entry_dirs, entry_course, outer_reading
     if state["open"] and depth == 0:
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
     return scan
@@ -2022,17 +2039,18 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     if re.match(r"git-[a-z]", toks[0]):  # .../git-core/git-update-ref
         toks = ["git", toks[0][4:]] + toks[1:]
     here, scan.dirs = scan.dirs, moved_by(assigns, scan.dirs)
+    course, scan.course = scan.course, moved_by(assigns, scan.course)
     passed_on = [a for a in assigns if not a.startswith("--chdir=")]
 
-    def inside(words, dirs):
+    def inside(words, dirs, course):
         """Judge a command that this one runs in `dirs`, with this one's environment."""
         inner, env = strip_prefix(words)
-        key = (tuple(inner), tuple(passed_on + env), tuple(dirs))
+        key = (tuple(inner), tuple(passed_on + env), tuple(dirs), tuple(course))
         if inner and key not in scan.judged:
             scan.judged.add(key)
-            outer, scan.dirs = scan.dirs, dirs
+            outer, scan.dirs, scan.course = (scan.dirs, scan.course), dirs, course
             classify(inner, passed_on + env, scan, depth + 1)
-            scan.dirs = outer
+            scan.dirs, scan.course = outer
 
     # Nested shells: look inside `bash -c "..."`, `eval "..."` and `npm exec -c "..."`,
     # then judge the outer command's own arguments and redirects.
@@ -2059,15 +2077,15 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     elif toks[0] in ("find", "fd", "gfind"):  # find ... -exec CMD {} ;
         for i, t in enumerate(toks):
             if t in FIND_EXEC and toks[i + 1:]:
-                inside(toks[i + 1:], [None] if t in ("-execdir", "-okdir") else scan.dirs)
+                inside(toks[i + 1:], [None] if t in ("-execdir", "-okdir") else scan.dirs, scan.course)
     for words in wrapped_commands(toks):
-        moved = target_dirs(toks[:max(1, len(toks) - len(words))], [], scan.dirs, project=False)
-        inside(words, moved)
+        moved, led = (target_dirs(toks[:max(1, len(toks) - len(words))], [], d, project=False) for d in (scan.dirs, scan.course))
+        inside(words, moved, led)
         if words and re.search(r"\s", words[0]):  # pnpm exec -c 'npm ci'
-            outer, scan.dirs = scan.dirs, moved
+            outer, scan.dirs, scan.course = (scan.dirs, scan.course), moved, led
             packages_from_bash(words[0], scan, depth + 1)
-            scan.dirs = outer
-    scan.dirs = here
+            scan.dirs, scan.course = outer
+    scan.dirs, scan.course = here, course
     sub = check_git(toks, scan, assigns, depth) if toks[0] == "git" else ""
     if toks[0] == "gh":
         check_gh(toks, scan, assigns)
@@ -2236,7 +2254,7 @@ def parse_runner(toks, runner, scan, depth, assigns):
             scan.runners.append((eco, "", "whatever xargs passes to `%s`" % " ".join(prefix), "pkg", [None]))
         elif given:  # what follows the command can't choose another directory
             assigns = [a for a in assigns if a != "--xargs"]
-    dirs = target_dirs(toks, assigns, scan.dirs, runner=True)
+    dirs = target_dirs(toks, assigns, scan.course, runner=True)
     if prefix == ["uv", "run"] and any(re.match(r"^https?://", t, re.I) for t in given):
         scan.floor("deny", "remote or decoded execution: `uv run` downloads and runs a script from a URL")
     if eco == "go":
@@ -2715,6 +2733,7 @@ def name_key(eco, name):
     return name.replace("_", "-") if eco == "cargo" else name
 
 
+@functools.lru_cache(maxsize=None)
 def find_root(start):
     """git toplevel of the nearest existing directory, else the nearest ancestor
     holding .craftsman/ or docs/decisions/, else that directory."""
