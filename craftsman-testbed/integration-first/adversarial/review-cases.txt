@@ -787,7 +787,7 @@ HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nls *.txt | xargs -I{} s
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfd -e txt --exec sh
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfd -e txt -x sh {.}.txt
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat s.txt | docker exec -i app sh
-HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nall:\n\tnpx evil\nEOF\n); make -f - <<<"$S"
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nall:\n	npx evil\nEOF\n); make -f - <<<"$S"
 HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); wsl bash <<<"$S"
 # Everyday commands next to a document that mentions an install.
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nsource "$HOME/.cargo/env" && cargo test
