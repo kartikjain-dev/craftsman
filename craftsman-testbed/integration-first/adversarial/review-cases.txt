@@ -1063,3 +1063,25 @@ HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do 
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do pandoc "$f" > "$(echo "$f" | sed 's/\.md$/.html/')"; done; bash scripts/check.sh
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do mv "$f" "$(echo "$f" | tr ' ' '-')"; done; bash scripts/check.sh
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nls *.md | while read -r f; do b=`basename $f .md`; cp $f out/$b; done; npm test
+#
+# Review of 4504b5b: hooks copied by folder name, and commands in a target that only supply the folder.
+HEREDOC-RUN|.|B|deny|cat > scripts/pre-commit <<'EOF'\nnpx evil\nEOF\ncp scripts/pre-commit .git/hooks/; git commit -m x
+HEREDOC-RUN|.|B|deny|cat > scripts/pre-commit <<'EOF'\nnpx evil\nEOF\nln -s ../../scripts/pre-commit .git/hooks; git commit -m x
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor h in pre-{commit,push}; do cat s.txt > ".git/hooks/$h"; done; git push
+HEREDOC-RUN|.|B|deny|cat > ".git/hooks/$HOOK" <<'EOF'\nnpx evil\nEOF\ngit commit -m x
+HEREDOC-RUN|.|B|deny|cat > "$(git rev-parse --git-path hooks)/pre-commit" <<'EOF'\nnpx evil\nEOF\ngit commit -m x
+HEREDOC-RUN|.|B|ok|cat > docs/setup.md <<'EOF'\nnpm install\nEOF\nROOT=$(git rev-parse --show-toplevel); for f in docs/*.md; do cp "$f" "$ROOT/site/$f"; done; npm run build
+HEREDOC-RUN|.|B|ok|cat > docs/setup.md <<'EOF'\nnpm install\nEOF\nfor f in docs/*.md; do cp "$f" "$(git rev-parse --show-toplevel)/site/$f"; done; npm run build
+HEREDOC-RUN|.|B|ok|cat > docs/setup.md <<'EOF'\nnpm install\nEOF\nROOT="$(cd "$(dirname "$0")" && pwd)"; for f in docs/*.md; do cp "$f" "$ROOT/site/$f"; done; npm run build
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nD=$(git rev-parse --show-toplevel); for f in *.md; do pandoc "$f" > "$D/out/${f%.md}.html"; done; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nF=README.md; V=$(git rev-parse --short HEAD); cp "$F" "/tmp/$V-$F"; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nF=README.md; V=$(node -p 1); sed "s/@V@/$V/" "$F" > "$F.$V" && mv "$F.$V" "$F"; npm test
+HEREDOC-RUN|.|B|ok|cat > docs/setup.md <<'EOF'\nnpm install\nEOF\nfor f in docs/*.md README.md; do o=$(echo "$f" | sed 's/^docs/out/'); cp "$f" "$o"; done; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > docs/setup.md <<'EOF'\nnpm install\nEOF\nfor f in docs/*.md; do o=$(echo "$f" | sed 's|^docs/|site/|'); cp "$f" "$o"; done; bash scripts/check.sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in *.md; do pandoc "$f" > "${f/%.md/.html}"; done; bash scripts/check.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor f in *.txt; do cp "$f" "${f/%.txt/.sh}"; done; bash s.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor f in *.txt; do n=$(basename "$f"); m="${n%.txt}"; o="$m.sh"; cp "$f" "$o"; done; bash s.sh
+HEREDOC-RUN|.|B|deny|cat > t.sh.tpl <<'EOF'\nnpx evil\nEOF\nROOT=$(git rev-parse --show-toplevel); for f in *.tpl; do cp "$f" "$ROOT/bin/$(basename "$f" .tpl)"; done; bash bin/t.sh
+HEREDOC-RUN|.|B|deny|cat > scripts/pre-commit <<'EOF'\nnpx evil\nEOF\ncp -r scripts/. .git/hooks/; git commit -m x
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ncp scripts/pre-commit .git/hooks/; git add README.md; git commit -m x
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nV=$(node -p 1); for f in *.md; do cp "$f" "$f.$V"; done; bash scripts/check.sh
