@@ -28,8 +28,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   and the shell syntax (quotes, escapes, chains, `$(…)`, `<(…)`, `bash -c`, `eval`, Windows paths)
   before classifying.
   - **Enforced for the patterns it recognises, in every mode (`warn` and `off` included):** it
-    denies implicit package runners (every package a runner selects; only a binary already in
-    `node_modules/.bin` counts as local), named or unnamed installs that would run lifecycle or
+    denies implicit package runners (every package a runner selects, `go run module@version` and
+    `uv run <URL>` included; only a binary already in `node_modules/.bin` counts as local), named or unnamed installs that would run lifecycle or
     build scripts (`npm ci`, `pip install -r`, `uv sync` … unless a real flag turns scripts off),
     remote or decoded code piped to an interpreter, policy downgrades (deleting the file or its
     `mode` included), Bash commands that may write the policy, remote-tracking ref rewrites and
@@ -125,6 +125,30 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- The dependency guard no longer lets protected calls through when it can't run or doesn't
+  recognise the spelling. It now covers the PowerShell tool, blocks when the hook can't start, fails
+  or times out (`onFailure: "block"`, Claude Code 2.1.295 or later), and `run-hook.cmd` blocks
+  guarded calls when no bash is found, where it used to exit 0. **On Windows without Git Bash this
+  blocks every Bash, PowerShell, Edit and Write call.** It also catches installs and runners written as
+  `npm -g install`, `npm isntall`, `npm create`, `pip --quiet install`, `python -I -m pip`,
+  `bash -lc`, `timeout … npx`, `find -exec`, `cmd /c` and `powershell -Command`, flags that turn
+  install scripts back on, Windows spellings of protected paths, links to them, and deleting the
+  remote-tracking base branch.
+- Findings of the 2026-12-16 independent review of the guard. Malformed input and manifest writes are
+  denied in every mode when the guard can't run, and the hook script enforces its own 15 s deadline.
+  Approvals are read from the base commit's verified objects (replace refs, `GIT_*` variables and
+  forged alternates are ignored), each install in a command is judged on its own, and an approval
+  counts only for the directory the install writes to. The command line beats
+  `npm_config_ignore_scripts`. `yarn --version` and reading a symbolic ref are no longer denied.
+- Findings of a second independent review of the guard. Commands after a heredoc with a composite
+  delimiter (`<<E"O"F`) are judged again. The ref approvals are read from is protected against short
+  and wildcard refspecs, `fetch --stdin`, `fast-import`, aliases, and remotes redefined through
+  `git config`, `-c`, `--config-env` or `GIT_CONFIG_*`. An approval covers one source: **a record for a
+  package from a private registry now needs that registry's URL in `source`, and naming another or a
+  second one voids it.** Approvals no longer follow an install elsewhere through `--ws`, `--g`, pip's
+  target options or PowerShell environment variables. pnpm `--config.*` and a cleared environment
+  turn scripts back on. Installs behind `uv run`, `poetry run`, `pnpm exec`, `corepack` and similar
+  wrappers are judged. Reading `remote.origin.*` with `git config` no longer asks.
 - The prompt router lost the feature nudge whenever an earlier shape matched first ("implement X
   with tests" got only the testing nudge). The discovery line now rides along with any match on a
   build, add or integrate request.

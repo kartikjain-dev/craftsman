@@ -177,7 +177,7 @@ ecosystem: npm               # npm | pypi | cargo | go | gem | pub | composer | 
 paths: ["**"]                # where in the tree the approval applies (globs from the repo root)
 versions: ">=5,<6"           # installs and manifests must pin an exact version inside it
 integrity: ["pkg@5.1.2 sha512-…"]  # the digest approved per exact version (from preflight / the lockfile)
-source: ""                   # only for a non-registry source: the exact git/URL/path spec approved
+source: ""                   # only when not the default registry: the exact git/URL/path spec, or registry URL
 preflight: passed 2026-12-11 # set by the owner after `dependency_guard.py preflight` passed
 lifecycle_scripts: blocked   # "approved" only by explicit owner exception, implementation/adoption level
 approved_by: owner           # a person, never an agent (one of the policy's owners: when listed)

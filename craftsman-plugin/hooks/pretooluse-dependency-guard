@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook (Bash and Edit|Write|MultiEdit matchers) — the enforceable part
+# PreToolUse hook (Bash|PowerShell and Edit|Write|MultiEdit matchers) — the enforceable part
 # of craftsman:integration-first. scripts/dependency_guard.py does the work: it
 # parses the hook JSON and the shell syntax itself, so there is no raw-text
 # prefilter to slip past with quotes, escapes or Windows paths. Installs and
@@ -9,22 +9,114 @@
 # downgrade, self-approval, approval-ref tampering, guard failure) fail closed in
 # every mode.
 #
-# Guard failure: a helper that crashes, is killed, exits non-zero or prints
-# anything but hook JSON denies a call that looks mandatory-class and asks for
-# everything else; it never answers with silence. Without any working python, or
-# without the helper, a call that looks like a protected action is denied and
-# the rest pass with a stderr note (nothing can be parsed without python).
+# Guard failure: a helper that crashes, is killed, stalls, exits non-zero or
+# prints anything but hook JSON denies malformed input and a call that looks
+# mandatory-class, and asks for everything else; it never answers with silence.
+# Without any working python, or without the helper, the same calls are denied
+# and the rest pass with a stderr note (nothing can be parsed without python).
 
 set -uo pipefail
 
 input="$(cat)"
 helper="$(cd "$(dirname "$0")/../scripts" 2>/dev/null && pwd)/dependency_guard.py"
 
-MANDATORY_RE='(npm|pnpm|yarn|bun)[[:space:]]+(install|i|add|ci|it|rebuild|exec|x)([[:space:]]|"|$)|(pip3?|uv|poetry|pipx|pipenv|pdm|cargo|gem|composer|brew|bundle)[[:space:]]+(install|add|require|sync|run)|-m[[:space:]]+pip|go[[:space:]]+(get|install)[[:space:]]|pub[[:space:]]+add|mcp[[:space:]]+add|dotnet[[:space:]]+add|npx|bunx|pnpx|dlx|uvx|uv[[:space:]]+(tool|run|sync)|(curl|wget|base64|iwr|irm)[^|]*\||<\(|eval|source|update-ref|symbolic-ref|set-head|refs/remotes|integration-policy|\.craftsman|docs/decisions|"file_path"[[:space:]]*:[[:space:]]*"[^"]*(package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|[Cc]argo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|Gemfile|compose[^"/]*\.ya?ml)"'
+MANDATORY_RE='(^|[^[:alnum:]_-])(npm|pnpm|yarn|bun|pip[0-9.]*|uv|poetry|pipx|pipenv|pdm|cargo|gem|composer|brew|bundle|go|pub|mcp|dotnet)[^;&|"]*[[:space:]](i|ins?|in?s[nta]+l*[a-z-]*|add|ci|cit|ic|it|clean-install[a-z-]*|rebuild|exec|x|create|init|trust|inject|activate|req|update|up|upgrade|require|sync|run|get|wheel|download|dlx)([[:space:]]|["\;&|),]|$)|(yarn|bundle)(\.[a-z0-9]+)?([[:space:]]+-[^;&|"]*)?[[:space:]]*("|[;&|]|$)|bun[[:space:]]+a[[:space:]]|xargs[^;&|"]*[[:space:]](npm|pnpm|yarn|bun|pip[0-9.]*|uv|poetry|pipx|pdm|go|cargo|gem|composer|bundle|dart|flutter)([[:space:]]|"|$)|gh[[:space:]][^;&|]*repo[[:space:]]+(fork|rename|create|new)|-[A-Za-z]*m[[:space:]]*(pip|uv|pipx|poetry|pdm)|npx|bunx|pnpx|dlx|uvx|(curl|wget|base64|iwr|irm|invoke-webrequest|invoke-restmethod)[^|]*\||curl[^;&|]*@|\$\([^)]*(curl|wget|base64)|<\(|eval|source|iex|invoke-expression|scriptblock|(powershell|pwsh)(\.exe)?[[:space:]][^;]*-e|downloadstring|update-ref|symbolic-ref|set-head|refs/remotes|:\+?remotes/|fetch[^;&|]*[[:space:]]--st|push[^;&|]*:origin|fast-import|filter-branch|send-pack|git_config_|corepack[[:space:]]+(use|up)|branch[[:space:]][^;&|]*-[a-z]*r|integration-policy|\.craftsman|docs[/\\.]+decisions|git[[:space:]][^;&|]*(replace|remote|include)|(>|tee|sed|perl|cp|mv|yq|jq|-content|-file|-item|-object)[^;&|]*(package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^"/]*\.ya?ml)'
+PATH_RE='"file_path"[[:space:]]*:[[:space:]]*"[^"]*(integration-policy|\.craftsman|docs[/\\.]+decisions|package\.json|composer\.json|\.mcp\.json|pubspec\.ya?ml|pyproject\.toml|cargo\.toml|requirements[^"]*\.(txt|in)|go\.mod|\.gradle(\.kts)?|versions\.toml|pom\.xml|\.[cf]sproj|gemfile|compose[^"/]*\.ya?ml)[^"]*"'
 
 decide() { # <deny|ask> <reason>
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' "$1" "$2"
 }
+
+# Glob patterns, in variables because bash versions disagree on inline escapes.
+TWO_BACKSLASHES='\\\\' ESCAPED_QUOTE='\\"' ESCAPED_SPACE='\\[nrt]' QUOTES="[\\'\\\`^]"
+
+# The whole input is one JSON object, as far as bash can tell. Splitting drops the
+# escape pairs and then the strings in one pass each; what is left is folded
+# (values, arrays, objects) until a single value remains.
+well_formed() {
+  local piece parts s="" escaped="" t="" inside="" obj='\{(@:@(,@:@)*)?\}' arr='\[(@(,@)*)?\]' num='-?[0-9][0-9.eE+-]*|true|false|null'
+  [[ "$input" =~ ^[[:space:]]*\{ && "$input" =~ \}[[:space:]]*$ ]] || return 1
+  IFS='\' read -r -d '' -a parts <<<"$input"
+  for piece in "${parts[@]}"; do
+    if [ -n "$escaped" ]; then
+      [ -n "$piece" ] || { escaped=""; continue; }  # an escaped backslash: the next piece is plain
+      piece="${piece:1}"
+    fi
+    s+="$piece"; escaped=1
+  done
+  IFS='"' read -r -d '' -a parts <<<"$s"
+  for piece in "${parts[@]}"; do
+    if [ -n "$inside" ]; then t+="@"; inside=""; continue; fi
+    case "$piece" in *@*) return 1 ;; esac
+    t+="$piece"; inside=1
+  done
+  [ -n "$inside" ] || return 1  # an odd number of quotes
+  while [[ "$t" =~ $num ]]; do t="${t/"${BASH_REMATCH[0]}"/@}"; done
+  t="${t//[[:space:]]/}"
+  while [[ "$t" =~ $obj || "$t" =~ $arr ]]; do t="${t/"${BASH_REMATCH[0]}"/@}"; done
+  [ "$t" = "@" ]
+}
+
+# For a call nothing could check. bash's own matcher: a missing grep must not
+# read as "not protected". An edit is judged by its path alone (its text is
+# escaped JSON, so an unescaped "tool_name" or "file_path" is never part of it),
+# a command as written, with \n and \t as spaces, and with its quotes and escapes removed. Input that is
+# malformed, hides letters in \u escapes or is too long to scan is protected.
+looks_protected() {
+  local flat esc='\\u00[2-7]'
+  local edit='"tool_name"[[:space:]]*:[[:space:]]*"(Edit|Write|MultiEdit)"' file='"file_path"[[:space:]]*:[[:space:]]*"[^"]'
+  local shell='"tool_name"[[:space:]]*:[[:space:]]*"(Bash|PowerShell)"' command='"command"[[:space:]]*:[[:space:]]*"'
+  well_formed || return 0
+  if [[ "$input" =~ $edit && "$input" =~ $file ]]; then
+    shopt -s nocasematch
+    [[ "${BASH_REMATCH[0]}" =~ $esc || "$input" =~ $PATH_RE ]]
+  elif [[ "$input" =~ $shell && "$input" =~ $command && "${#input}" -le 16384 ]]; then
+    shopt -s nocasematch
+    flat="${input//$ESCAPED_QUOTE/}"; flat="${flat//$QUOTES/}"
+    [[ "$input" =~ $esc || "$input" =~ $MANDATORY_RE || "${input//$ESCAPED_SPACE/ }" =~ $MANDATORY_RE || "${flat//$TWO_BACKSLASHES/}" =~ $MANDATORY_RE ||
+      "${flat//$TWO_BACKSLASHES//}" =~ $MANDATORY_RE ]]
+  else
+    return 0
+  fi
+}
+
+# The call must be answered before Claude Code gives up on the hook (hooks.json:
+# 30 s): 15 s for Python, then 5 s for the fallback below. Python can't be
+# trusted to watch itself, since it may stall before its own watchdog starts. The test override can only shorten this.
+DEADLINE=15
+case "${CRAFTSMAN_GUARD_DEADLINE_S:-}" in [1-9]) DEADLINE="$CRAFTSMAN_GUARD_DEADLINE_S" ;; esac
+
+# run_limited <command...>: the hook input on its stdin; sets out, and rc to its exit
+# status or "timeout". Reads a pipe with a time limit instead of waiting, so an
+# answer never depends on being able to kill the process.
+run_limited() {
+  local left=$((DEADLINE - SECONDS)) pid="" raw=""
+  out=""; rc=timeout
+  [ "$left" -gt 0 ] || return 0
+  exec 3< <(exec 2>/dev/null; printf '%s' "$input" | "$@" & echo "$!"; wait "$!"; printf '\n%s' "$?")
+  if IFS= read -r -t "$left" pid <&3; then
+    left=$((DEADLINE - SECONDS)); [ "$left" -gt 0 ] || left=1
+    IFS= read -r -d '' -t "$left" raw <&3
+  fi
+  exec 3<&-
+  case "${raw##*$'\n'}" in
+    ""|*[!0-9]*) case "$pid" in ""|*[!0-9]*) ;; *) kill -9 "$pid" 2>/dev/null ;; esac ;;
+    *) rc="${raw##*$'\n'}"; out="${raw%$'\n'*}"; out="${out%$'\n'}"; out="${out%$'\r'}" ;;  # Windows Python ends lines with CRLF
+  esac
+  return 0
+}
+
+# looks_protected under its own limit; running out of time counts as protected.
+is_protected() {
+  DEADLINE=$((SECONDS + 5))
+  run_limited looks_protected
+  [ "$rc" != 1 ]
+}
+
+if [ -z "$input" ]; then
+  decide deny "craftsman integration-first: the dependency guard received no hook input, so this call could not be checked; it fails closed. Report this to the owner."
+  exit 0
+fi
 
 ran=""
 if [ -f "$helper" ]; then
@@ -32,8 +124,8 @@ if [ -f "$helper" ]; then
     command -v "$pybin" >/dev/null 2>&1 || continue
     # Imported, not run as a script, so Python reuses its cached bytecode. The
     # scripts dir is appended to sys.path: the standard library still wins.
-    out="$(printf '%s' "$input" | "$pybin" -I -S -c 'import sys; sys.path.append(sys.argv[1]); import dependency_guard; dependency_guard.entry([])' "${helper%/*}" 2>/dev/null)"; rc=$?
-    if [ "$rc" -eq 0 ]; then
+    run_limited "$pybin" -I -S -c 'import sys; sys.path.append(sys.argv[1]); import dependency_guard; dependency_guard.entry([])' "${helper%/*}"
+    if [ "$rc" = 0 ]; then
       case "$out" in
         "") exit 0 ;;
         '{"hookSpecificOutput": {"hookEventName": "PreToolUse", '*'}}') printf '%s\n' "$out"; exit 0 ;;
@@ -41,16 +133,20 @@ if [ -f "$helper" ]; then
     fi
     # Failed or printed something else. A python that can't run at all (a
     # Windows Store stub) is not a guard failure: try the next one.
-    "$pybin" -c "import sys" >/dev/null 2>&1 || continue
-    ran="exit $rc"
+    if [ "$rc" != timeout ]; then
+      failed="exit $rc"
+      run_limited "$pybin" -c "import sys"
+      case "$rc" in 0) ran="$failed"; break ;; timeout) ;; *) continue ;; esac
+    fi
+    ran="timed out after ${DEADLINE}s"
     break
   done
 fi
 
 if [ -n "$ran" ]; then
   echo "craftsman dependency guard: the helper failed ($ran) or printed no valid hook JSON; failing closed." >&2
-  if printf '%s' "$input" | grep -qiE "$MANDATORY_RE"; then
-    decide deny "craftsman integration-first: the dependency guard failed ($ran), so this call could not be checked. It looks like an install, package runner, download, policy, ref or decision-record change, so it is denied in every mode. Report this to the owner; do not work around it."
+  if is_protected; then
+    decide deny "craftsman integration-first: the dependency guard failed ($ran), so this call could not be checked. It looks like an install, package runner, download, manifest, policy, ref or decision-record change, or its input is malformed, so it is denied in every mode. Report this to the owner; do not work around it."
   else
     decide ask "craftsman integration-first: the dependency guard failed ($ran), so this call could not be checked. Confirm it only if you know what it does, and report the failure to the owner."
   fi
@@ -60,7 +156,7 @@ fi
 # No working python, or the helper is missing: nothing can be parsed. A call
 # that looks like a protected action fails closed in every mode; the rest pass.
 echo "craftsman dependency guard: no working python3/python (or scripts/dependency_guard.py is missing), so installs, runners and manifest/policy/decision changes are denied unchecked." >&2
-if printf '%s' "$input" | grep -qiE "$MANDATORY_RE"; then
+if is_protected; then
   decide deny "craftsman integration-first: the dependency guard needs python3 or python and its helper script, and none works here, so this call (a possible install, package runner, download, manifest, policy or decision-record change) cannot be checked. It fails closed in every mode. Report this to the owner; do not work around it."
 fi
 exit 0

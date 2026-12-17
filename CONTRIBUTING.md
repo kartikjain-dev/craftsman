@@ -58,8 +58,8 @@ CI (`validate.yml`) additionally checks that:
   skill applies, not just what it does. Add a row to the Skills reference.
 - **Hook** — hook scripts are bash, wired through `hooks/hooks.json` and dispatched by
   `run-hook.cmd`. Script names must be **extensionless** (a `.sh` suffix triggers Claude Code's
-  Windows auto-prepend and breaks dispatch). Hooks must degrade silently when their dependencies
-  (bash, python) are missing.
+  Windows auto-prepend and breaks dispatch). Advisory hooks must degrade silently when their
+  dependencies (bash, python) are missing; the dependency guard must block instead.
 
 ### Editing `run-hook.cmd`
 
