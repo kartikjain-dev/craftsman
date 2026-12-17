@@ -11,10 +11,10 @@
 <!-- What you ran and what you saw. Paste the relevant output — a claim without
      evidence is not a verification. Example:
      `claude plugin validate --strict ./craftsman-plugin` → "Validation passed" (15 agents, 8 skills, 7 commands, 4 hook events)
-     CI green on the linked commit. -->
+     `bash craftsman-testbed/run-checks.sh` → "0 failed" -->
 
 **Checklist**
 
 - [ ] `claude plugin validate --strict ./craftsman-plugin` passes locally
-- [ ] CI (`validate.yml`) is green
+- [ ] `bash craftsman-testbed/run-checks.sh` passes locally
 - [ ] Agent/skill/command counts updated in README(s) if a component was added or removed

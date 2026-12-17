@@ -84,4 +84,5 @@ without modification.
 
 The repo follows its own `commit-craft` skill: atomic commits, imperative ~50-character subject,
 a body that explains *why*, one logical change per commit. For PRs: keep them small, describe
-what/why/how it was tested, and make sure `validate.yml` is green.
+what/why/how it was tested, and make sure `bash craftsman-testbed/run-checks.sh` passes. `validate.yml`
+doesn't start on its own: a maintainer starts it by hand when needed.
