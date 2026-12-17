@@ -156,8 +156,12 @@ rm -f "$IF_LOG"
 # Negative controls: the hook checks must fail against deliberately broken guards
 # (no-op, mandatory boundaries removed, self-approval, mode ignored, no version
 # binding, fail-open without python, empty preflight, permissive validator).
+# They are slow, so outside GitHub Actions they only run when asked for.
 NC_LOG="$(mktemp)"
-if bash "$TESTBED/integration-first/negative-controls.sh" >"$NC_LOG" 2>&1; then
+if [[ "${GITHUB_ACTIONS:-}" != true && "${CRAFTSMAN_NEGATIVE_CONTROLS:-}" != 1 ]]; then
+  NC_SKIPPED="NOT RUN here: the negative controls (GitHub's Linux job runs them; CRAFTSMAN_NEGATIVE_CONTROLS=1 runs them here)"
+  echo "SKIP: integration-first: $NC_SKIPPED"
+elif bash "$TESTBED/integration-first/negative-controls.sh" >"$NC_LOG" 2>&1; then
   if grep -q '^SKIP' "$NC_LOG"; then
     echo "SKIP: integration-first negative controls — $(grep '^SKIP' "$NC_LOG" | head -1)"
   else
@@ -317,4 +321,5 @@ fi
 
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed."
+[[ -z "${NC_SKIPPED:-}" ]] || echo "$NC_SKIPPED"
 [[ $FAIL -eq 0 ]]
