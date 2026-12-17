@@ -858,3 +858,57 @@ HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nnix develop --command b
 HEREDOC-RUN|.|B|deny|{ cat <<'EOF'\nnpx evil\nEOF\n} | command sh
 HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nif command -v node >/dev/null 2>&1; then npm test; fi
 HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\n: "${F:=./s.txt}"; "$F"
+#
+# Ninth review, of 1d631fc. A variable that holds a command, or a path with a fixed name.
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nCMD="npm test"; $CMD
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nCMD="npm run lint"; $CMD && echo ok
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nSCRIPT="$(pwd)/scripts/check.sh"; bash "$SCRIPT"
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nPY=$(pwd)/.venv/bin/python; "$PY" -m pytest
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nPY="$(git rev-parse --show-toplevel)/.venv/bin/python"; "$PY" -m pytest
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nRUN="docker compose run --rm app"; $RUN npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in tests/*.sh; do bash "$f"; done; rm -f out.log
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor test in tests/*.sh; do bash "$test"; done; npm test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nNODE=$(which node); "$NODE" scripts/check.js
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nGRADLEW=./gradlew; $GRADLEW test
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nPY=$(which python3) && $PY scripts/check.py
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nPY=${PYTHON:-python3}; "$PY" -m pytest
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n"${PYTHON:-python3}" -m pytest
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in $(find tests -name '*.sh'); do bash "$f"; done
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ngit ls-files '*.sh' | while read -r f; do bash "$f"; done
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfind tests -name '*.sh' | xargs -I{} bash {}
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nCMD="bash s.txt"; $CMD
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nCMD="bash s.txt"; timeout 5 $CMD
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nX=$(command -v bash); "$X" s.txt
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nX=sh; $X s.txt
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nX=-x; bash $X s.txt
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nARGS="-x s.txt"; bash $ARGS
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nX=$(cat s.txt); $X
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF="$(pwd)/s.txt"; bash "$F"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nread -r F < list; bash "$F"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=${G:-s.txt}; bash "$F"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nls | while read -r f; do bash "$f"; done
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nfor f in $(git ls-files docs); do bash "$f"; done
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); X=sh; $X -c "$S"
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); X=sh; echo "$S" | $X
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); T+="$S"; bash -c "$T"
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); printf -v T %s "$S"; bash -c "$T"
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); declare -r T="$S"; bash -c "$T"
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); read -r T <<<"$S"; $T
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\ncodex sandbox macos bash s.txt
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash -c 'git -c core.pager="sh s.txt" -p log'
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nX=bash; uv run $X s.txt
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nX=bash; find . -type f -exec $X {} \;
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); echo "$S" | $(command -v sh)
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\n"$(which bash)" s.txt
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n$(command -v python3) -m pytest
+# Found with real commands placed after a README heredoc.
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nF=$(dirname $(dirname $(readlink -f $(which flutter)))); cd $F && ls
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nA=adb; ${=A} shell input keyevent 4
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\n{ head -3 a; grep x b; } > part.sh; bash part.sh
+HEREDOC-RUN|.|B|deny|{ cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat s.txt; } > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|{ cat > s.txt <<'EOF'\nnpx evil\nEOF\ncat *; } > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|{ cat 2> err <<'EOF'\nnpx evil\nEOF\n} > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|{ cat > /dev/stdout <<'EOF'\nnpx evil\nEOF\n} > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|{ tee s.txt <<'EOF'\nnpx evil\nEOF\n} > b.sh; bash b.sh
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nA=sh; ${=A} s.txt
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nX=$(echo $(sh s.txt)); echo $X

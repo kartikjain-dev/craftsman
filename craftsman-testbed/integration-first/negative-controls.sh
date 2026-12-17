@@ -263,7 +263,7 @@ py_mutant "a folder named before a semicolon ignored (6th, L)" "PROSE" '"for w i
 # Seventh review, of 554178f.
 py_mutant "a download excused by the shell own -n (7th, H1)" "REMOTE-RUN" '"return \"code-from-stdin\" if shell_code(toks)[0] == \"stdin\" else None"' '"return \"code-from-stdin\" if shell_code(toks)[0] == \"stdin\" and not runs_nothing(toks) else None"'
 py_mutant "arguments of the script taken for those of its program (7th, H2)" "HEREDOC-RUN" '"lambda w: w.startswith(\"-\") and w not in (\"-\", \"--\"), toks[1:]"' '"lambda w: True, toks[1:]"'
-py_mutant "a variable that this call sets not followed (7th, M1)" "HEREDOC-RUN" '"    found = values(said, m.group(1) or m.group(2))"' '"    found = (OUTSIDE,)"'
+py_mutant "a variable that this call sets not followed (7th, M1)" "HEREDOC-RUN" '"    found = values(said, m.group(1) or m.group(3))"' '"    found = (OUTSIDE,)"'
 py_mutant "the other branches of a find ignored (7th, M1)" "HEREDOC-RUN" '"{\"!\", \"-not\", \"-o\", \"-or\", \",\", \"-prune\"}"' '"{\"!\"}"'
 py_mutant "what a nested shell reads ignored (7th, M1)" "HEREDOC-RUN" '"unsure and reads_code(toks) or any("' '"any("'
 py_mutant "every variable taken for a stored file (7th, M2)" "HEREDOC-RUN" '"            if command and w == OUTSIDE:"' '"            if False:"'
@@ -271,12 +271,24 @@ py_mutant "a shell named by a variable ignored (7th)" "HEREDOC-RUN" '"if c[0] in
 py_mutant "shell code given to su, trap or npm exec ignored (7th)" "HEREDOC-RUN" '"    out += [[\"sh\", \"-c\", body] for body in code]"' '"    pass"'
 
 # Eighth review, of 203a962.
-py_mutant "a tool list of an assistant taken for a shell (8th, H1)" "HEREDOC-RUN" '"if toks[0] in ASSISTANTS and \"mcp\" not in toks:"' '"if False:"'
+py_mutant "a tool list of an assistant taken for a shell (8th, H1)" "HEREDOC-RUN" '"if toks[0] in ASSISTANTS and not {\"mcp\", \"sandbox\"} & set(toks):"' '"if False:"'
 py_mutant "a variable in the stored file name not filled in (8th, H2)" "HEREDOC-RUN" '"stored = {name_shape(w) for b in bases for w in spellings(said, b)}"' '"stored = {tuple([b.lower()]) for b in bases}"'
-py_mutant "a default given to a variable ignored (8th, M1)" "HEREDOC-RUN" '"            re.search(r\"\\$\\{%s[^}\\w]\" % name, said, re.I):"' '"            False:"'
-py_mutant "a copy of the variable that holds the text ignored (8th, M2)" "HEREDOC-RUN" '"        names |= more"' '"        break"'
+py_mutant "a default given to a variable ignored (8th, M1)" "HEREDOC-RUN" '"r\"\\$\\{%s:?=|\\b(?:read|"' '"r\"\\$\\{%s:::|\\b(?:read|"'
+py_mutant "a copy of the variable that holds the text ignored (8th, M2)" "HEREDOC-RUN" '"        names |= {name for name, uses in sets if uses & names}"' '"        pass"'
 py_mutant "the names a find looks for applied to every word (8th, M2)" "HEREDOC-RUN" '"not names or not limited or any(may_meet("' '"not names or any(may_meet("'
 py_mutant "braces not read as a list of names (8th)" "HEREDOC-RUN" '"\\{[^{}]*(?:,|\\.\\.)[^{}]*\\}|"' '""'
+
+# Ninth review, of 1d631fc.
+py_mutant "a command held in a variable not written out (9th, H1)" "HEREDOC-RUN" '"    everything = filled_pipes(everything, said)"' '"    pass"'
+py_mutant "the output of a command hides the fixed name after it (9th, H1)" "HEREDOC-RUN" '"        out.append(re.sub(r\"\\$\\([^()]*\\)\", FILLED, v))"' '"        out.append(v)"'
+py_mutant "a variable name in capitals taken for a word (9th, M1)" "HEREDOC-RUN" '"    name = used.pop() if len(used) == 1 else name"' '"    name = name"'
+py_mutant "a list read by a while loop not followed (9th, M1)" "HEREDOC-RUN" '"        names = listed_names(p[0][1]) if loop else []"' '"        names = []"'
+py_mutant "a git listing of a folder taken for file names (9th, L)" "HEREDOC-RUN" '"    sure = all(\"*\" in n and"' '"    sure = all(True or"'
+py_mutant "a shell found by command -v not read as the shell (9th, M2)" "HEREDOC-RUN" '"        if found:  # $(command -v sh) file"' '"        if False:"'
+py_mutant "a program that can start another taken for one that shows text (9th, L)" "HEREDOC-RUN" '"toks and toks[0] not in SHOWS for p"' '"toks and toks[0] not in NEVER_RUN for p"'
+py_mutant "an assignment read as a command (9th)" "HEREDOC-RUN" '"        if only_sets and not"' '"        if False and not"'
+py_mutant "a text kept in its own file taken for the output of a later group (9th)" "HEREDOC-RUN" '"    if not (kept and files) or any("' '"    if True or any("'
+py_mutant "a group that shows the stored file not followed (9th)" "HEREDOC-RUN" '"    if not (kept and files) or any(may_meet("' '"    if not (kept and files) or any(False and may_meet("'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"

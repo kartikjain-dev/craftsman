@@ -231,7 +231,9 @@ MAX_DEPTH = 8
 FILLED = "\ue001"  # stands for text that find, xargs or the shell fills in
 OUTSIDE = "\ue002"  # stands for a variable that this call doesn't set
 GLOB = re.compile(r"(?:%s|\{[^{}]*(?:,|\.\.)[^{}]*\}|\$\(.*\)|\$\(.*|`.*`|`.*|\$\{[^}]*\}|\$\w+|\$.|[*?]|\[[^\]]*\])+" % FILLED, re.S)
-VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+VARIABLE = re.compile(r"\$(?:\{=?(\w+)(?::?-([\w./ -]*))?\}|(\w+))")
+SETS = re.compile(r"^\W*(?:\w+\s+(?:-\w+\s+)*)?(\w+)\+?=(.*)|^\W*printf\s+-v\s+(\w+)(.*)", re.S)
+SHOWS = {"cat", "wc", "head", "tail", "grep", "rg", "ls", "echo", "diff", "cmp", "file", "stat", "jq", "test", "["}
 READ_ONLY_GIT = {"diff", "log", "show", "status", "blame", "ls-files", "ls-tree", "grep", "cat-file",
                  "rev-parse", "whatchanged", "shortlog"}
 
@@ -1380,27 +1382,43 @@ def may_meet(one, two):
     return all(a.startswith(b) or b.startswith(a) for a, b in [(one[0], two[0]), (one[-1][::-1], two[-1][::-1])])
 
 
+def listed_names(toks):
+    """The name patterns that every file this command lists must match, if they are sure."""
+    if toks[:1] == ["find"] and not {"!", "-not", "-o", "-or", ",", "-prune"} & set(toks):
+        return [v.lower() for t, v in zip(toks, toks[1:]) if t in ("-name", "-iname")]
+    listed = [w for w in toks[2:] if not w.startswith("-")] if toks[:2] == ["git", "ls-files"] else \
+        operands(toks[1:]) if toks[:1] == ["ls"] else []
+    names = [re.split(r"[\\/]", w)[-1].lower() for w in listed]
+    sure = all("*" in n and os.path.splitext(n)[1] and (toks[0] != "ls" or os.path.splitext(n)[1] in SCRIPT_EXT) for n in names)
+    return names if sure else []
+
+
 @functools.lru_cache(maxsize=4096)
 def values(said, name):
-    """What a variable can hold, as far as the commands `said` tell: plain words,
-    OUTSIDE when only the environment can set it, None when it can't be told."""
-    if not re.match(r"^[a-z]\w*$", name, re.I) or name.upper() in ("REPLY", "MAPFILE", "COPROC") or \
-            re.search(r"\$\{%s[^}\w]" % name, said, re.I):
-        return None
-    mentions = len(re.findall(r"(?<![\w$])(?<!\$\{)%s\b" % name, said, re.I))
-    if not mentions:
-        return (OUTSIDE,)
-    loops = re.findall(r"\bfor\s+%s\s+in\s+([^\n;]*)" % name, said, re.I)
-    sets = re.findall(r"(?:^|[\s;&|'\"(])%s=((?:\"[^\"]*\"|'[^']*'|\$\([^()]*\)|[^\s;&|\"'])*)" % name, said, re.I | re.M)
-    if len(loops) + len(sets) != mentions:
+    """What a variable can hold, as far as the commands `said` tell: plain text
+    (FILLED where a command's output goes), OUTSIDE when only the environment can
+    set it, None when it can't be told."""
+    used = {n for n in re.findall(r"\$(?:\{=?)?(\w+)", said) if n.lower() == name.lower()}
+    name = used.pop() if len(used) == 1 else name  # a command's first word comes in small letters
+    if used or not re.match(r"^[a-z]\w*$", name, re.I) or name.upper() in ("REPLY", "MAPFILE", "COPROC") or re.search(
+            r"\$\{%s:?=|\b(?:read|mapfile|readarray|getopts|let|select|printf\s+-v|(?:declare|local|typeset)\s+-\w*n)\b"
+            r"[^\n;|&]*(?<![\w$-])%s\b|\(\([^\n)]*(?<![\w$])%s\b" % (name, name, name), said):
         return None
     out = []
+    loops = re.findall(r"\bfor\s+%s\b(?:\s+in\s+([^\n;]*))?" % name, said)
     for v in loops:
-        out += re.sub(r"\$\(git ls-files ([^()$`\\-][^()$`\\]*)\)", r"\1", v).replace('"', "").replace("'", "").split()
+        inner = re.match(r"^\$\(([^()$`\\|]*)\)\s*$", v)
+        found = listed_names([w.strip("\"'") for w in inner.group(1).split()]) if inner else []
+        out += found or v.replace('"', "").replace("'", "").split() or [FILLED]
+    sets = re.findall(r"(?:^|[\s;&|'\"(])%s=((?:\"[^\"]*\"|'[^']*'|\$\([^()]*\)|[^\s;&|\"'])*)" % name, said, re.M)
+    if len(sets) != len(re.findall(r"(?<![\w$-])%s(?:\[[^\]\n]*\])?\+?=" % name, said)):
+        return None
     for v in sets:
-        v = re.sub(r"^\$\((?:command -v|which) ([\w.-]+)\)$", r"\1", re.sub("[\"']", "", v))
-        out.append(v)
-    return tuple(out) if out and not any(re.search(r"[\s\\`(){}]", re.sub(r"\$\{\w+\}", "", w)) for w in out) else None
+        v = re.sub(r"\$\((?:command -v|which) ([\w.-]+)\)", r"\1", re.sub("[\"']", "", v))
+        out.append(re.sub(r"\$\([^()]*\)", FILLED, v))
+    if any(re.search(r"[\\`(){}]", re.sub(r"\$\{\w+(:?-[\w./ -]*)?\}", "", w)) for w in out):
+        return None
+    return tuple(out) if loops or sets else (OUTSIDE,)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -1411,10 +1429,41 @@ def spellings(said, word, depth=0):
         return (word,)
     if depth > 3:
         return (VARIABLE.sub(FILLED, word),)
-    found = values(said, m.group(1) or m.group(2))
+    found = values(said, m.group(1) or m.group(3))
     if found is None or len(found) > (4 if depth else 40):
         found = (FILLED,)
+    if m.group(2):  # ${PYTHON:-python3}
+        found += (m.group(2),)
     return tuple(w for v in found for w in spellings(said, word[:m.start()] + v + word[m.end():], depth + 1))
+
+
+def filled_pipes(everything, said):
+    """The pipelines, with a command that a variable names written out: CMD="npm test"; $CMD."""
+    def ways(text, toks, redirs):
+        only_sets = re.match(r"^[\s({!]*(?:(?:if|then|while|until|do|else|elif)\s+)?\w+\+?=\"?\$\(", text)
+        if only_sets and not text[_balanced(text, only_sets.end())[1]:].strip("\"; \t\n"):
+            return [(text, [], redirs)]  # F=$(dirname $(which x)): what is inside comes as commands of its own
+        found = re.match(r"^(?:\$\(|`)(?:command -v|which) ([\w.-]+)[)`] ?(.*)$", " ".join(toks), re.S)
+        if found:  # $(command -v sh) file
+            return [(text, [cmd_name(found.group(1))] + found.group(2).split(), redirs)]
+        if not any("$" in t for t in toks):
+            return [(text, toks, redirs)]
+        out = []
+        for w in spellings(said, toks[0]) if toks[0].startswith("$") else [toks[0]]:
+            args = []
+            for t in toks[1:]:  # bash $FLAGS file
+                one = spellings(said, t) if t.startswith("$") else ()
+                plain = len(one) == 1 and one[0].split() or [t]
+                args += plain if plain[0].startswith("-") and toks[0] in SHELLS or cmd_name(plain[0]) in SHELLS else [t]
+            words = w.split()
+            sure = words and not (FILLED in re.split(r"[\\/]", words[0])[-1] or OUTSIDE in re.split(r"[\\/]", words[0])[-1])
+            out.append((text, strip_prefix(words + args)[0] if sure else [toks[0]] + args, redirs))
+        return out
+    out = []
+    for p in everything:
+        stages = [ways(*stage) for stage in p]
+        out += [[w[min(k, len(w) - 1)] for w in stages] for k in range(max([len(w) for w in stages] or [0]))]
+    return out
 
 
 def runs_nothing(toks):
@@ -1451,11 +1500,11 @@ def shell_calls(toks):
     code = [v for t, v in zip(toks, toks[1:]) if t in ("-c", "--call", "--command")] if toks[0] in TAKES_CODE else \
         toks[1:2] if toks[0] == "trap" else []
     out += [["sh", "-c", body] for body in code]
-    if toks[0] in ASSISTANTS and "mcp" not in toks:
+    if toks[0] in ASSISTANTS and not {"mcp", "sandbox"} & set(toks):
         return out
     for i, w in enumerate(toks[1:], 1):
         call = [cmd_name(w)] + toks[i + 1:]
-        option_value = re.match(r"^(--(?!(?:command|cmd|exec|run)$).|-l$)", toks[i - 1]) and toks[0] not in CONTAINERS and \
+        option_value = re.match(r"^(--(?!(?:command|cmd|exec|run)$).|-l$)", toks[i - 1]) and toks[0] not in CONTAINERS | TAKES_CODE and \
             not re.match(r"^-[a-z]*[cs]$", "".join(call[1:2]))  # --lang bash, but --command bash -c ...
         if call[0] in SHELLS and not option_value and call not in out:
             out.append(call)
@@ -1501,10 +1550,12 @@ def may_run(head, everything):
         for w in spellings(said, word):
             if command and w == OUTSIDE:  # "$PYTHON" -m pytest
                 continue
-            shape = name_shape(w)
-            if any(may_meet(shape, b) and (not names or not limited or any(may_meet(name_shape(n), b) for n in names))
-                   for b in stored):
+            if command and len(w.split()) > 1 and SHELLS & {cmd_name(t) for t in w.split()}:
                 return True
+            for shape in {name_shape(t) for t in [w] + re.sub(r"\$\([^()]*\)", FILLED, w).split()}:
+                if any(may_meet(shape, b) and (not names or not limited or any(may_meet(name_shape(n), b) for n in names))
+                       for b in stored):
+                    return True
         return False
 
     def runs_stored(c, marks, names, words, depth=0):
@@ -1527,7 +1578,7 @@ def may_run(head, everything):
         if how == "file":
             return any(may_be_stored(w, marks, names) for w in script_of(c))
         if any(b in body for b in bases) and (">" in body or any(
-                toks and toks[0] not in NEVER_RUN for p in all_pipes(body) for _, toks, _ in p)):
+                toks and toks[0] not in SHOWS for p in all_pipes(body) for _, toks, _ in p)):
             return True
         for m in marks:
             body = body.replace(m, FILLED)
@@ -1538,11 +1589,7 @@ def may_run(head, everything):
 
     def found_names(toks, pipe):
         """The name patterns that the files reaching a placeholder must match, if they are sure."""
-        if toks[0] == "find" and not {"!", "-not", "-o", "-or", ",", "-prune"} & set(toks):
-            return [v.lower() for t, v in zip(toks, toks[1:]) if t in ("-name", "-iname")]
-        listed = operands(pipe[0][1][1:]) if len(pipe) == 2 and pipe[0][1][:1] == ["ls"] else []
-        return [base(w).lower() for w in listed] if listed and all(
-            "*" in base(w) and os.path.splitext(w)[1] in SCRIPT_EXT - {""} for w in listed) else []
+        return listed_names(toks if toks[0] == "find" else pipe[0][1] if len(pipe) == 2 else [])
     opening = list(all_pipes(head))
     own = [p for p in opening if any(opens(redirs) for _, _, redirs in p)] or opening
     if any(toks and toks[0] not in HEREDOC_SINKS for p in own for _, toks, _ in p):
@@ -1550,29 +1597,42 @@ def may_run(head, everything):
     if any(toks and toks[0] not in NEVER_RUN and "/dev/fd/63" in toks + [t for _, t in redirs]
            for p in opening for _, toks, redirs in p):  # make -f <(cat <<EOF ...)
         return True
+    said = []
+    for p in everything:  # git ls-files '*.sh' | while read -r f: the same as a for loop
+        loop = re.match(r"^\W*while\s+(?:IFS=\S*\s+)?read\s+(?:-r\s+)?(\w+)\s*$", p[1][0]) if len(p) == 2 else None
+        names = listed_names(p[0][1]) if loop else []
+        said += ["for %s in %s" % (loop.group(1), " ".join(names))] if names else [text for text, _, _ in p]
+    said = "\n".join(said)
+    everything = filled_pipes(everything, said)
     commands = [(text, toks, redirs) for p in everything for text, toks, redirs in p]
-    said = "\n".join(text for text, _, _ in commands)
     # An interpreter that reads a pipe, a group's input or <(...): what it gets can't be told apart.
     if any(reads_code(toks) and not opens(redirs) for text, toks, redirs in commands if not re.match(
-            r"^\W*(?:(?:if|then|while|until|do|else|elif)\s\W*)?command\s+-[vV]\s", text)):
+            r"^[\s({!]*(?:(?:if|then|while|until|do|else|elif)\s[\s({!]*)?command\s+-[vV]\s", text)):
         return True
     closes_group = any(not toks and opens(redirs) for p in own for _, toks, redirs in p)  # { sh; } <<EOF
     continued = head.rstrip().endswith("|")
     files = [f for p in own + (everything if continued else []) for _, toks, redirs in p
              for f in bash_write_targets(toks or [":"], redirs)]
-    files += [f for _, toks, redirs in commands if not toks or toks[0] in ("}", "done", "fi", "esac")
-              for f in bash_write_targets([":"], redirs)]  # { cat <<EOF ... } > file
+    kept = not continued and all(any(re.match(r"^(1|&)?>>?\|?$", op) and re.match(r"^(?!/dev/|/proc/)[\w./~-]+$", t)
+                                     for op, t in redirs) for p in own for _, _, redirs in p if opens(redirs))
+    mine = {name_shape(f) for f in files}
+    others = [w for _, toks, redirs in commands if not opens(redirs) for w in toks]
+    if not (kept and files) or any(may_meet(name_shape(t), m) for w in others for t in spellings(said, w) for m in mine):
+        files += [f for _, toks, redirs in commands if not toks or toks[0] in ("}", "done", "fi", "esac")
+                  for f in bash_write_targets([":"], redirs)]  # { cat <<EOF ... } > file
     variable = any(toks[:1] == ["read"] for p in own for _, toks, _ in p) or \
-        any(re.match(r"^(\w+ +)?\w+=.*(\$\(|`).*<<", text, re.S) for text, _, _ in commands)
+        any(re.match(r"^(\w+ +(-\w+ +)*)?\w+\+?=.*(\$\(|`).*<<", text, re.S) for text, _, _ in commands)
     fed = any("/dev/fd/63" in [t for _, t in redirs] or opens(redirs) for _, toks, redirs in commands if toks[:1] == ["done"])
     names = {w for p in (everything if fed else own) for _, toks, _ in p if toks[:1] == ["read"] for w in operands(toks[1:])}
-    names |= {m.group(1) for text, _, _ in commands for m in [re.match(r"^(?:\w+ +)?(\w+)=.*(?:\$\(|`).*<<", text, re.S)] if m}
-    for _ in names and commands:
-        more = {m.group(1) for text, _, _ in commands for m in [re.match(r"^(?:\w+ +)?(\w+)=.*\$\{?(%s)\b" % "|".join(
-            map(re.escape, sorted(names))), text, re.S)] if m} - names
-        if not more:
-            break
-        names |= more
+    names |= {m.group(1) for text, _, _ in commands for m in [re.match(r"^(?:\w+ +(?:-\w+ +)*)?(\w+)\+?=.*(?:\$\(|`).*<<", text, re.S)] if m}
+    sets = [(m.group(1) or m.group(3), set(re.findall(r"\$\{?(\w+)", m.group(2) or m.group(4) or "")))
+            for text, _, _ in commands for m in [SETS.match(text)] if m]
+    sets += [(w, set(re.findall(r"\$\{?(\w+)", t))) for _, toks, redirs in commands if toks[:1] == ["read"]
+             for op, t in redirs if "<<<" in op for w in operands(toks[1:])]
+    grown = None
+    while grown != len(names):  # T="$S" holds the text too
+        grown = len(names)
+        names |= {name for name, uses in sets if uses & names}
     used = re.compile(r"\$\{?(%s)\b" % "|".join(map(re.escape, sorted(names))) if names else r"(?!)", re.I)
     for text, toks, redirs in commands:
         if not toks or toks[0] in NEVER_RUN:
