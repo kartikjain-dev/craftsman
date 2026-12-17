@@ -1,6 +1,6 @@
 ---
 name: requirements-analyst
-description: "Reads the codebase and drafts the clarifying questions an underspecified request leaves unanswered — grounded in prior art, existing abstractions, and declared constraints rather than a generic checklist. Returns a question dossier for a main-thread interviewer to ask; it never asks the user anything itself and never writes files. Normally invoked by /craftsman:discover rather than directly. Invoke for: 'what should I be asking about', 'what's unclear in this request', 'draft requirements questions for'."
+description: "Drafts the clarifying questions an underspecified request leaves unanswered, grounded in the codebase. Read-only; never asks the user itself. Normally run by /craftsman:discover, not directly. Use for: what should I be asking about, what's unclear in this request, draft requirements questions for."
 tools:
   - Read
   - Glob

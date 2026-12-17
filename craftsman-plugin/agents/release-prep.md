@@ -1,6 +1,6 @@
 ---
 name: release-prep
-description: "Runs a pre-release checklist covering version numbers, changelogs, signing config, pinned dependencies, CI/CD readiness, and store metadata. Returns PASS/FAIL/SKIP per item with a final 'Ready to ship' verdict. Invoke for: 'ready to release', 'pre-release check', 'before I ship', 'release checklist', 'are we good to deploy'."
+description: "Pre-release checklist: versions, changelogs, signing, pinned dependencies, CI/CD and store metadata. PASS/FAIL/SKIP per item and a 'Ready to ship' verdict. Use for: ready to release, pre-release check, before I ship, release checklist, are we good to deploy."
 tools:
   - Read
   - Glob

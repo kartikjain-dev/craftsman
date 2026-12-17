@@ -1,6 +1,6 @@
 ---
 name: planner
-description: "Use before any non-trivial change to decompose a feature or bug into ordered steps, identify risks, and bound scope. Returns a plan document — does not write code or touch files. Invoke for: 'plan this', 'how should I approach', 'what files need to change for', 'break this down', 'what's the best way to'."
+description: "Use before any non-trivial change to break a feature or bug into ordered steps, risks and a bounded scope. Read-only; returns a plan. Use for: plan this, how should I approach, what files need to change for, break this down, what's the best way to."
 tools:
   - Read
   - Glob

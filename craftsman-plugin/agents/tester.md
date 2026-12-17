@@ -1,6 +1,6 @@
 ---
 name: tester
-description: "Finds coverage gaps and writes missing tests — unit, integration, and regression — then runs the suite to verify. Never modifies production code. Invoke for: 'write tests for', 'add tests', 'missing coverage in', 'regression test for', 'test this class', 'coverage gaps'."
+description: "Finds coverage gaps, writes the missing unit, integration and regression tests, and runs the suite. Never modifies production code. Use for: write tests for, add tests, missing coverage in, regression test for, test this class, coverage gaps."
 tools:
   - Read
   - Edit

@@ -1,0 +1,84 @@
+{
+  "schema": "cw.profile.v1",
+  "id": "deep",
+  "version": "0.1.0",
+  "description": "Architecture, security-sensitive, cross-module or repeatedly failing work.",
+  "skills": {
+    "always": [
+      "smallest-change-first",
+      "integration-first",
+      "caveats-and-status",
+      "commit-craft"
+    ],
+    "on_demand": [
+      "ideation-first",
+      "environment-memory",
+      "graphify-recurring-bugs",
+      "implicit-state-machines",
+      "logging-tradeoffs",
+      "reverse-engineer",
+      "ui-craft"
+    ]
+  },
+  "mcp_tools": {
+    "source": "host",
+    "defer_schemas": true
+  },
+  "deny_tools": [],
+  "instruction_budget": {
+    "max_tokens": 60000,
+    "on_exceed": "report"
+  },
+  "discovery": {
+    "order": [
+      "repository_map",
+      "targeted_search",
+      "file_range"
+    ],
+    "max_files_before_plan": 40,
+    "web": "host_policy"
+  },
+  "output_compression": {
+    "engine": "native",
+    "max_result_chars": 30000,
+    "keep_original": true,
+    "never_compress": [
+      "errors",
+      "failed_commands",
+      "security_findings",
+      "diffs_under_review"
+    ]
+  },
+  "verbosity": "detailed",
+  "compaction": {
+    "at_context_tokens": 250000,
+    "carry": [
+      "task_and_acceptance",
+      "decisions",
+      "approvals_and_limits",
+      "open_failures_verbatim",
+      "commit_and_diff_refs"
+    ]
+  },
+  "soft_token_budget": {
+    "cache_write": 800000,
+    "output": 80000,
+    "on_exceed": "report"
+  },
+  "escalation": {
+    "to": null,
+    "requires_approval": true,
+    "when": [
+      "acceptance_check_failed_twice",
+      "security_sensitive_change",
+      "scope_larger_than_declared"
+    ]
+  },
+  "preserve": [
+    "security_rules",
+    "approval_gates",
+    "exact_errors",
+    "exit_codes",
+    "original_evidence"
+  ]
+}

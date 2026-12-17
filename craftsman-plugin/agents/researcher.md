@@ -1,6 +1,6 @@
 ---
 name: researcher
-description: "Looks up API docs, version compatibility, and best practices by searching the codebase first, then checking installed MCP servers, then official documentation on the web. Never writes files. Invoke for: 'how does X work', 'what is the difference between', 'is X compatible with version Y', 'best practice for', 'look this up', 'what does this API do'."
+description: "Looks up API docs, version compatibility and best practices: codebase first, then MCP servers, then official docs on the web. Never writes files. Use for: how does X work, what is the difference between, is X compatible with version Y, best practice for, look this up, what does this API do."
 tools:
   - Read
   - Glob
