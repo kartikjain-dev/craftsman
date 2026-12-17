@@ -87,7 +87,7 @@ RUNNER_PKG_FLAGS = {"npm": {"-p", "--package"},
                     "pypi": {"--from", "--spec", "--with", "--with-editable", "-w", "--with-requirements"}, "go": set()}
 RUNNER_VALUE_FLAGS = {"--python", "--index-url", "--registry", "--cache", "--userconfig", "--prefix", "-C",
                       "--dir", "--project", "--directory", "--extra", "--group", "--env-file", "-w", "--workspace",
-                      "--scope"}
+                      "--scope", "--only-group", "--no-group", "--no-extra", "--package"}
 GO_RUN_VALUE_FLAGS = {"-" + f for f in ("C", "tags", "ldflags", "gcflags", "asmflags", "gccgoflags", "mod", "modfile", "overlay",
                                         "p", "pkgdir", "toolexec", "exec", "buildmode", "compiler", "covermode",
                                         "coverpkg", "o", "pgo", "installsuffix")}
@@ -193,7 +193,7 @@ CHDIR_FLAGS = {"env": r"^(?:-C|--chdir=?)(.*)$", "sudo": r"^(?:-D|--chdir=?|-[A-
                "start-process": r"^-workingdirectory()$"}
 ASSIGNMENT = re.compile(r"^(?:\$env:)?[A-Za-z_][A-Za-z0-9_]*=", re.I)
 IGNORE_SCRIPTS_ENV = re.compile(r"^npm_config_ignore_scripts=", re.I)
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "ash", "busybox"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "ash", "busybox"}
 INTERPRETERS = SHELLS | {"python", "python3", "py", "node", "deno", "bun", "perl", "ruby", "php", "pwsh",
                          "powershell", "iex", "invoke-expression", "source", ".", "eval", "osascript", "lua"}
 FETCHERS = {"curl", "wget", "fetch", "http", "https", "aria2c", "iwr", "irm", "invoke-webrequest",
@@ -220,6 +220,7 @@ SCRIPT_EXT = {"", ".sh", ".bash", ".zsh", ".ksh", ".dash", ".fish", ".command", 
 DOC_EXT = {".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc", ".html", ".css", ".csv", ".log", ".svg"}
 RUNS_ANY_FILE = {"make", "gmake", "just", "at", "batch", "parallel", "crontab", "ssh", "act"}
 COPIES = {"cp", "mv", "install", "ln", "rsync"}
+FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir", "-x", "-X")
 MAX_DEPTH = 8
 READ_ONLY_GIT = {"diff", "log", "show", "status", "blame", "ls-files", "ls-tree", "grep", "cat-file",
                  "rev-parse", "whatchanged", "shortlog"}
@@ -1270,6 +1271,9 @@ def _kind(toks, depth):
         return "decode"
     if c == "xxd" and "-r" in toks or c in ("uudecode", "gunzip", "zcat"):
         return "decode"
+    if toks[1:] in (["--version"], ["--help"]) or (
+            toks[1:] in (["-V"], ["-h"]) or toks[1:] == ["-v"] and not c.startswith("py")) and c not in SHELLS:
+        return None
     if c in SHELLS:
         return "code-from-stdin" if shell_code(toks)[0] == "stdin" else None
     if c in ("powershell", "pwsh", "cmd"):
@@ -1339,6 +1343,20 @@ def names_file(name, words):
     return any(name in w for w in words)
 
 
+def commands_in(toks):
+    """This command and those it starts: behind wrappers, one after another,
+    and after find's -exec."""
+    out = []
+    todo = [toks]
+    while todo:
+        toks = todo.pop()
+        if toks and toks not in out:
+            out.append(toks)
+            inner = [toks[i + 1:] for i, t in enumerate(toks) if t in FIND_EXEC] if toks[0] in ("find", "fd", "gfind") else []
+            todo += [strip_prefix(words)[0] for words in inner + wrapped_commands(toks)]
+    return out
+
+
 def may_run(head, everything):
     """Can the text of a heredoc opened on the line `head` run as commands? Yes,
     unless that line only stores or shows it and nothing else in the same call
@@ -1348,14 +1366,22 @@ def may_run(head, everything):
 
     def base(path):
         return re.split(r"[\\/]", path)[-1]
+
+    def filled_in(words, text):
+        """Can a placeholder of find or xargs in these words become one of the files?"""
+        marks = ["{}"] + [m.strip("'\"") for m in re.findall(r"\bxargs\b.*?\s-I\s*(\S+)", text)]
+        shapes = [re.escape(base(w)).replace(re.escape(m), ".*") for w in words[1:] for m in marks if m and m in base(w)]
+        return any(re.fullmatch(shape, b, re.I) for shape in shapes for b in bases)
     opening = list(all_pipes(head))
     own = [p for p in opening if any(opens(redirs) for _, _, redirs in p)] or opening
     if any(toks and toks[0] not in HEREDOC_SINKS for p in own for _, toks, _ in p):
         return True
+    if any(toks and toks[0] not in NEVER_RUN and "/dev/fd/63" in toks + [t for _, t in redirs]
+           for p in opening for _, toks, redirs in p):  # make -f <(cat <<EOF ...)
+        return True
     commands = [(text, toks, redirs) for p in everything for text, toks, redirs in p]
-    # A shell that reads a pipe, a group's input or <(...): what it gets can't be told apart.
-    if any(toks and toks[0] in SHELLS | {"source", "."} and _kind_of(toks) == "code-from-stdin" and not opens(redirs)
-           for _, toks, redirs in commands):
+    # An interpreter that reads a pipe, a group's input or <(...): what it gets can't be told apart.
+    if any(_kind_of(toks) == "code-from-stdin" and not opens(redirs) for _, toks, redirs in commands):
         return True
     closes_group = any(not toks and opens(redirs) for p in own for _, toks, redirs in p)  # { sh; } <<EOF
     continued = head.rstrip().endswith("|")
@@ -1365,6 +1391,14 @@ def may_run(head, everything):
               for f in bash_write_targets([":"], redirs)]  # { cat <<EOF ... } > file
     variable = any(toks[:1] == ["read"] for p in own for _, toks, _ in p) or \
         any(re.match(r"^(\w+ +)?\w+=.*\$\(.*<<", text, re.S) for text, _, _ in commands)
+    names = {w for p in own for _, toks, _ in p if toks[:1] == ["read"] for w in operands(toks[1:])}
+    names |= {m.group(1) for text, _, _ in commands for m in [re.match(r"^(?:\w+ +)?(\w+)=.*\$\(.*<<", text, re.S)] if m}
+    used = re.compile(r"\$\{?(%s)\b" % "|".join(map(re.escape, sorted(names))) if names else r"(?!)")
+    for text, toks, _ in commands:  # docker exec app sh -c "$S" or "$(cat <<EOF ...)", ssh host "$S", uv run $S
+        if toks and toks[0] not in NEVER_RUN and (used.search(text) or re.search(r"\$\(.*<<", text, re.S) and head.strip() in text) and (
+                toks[0] in RUNS_ANY_FILE or any(cmd_name(w) in SHELLS | {"eval"} for w in toks) or
+                any(used.match(c[0]) for c in commands_in(toks))):
+            return True
     if variable:  # echo "$S" > file
         files += [f for text, toks, redirs in commands if "$" in text for f in bash_write_targets(toks or [":"], redirs)]
     seen = None
@@ -1387,14 +1421,15 @@ def may_run(head, everything):
             continue
         if closes_group or script:
             return True
-        if any((toks[0] in SHELLS | {"eval", "source", "."} or toks[0].startswith("$")) and re.search(r"[$*?`\[]", text)
-               for text, toks in risky):
+        started = [(text, c) for text, toks in risky for c in commands_in(toks)]
+        if any((c[0] in SHELLS | {"eval", "source", "."} or c[0].startswith("$")) and
+               (re.search(r"[$*?`\[]", text) or filled_in(c, text)) for text, c in started):
             return True
         words = [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]] + [text for text, _, _ in p]
         if any(names_file(b, words) for b in bases - docs):
             return True
         # A document runs only when it is the command, or a shell or make gets it.
-        commands_run = [c[0].lower() for _, toks in risky for c in [toks] + wrapped_commands(toks) if c]
+        commands_run = [c[0].lower() for _, c in started]
         if any(names_file(b.lower(), commands_run) for b in docs):
             return True
         if any(names_file(b, words) for b in docs) and any(
@@ -1595,7 +1630,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
             toks = toks[:1]
     elif toks[0] in ("find", "fd", "gfind"):  # find ... -exec CMD {} ;
         for i, t in enumerate(toks):
-            if t in ("-exec", "-execdir", "-ok", "-okdir", "-x", "-X") and toks[i + 1:]:
+            if t in FIND_EXEC and toks[i + 1:]:
                 inside(toks[i + 1:], [None] if t in ("-execdir", "-okdir") else scan.dirs)
     for words in wrapped_commands(toks):
         moved = target_dirs(toks[:max(1, len(toks) - len(words))], [], scan.dirs, project=False)
@@ -1609,21 +1644,27 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     if toks[0] == "gh":
         check_gh(toks, scan, assigns)
     named = toks
+    # A setting given with -c can be a program git starts (core.pager, core.sshCommand).
+    settings = [v for t, v in zip(toks[:toks.index(sub)], toks[1:]) if t in ("-c", "--config-env")] if sub in toks else []
     if toks[0] == "gh" or sub in ("commit", "tag", "merge", "notes", "stash"):  # prose, not paths
         before, attached = (r"^(-[aqsvenpz]*m|--message)$", r"^(-[aqsvenpz]*m.|--message=)") if sub else \
             (r"^(-[mtbn]|--(message|title|body|subject|notes))$", r"^(-m.|--(message|title|body|subject|notes)=)")
         named = [t for i, t in enumerate(toks) if not (i and re.match(before, toks[i - 1])) and not re.match(attached, t, re.S)]
     if sub in ("branch", "switch", "push"):  # these take no paths, but push can name a program to start
-        named = [t for i, t in enumerate(toks) if "::" in t or any(re.match(r"^--(rec|exe)", x) for x in toks[max(0, i - 1):i + 1])]
+        named = settings + [t for i, t in enumerate(toks) if "::" in t or any(
+            re.match(r"^--(rece|e)", x) for x in toks[max(0, i - 1):i + 1])]
     elif sub in ("checkout", "worktree"):
         named = [t for i, t in enumerate(toks) if not (i and toks[i - 1] in ("-b", "-B", "--orphan"))]
     named = named + [t for op, t in redirs if op != "<<<" and not op.startswith("<<")]
     in_name = r"(^|[^\w-])integration-policy" if toks[0] in ("git", "gh") else "integration-policy"  # not in a branch's name
-    refs_policy = any((re.search(in_name, t.lower()) or re.search(r"(^|[^\w.-])\.craftsman(/|$)", canon(t)))
-                      for t in named)
+
+    def on_policy(words):
+        return any(re.search(in_name, t.lower()) or re.search(r"(^|[^\w.-])\.craftsman(/|$)", canon(t)) for t in words)
+    refs_policy = on_policy(named)
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
     writes = bash_write_targets(toks, redirs, here)
-    read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT) or validates(toks) or
+    read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not on_policy(settings)) or
+                 validates(toks) or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
     if refs_policy and not read_only:
         scan.floor("deny", "policy tamper: `%s` touches the integration policy and may write or delete it. "
@@ -1752,10 +1793,17 @@ def parse_runner(toks, runner, scan, depth, assigns):
         rest = [re.sub(r"^--(?=\w)", "-", t) for t in rest]
     given = first_operands(rest, value_flags | pkg_flags, eco == "go")
     if "--xargs" in assigns:
-        call = any(t in ("-c", "--call") or t.startswith("--call=") for t in rest)
         marks = [a.partition("=")[2] for a in assigns if a.startswith("--placeholder=")]
+        calls = [v for t, v in zip(rest, rest[1:]) if t in ("-c", "--call")] + [t[7:] for t in rest if t.startswith("--call=")]
+        calls = calls if eco == "npm" else []
+        given = [t for t in given if t not in calls]
         filled = any(t.startswith(m) or eco == "go" and m in t and not t.startswith((".", "/")) for m in marks for t in given)
-        if call or not given or filled:
+        # npm exec -c 'eslint {}' fills in an argument; '{}' or 'sh -c {}' a command.
+        for m in marks:
+            calls = [body.replace(m, "xargs-word") for body in calls]
+        starts = [c[0] for body in calls for p in all_pipes(body) for _, toks, _ in p for c in commands_in(toks)]
+        into_call = any("xargs-word" in c or c in SHELLS | {"eval"} for c in starts)
+        if calls and (not marks or into_call) or not given and not calls or filled:
             scan.runners.append((eco, "", "whatever xargs passes to `%s`" % " ".join(prefix), "pkg", [None]))
         elif given:  # what follows the command can't choose another directory
             assigns = [a for a in assigns if a != "--xargs"]

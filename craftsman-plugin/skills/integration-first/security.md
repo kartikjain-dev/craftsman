@@ -189,8 +189,9 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   whatever runs can't fetch or exfiltrate.
 - **Writes it can't see:** a manifest written by a program the guard doesn't know, by a script, or by
   copying a whole directory or a glob. Control: the base branch's review and the preflight.
-- **A heredoc saved by one call and run by a later one**, or run by a program that finds the file by
-  itself. Control: the sandbox.
+- **A heredoc saved by one call and run by a later one**, run by a program that finds the file by
+  itself (`make` without `-f`), piped as a group into a wrapper it doesn't know (`{ cat <<EOF … } |
+  docker exec -i app sh`), or written as `crontab` schedule lines. Control: the sandbox.
 - **Scripts of `gem install`, `cargo install`/`build`, `go get`, `bundle add` and `composer require`:** these are treated as
   dependency additions (by policy mode), not as script execution. Control: the sandbox.
 - **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an

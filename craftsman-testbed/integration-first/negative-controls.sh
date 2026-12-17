@@ -210,7 +210,7 @@ py_mutant "wrapped commands not judged (M1)" "WRAPPER" '"    for words in wrappe
 
 # Independent review of 5dcdbd7, again at least one per finding.
 py_mutant "packages named through xargs ignored (2nd, 1)" "XARGS" '"names.append((\"packages named through xargs\", \"\"))"' '"pass"'
-py_mutant "a runner fed by xargs ignored (2nd, 1)" "XARGS" '"        if call or not given or filled:"' '"        if False:"'
+py_mutant "a runner fed by xargs ignored (2nd, 1)" "XARGS" '"        if calls and (not marks or into_call) or not given and not calls or filled:"' '"        if False:"'
 py_mutant "a subcommand fed by xargs ignored (2nd, 1)" "XARGS" '"if \"--xargs\" in assigns and toks[0] != \"claude\" and"' '"if False and"'
 py_mutant "go run module@version allowed (2nd, 2)" "REMOTE-RUN" '"if \"@\" in t and not t.startswith((\".\", \"/\")):"' '"if False:"'
 py_mutant "uv run with a URL allowed (2nd, 2)" "REMOTE-RUN" '"if prefix == [\"uv\", \"run\"] and any("' '"if False and any("'
@@ -225,7 +225,7 @@ py_mutant "option values read as packages (2nd, 9)" "PROSE" '"\"--omit\", \"--in
 py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '" and not nested and not bash_write_targets"' '" and not bash_write_targets"'
 
 # Third review, of 1b781f5.
-py_mutant "a shell reading <(...) not judged (3rd, H1)" "HEREDOC-RUN" '"if any(toks and toks[0] in SHELLS | {\"source\", \".\"} and _kind_of(toks)"' '"if any(False and _kind_of(toks)"'
+py_mutant "a program reading <(...) not judged (3rd, H1)" "HEREDOC-RUN" '"\"/dev/fd/63\" in toks + [t for _, t in redirs]"' '"False"'
 py_mutant "file names compared as raw text (3rd, M2)" "HEREDOC-RUN" '"        words = [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]] + [text for text, _, _ in p]"' '"        words = [text for text, _, _ in p]"'
 py_mutant "copies not followed (3rd, M3)" "HEREDOC-RUN" '"    while seen != len(files):"' '"    while False:"'
 py_mutant "a document read by any command judged (3rd, M3)" "HEREDOC-RUN" '"for b in bases - docs):\n            return True"' '"for b in bases):\n            return True"'
@@ -234,15 +234,24 @@ py_mutant "npm given directory options it lacks (3rd, H2)" "SUB-FLAG" '"{t: (\"-
 py_mutant "go --flag not read as -flag (3rd, H3)" "REMOTE-RUN" '"        rest = [re.sub(r\"^--(?=\\w)\", \"-\", t) for t in rest]"' '"        pass"'
 py_mutant "uv run options searched twice only (3rd, H3)" "REMOTE-RUN" '" or SWITCH.match(before):"' '" or SWITCH.match(before) or len(out) > 1:"'
 py_mutant "an xargs placeholder as subcommand ignored (3rd, H3)" "XARGS" '"    marks = [a.partition(\"=\")[2] for a in assigns if"' '"    marks = [a for a in [] if"'
-py_mutant "npm exec -c fed by xargs ignored (3rd, H3)" "XARGS" '"if call or not given or filled:"' '"if not given and not call or filled:"'
+py_mutant "npm exec -c fed by xargs ignored (3rd, H3)" "XARGS" '"if calls and (not marks or into_call) or not given and not calls or filled:"' '"if not given and not calls or filled:"'
 py_mutant "a branch name read as a path (3rd, M3)" "PROSE" '"    if sub in (\"branch\", \"switch\", \"push\"):  # these take no paths, but"' '"    if False:  # these take no paths, but"'
 
 # Fourth review, of 610a02c.
 py_mutant "a document run by its own name ignored (4th, H1)" "HEREDOC-RUN" '"        if any(names_file(b.lower(), commands_run) for b in docs):"' '"        if False:"'
-py_mutant "a document run behind a wrapper ignored (4th, H1)" "HEREDOC-RUN" '"for c in [toks] + wrapped_commands(toks) if c]"' '"for c in [toks] if c]"'
-py_mutant "a placeholder as the runner's package ignored (4th, H2)" "XARGS" '"if call or not given or filled:"' '"if call or not given:"'
+py_mutant "a document run behind a wrapper ignored (4th, H1)" "HEREDOC-RUN" '"for text, toks in risky for c in commands_in(toks)]"' '"for text, toks in risky for c in [toks]]"'
+py_mutant "a placeholder as the runner's package ignored (4th, H2)" "XARGS" '"if calls and (not marks or into_call) or not given and not calls or filled:"' '"if calls and (not marks or into_call) or not given and not calls:"'
 py_mutant "programs git push starts ignored (4th, M1)" "PROSE" '"if \"::\" in t or any("' '"if False and any("'
 py_mutant "one option list for every Node tool (4th, M3)" "SUB-FLAG" '"    common = NODE_VALUE_FLAGS.get(toks[0], {\"--registry\"}) if eco == \"npm\" else VALUE_FLAGS_COMMON"' '"    common = VALUE_FLAGS_COMMON"'
+
+# Fifth review, of 29a270f.
+py_mutant "only a plain shell counts as reading code (5th, H1)" "HEREDOC-RUN" '"if any(_kind_of(toks) == \"code-from-stdin\" and not opens(redirs)"' '"if any(toks and toks[0] in SHELLS and _kind_of(toks) == \"code-from-stdin\" and not opens(redirs)"'
+py_mutant "stored text given to a shell in a container ignored (5th, H1)" "HEREDOC-RUN" '"(used.search(text) or re.search("' '"(False and re.search("'
+py_mutant "a file that find or xargs fills in ignored (5th, H1)" "HEREDOC-RUN" '" or filled_in(c, text)) for text, c in started"' '") for text, c in started"'
+py_mutant "a version check counts as reading code (5th, H1)" "HEREDOC-RUN" '"    if toks[1:] in ([\"--version\"], [\"--help\"]) or ("' '"    if False and ("'
+py_mutant "git settings that name a program ignored (5th, M1)" "PROSE" '"        named = settings + ["' '"        named = ["'
+py_mutant "a pager setting on a reading git call ignored (5th, M1)" "PROSE" '" and not on_policy(settings))"' '")"'
+py_mutant "every placeholder in npm exec -c denied (5th, M2)" "XARGS" '"into_call = any("' '"into_call = True or any("'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
