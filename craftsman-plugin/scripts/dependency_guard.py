@@ -215,9 +215,10 @@ HEREDOC_SINKS = READ_ONLY_CMDS | {"tee", "git", "gh", "sort", "sed", "patch", "r
 # Next to a heredoc that writes a file, these never run that file.
 NEVER_RUN = HEREDOC_SINKS | FILTERS | {"mkdir", "touch", "chmod", "chown", "cd", "pushd", "popd", "rm", "rmdir", "true", "false",
                                        ":", "sleep", "set", "export", "local", "unset", "exit", "wait", "pwd", "date",
-                                       "for", "done", "fi", "esac"}
+                                       "for", "done", "fi", "esac", "}"}
 # Files a shell (or make, or git) reads as commands; a name with no extension counts too.
 SCRIPT_EXT = {"", ".sh", ".bash", ".zsh", ".ksh", ".dash", ".fish", ".command", ".mk", ".bats", ".ps1", ".cmd", ".bat", ".envrc"}
+CODE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua"}  # run by an interpreter of their own
 # Files that are read, not run, unless a command below or a shell gets them.
 DOC_EXT = {".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc", ".html", ".css", ".csv", ".log", ".svg"}
 RUNS_ANY_FILE = {"make", "gmake", "just", "at", "batch", "parallel", "crontab", "ssh", "act"}
@@ -1388,11 +1389,11 @@ def listed_names(toks):
         return []
     if toks[:1] == ["find"] and not {"!", "-not", "-o", "-or", ",", "-prune"} & set(toks):
         return [v.lower() for t, v in zip(toks, toks[1:]) if t in ("-name", "-iname")]
-    listed = [w for t, w in zip(toks[1:], toks[2:]) if not w.startswith(("-", ":")) and not re.match(
-        r"^(-x|-X|--exclude|--exclude-from|--exclude-per-directory)$", t)] if toks[:2] == ["git", "ls-files"] else \
+    listed = [w for t, w in zip(toks[1:], toks[2:]) if not w.startswith(("-", ":!", ":^", ":(exclude)")) and not re.match(
+        r"^(-\w*[xX]|--exclude|--exclude-from|--exclude-per-directory)$", t)] if toks[:2] == ["git", "ls-files"] else \
         operands(toks[1:]) if toks[:1] == ["ls"] else []
     names = [re.split(r"[\\/]", w)[-1].lower() for w in listed]
-    sure = all("*" in n and os.path.splitext(n)[1] and (toks[0] != "ls" or os.path.splitext(n)[1] in SCRIPT_EXT) for n in names)
+    sure = not any(w.startswith(":") for w in listed) and all("*" in n and os.path.splitext(n)[1] and (toks[0] != "ls" or os.path.splitext(n)[1] in SCRIPT_EXT) for n in names)
     return names if sure else []
 
 
@@ -1440,12 +1441,16 @@ def spellings(said, word, depth=0):
     return tuple(w for v in found for w in spellings(said, word[:m.start()] + v + word[m.end():], depth + 1))
 
 
-def braces(word, depth=0):
-    """s.{txt,sh} as the words the shell makes of it."""
-    m = re.search(r"(?<!\$)\{([^{}\s]*,[^{}\s]*)\}", word)
-    if not m or depth > 3:
-        return [word]
-    return [w for part in m.group(1).split(",")[:20] for w in braces(word[:m.start()] + part + word[m.end():], depth + 1)]
+def braces(word):
+    """s.{txt,sh} as the words the shell makes of it; a word with too many is left alone."""
+    words = [word]
+    while len(words) < 100:
+        m = re.search(r"(?<!\$)\{([^{}\s]*,[^{}\s]*)\}", words[0])
+        if not m:
+            return words
+        words = [w[:m.start()] + part + w[m.end():] for w in words for m in [re.search(r"(?<!\$)\{([^{}\s]*,[^{}\s]*)\}", w)] if m
+                 for part in m.group(1).split(",")]
+    return [word]
 
 
 def filled_pipes(everything, said):
@@ -1673,6 +1678,15 @@ def may_run(head, everything):
     # The text stays in its own file: cat > file <<EOF. Otherwise a later group may print it too.
     kept = not continued and all(any(re.match(r"^(1|&)?>>?\|?$", op) and re.match(r"^(?!/dev/|/proc/)", t)
                                      for op, t in redirs) for p in own for _, _, redirs in p if opens(redirs))
+    held = {}  # what a variable was read from: X=$(cat s.txt), mapfile -t L < s.txt
+    for text, toks, redirs in commands:
+        m = SETS.match(text)
+        if m and re.search(r"\$\(|`", m.group(2) or m.group(4) or ""):
+            held.setdefault(m.group(1) or m.group(3), []).extend(re.split(r"[\s\"'()`;|&<>]+", m.group(2) or m.group(4)))
+        elif toks[:1] in (["read"], ["mapfile"], ["readarray"]):
+            for name in re.findall(r"\w+", " ".join(toks[1:])):
+                held.setdefault(name, []).extend(t for _, t in redirs)
+    renamed = set()  # names made from the name of a file that is read: envsubst < "$f" > "${f%.tpl}"
     moves, before, shown, unsure = [], [], set(), False  # what each pipeline that writes a file can have read
     for p in everything:
         words = [] if any(opens(redirs) for _, _, redirs in p) else [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]]
@@ -1686,6 +1700,13 @@ def may_run(head, everything):
         spelled = {(w, x) for w in words if w not in printed for x in spellings(said, w) if not re.search(r"\s", x)}
         shapes = {name_shape(x) for w, x in spelled if x != w or FILLED in x or re.search(r"[*?\[]", x)}
         sure = {name_shape(x) for w, x in spelled if FILLED not in x and OUTSIDE not in x and (x != w or re.search(r"[*?\[]", x))}
+        uses = {v for w in words if w not in targets for v in re.findall(r"\$\{?(\w+)", w)}
+        renamed |= {f for f in targets if set(re.findall(r"\$\{(\w+)[%#/]", f)) & uses or any(
+            name in re.findall(r"\$\{?(\w+)", f) and source & uses for name, source in sets)}
+        inside = [w for v in uses for w in held.get(v, []) if w]
+        if inside and targets:  # echo "$X" > file
+            moves.append((inside, {name_shape(x) for w in inside for x in spellings(said, w) if re.search(r"[*?\[]", x)}, False, targets, True))
+            words = words + inside
         before += words
         shown |= shapes
         unsure = unsure or any(toks[:1] == ["xargs"] or {"-exec", "-execdir"} & set(toks) or re.match(r"^\W*(\w+\s+)?xargs\b", text) or
@@ -1696,9 +1717,13 @@ def may_run(head, everything):
         if any(not toks or toks[0] in groups for _, toks, _ in p):
             if not kept:
                 files += targets
-            moves.append((list(before), set(shown), unsure, targets))
+            if re.match(r"^\W*exec\b", p[0][0]):  # exec > file: what every later command prints
+                everything_read = [w for q in everything if not any(opens(r) for _, _, r in q) for _, t, r in q for w in t + [f for _, f in r]]
+                moves.append((everything_read, set(shown), unsure, targets, True))
+            else:
+                moves.append((list(before), set(shown), unsure, targets, True))
         else:
-            moves.append((words, sure, False, targets))
+            moves.append((words[:len(words) - len(inside)], sure, False, targets, False))
     loose, known, maybe = [], set(), set()  # loose: files that may hold the text, which count when a later command names them
     while True:  # copies, and copies of copies; each pass looks only for the names that the last one added
         new, perhaps = {base(f) for f in files} - {""} - known, {base(f) for f in loose} - {""} - maybe
@@ -1707,10 +1732,10 @@ def may_run(head, everything):
         known |= new
         maybe |= perhaps
         shaped = {name_shape(b) for b in new | perhaps}
-        for words, shapes, unsure, targets in moves:
-            if any(names_file(b, words) for b in new):
+        for words, shapes, unsure, targets, group in moves:
+            if not group and any(names_file(b, words) for b in new):
                 files += [f for f in targets if f not in files]
-            elif unsure or any(may_meet(x, b) for x in shapes for b in shaped) or any(names_file(b, words) for b in perhaps):
+            elif unsure or any(may_meet(x, b) for x in shapes for b in shaped) or any(names_file(b, words) for b in new | perhaps):
                 loose += [f for f in targets if f not in loose]
         if not known | maybe:
             break
@@ -1719,17 +1744,20 @@ def may_run(head, everything):
     docs = {b for b in bases if os.path.splitext(b)[1].lower() in DOC_EXT or re.match(r"(docker|container)file", b, re.I)}
     docs |= {base(f) for f in files if re.search(r"(^|[\\/])\.github[\\/]workflows[\\/][^\\/]+\.ya?ml$", f)}
     script = any(re.search(r"[$*?`\[{]", b) or os.path.splitext(b)[1].lower() in SCRIPT_EXT for b in bases - docs)
-    hooks = any(re.search(r"(^|[\\/])(hooks|\.husky)[\\/]", f) for f in files + loose)
+    hooks = any(re.search(r"(^|[\\/])([\w.-]*hooks|\.husky)[\\/]", f) for f in files + loose) or any(
+        "core.hookspath" in text.lower() for text, _, _ in commands)
     loose = {base(f) for f in loose} - bases - {""}
     bases |= loose
-    docs |= {b for b in loose if os.path.splitext(b)[1].lower() not in SCRIPT_EXT - {""}}
-    stored |= {shape for b in loose for shape in [name_shape(b)] if any(shape)}
+    docs |= {b for b in loose if os.path.splitext(b)[1].lower() not in SCRIPT_EXT - {""} | CODE_EXT}
+    stored |= {shape for b in loose for shape in [name_shape(b)] if any(shape) or b in {base(f) for f in renamed}}
     for p in everything:
         risky = [(text, toks) for text, toks, _ in p if toks and toks[0] not in COPIES and
                  (toks[0] not in NEVER_RUN or hooks and toks[0] == "git")]
         if not risky:
             continue
-        if closes_group or script:
+        if closes_group or script or hooks and any(toks[0] == "git" for _, toks in risky):
+            return True
+        if any(toks[0] in RUNS_ANY_FILE for _, toks in risky) and {b.lower() for b in loose} & {"makefile", "gnumakefile", "justfile"}:
             return True
         words = [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]] + [text for text, _, _ in p]
         if any(names_file(b, words) for b in bases - docs):

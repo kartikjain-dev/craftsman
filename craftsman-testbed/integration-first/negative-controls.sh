@@ -276,29 +276,36 @@ py_mutant "a variable in the stored file name not filled in (8th, H2)" "HEREDOC-
 py_mutant "a default given to a variable ignored (8th, M1)" "HEREDOC-RUN" '"r\"\\$\\{%s:?=|\\b(?:read|"' '"r\"\\$\\{%s:::|\\b(?:read|"'
 py_mutant "a copy of the variable that holds the text ignored (8th, M2)" "HEREDOC-RUN" '"        names |= {name for name, uses in sets if uses & names}"' '"        pass"'
 py_mutant "the names a find looks for applied to every word (8th, M2)" "HEREDOC-RUN" '"not names or not limited or any(may_meet("' '"not names or any(may_meet("'
-py_mutant "braces not read as a list of names (8th)" "HEREDOC-RUN" '"    if not m or depth > 3:"' '"    if True:"'
+py_mutant "braces not read as a list of names (8th)" "HEREDOC-RUN" '"    while len(words) < 100:"' '"    while False:"'
 
 # Ninth review, of 1d631fc.
 py_mutant "a command held in a variable not written out (9th, H1)" "HEREDOC-RUN" '"    everything = filled_pipes(everything, said)"' '"    pass"'
 py_mutant "the output of a command hides the fixed name after it (9th, H1)" "HEREDOC-RUN" '"        out.append(re.sub(r\"\\$\\([^()]*\\)\", FILLED, v))"' '"        out.append(v)"'
 py_mutant "a variable name in capitals taken for a word (9th, M1)" "HEREDOC-RUN" '"    name = used.pop() if len(used) == 1 else name"' '"    name = name"'
 py_mutant "a list read by a while loop not followed (9th, M1)" "HEREDOC-RUN" '"        names = listed_names(p[0][1]) if loop and not read_again else []"' '"        names = []"'
-py_mutant "a git listing of a folder taken for file names (9th, L)" "HEREDOC-RUN" '"    sure = all(\"*\" in n and"' '"    sure = all(True or"'
+py_mutant "a git listing of a folder taken for file names (9th, L)" "HEREDOC-RUN" '"and all(\"*\" in n and"' '"and all(True or"'
 py_mutant "a shell found by command -v not read as the shell (9th, M2)" "HEREDOC-RUN" '"        if found:  # $(command -v sh) file"' '"        if False:"'
 py_mutant "a program that can start another taken for one that shows text (9th, L)" "HEREDOC-RUN" '"toks and toks[0] not in SHOWS for p"' '"toks and toks[0] not in NEVER_RUN for p"'
 py_mutant "an assignment read as a command (9th)" "HEREDOC-RUN" '"        if only_sets and not"' '"        if False and not"'
 
 # Tenth review, of a60dbda.
 py_mutant "what a group or loop writes to a file ignored (10th, H1)" "HEREDOC-RUN" '"        if any(not toks or toks[0] in groups for _, toks, _ in p):"' '"        if False:"'
-py_mutant "files that git leaves out taken for those it lists (10th, M2)" "HEREDOC-RUN" '"if not w.startswith((\"-\", \":\"))"' '"if not w.startswith(\"-\")"'
+py_mutant "files that git leaves out taken for those it lists (10th, M2)" "HEREDOC-RUN" '"if not w.startswith((\"-\", \":!\", \":^\", \":(exclude)\"))"' '"if not w.startswith(\"-\")"'
 py_mutant "the name of a container taken for what its shell reads (10th, M3)" "HEREDOC-RUN" '"for w in (t if t is not toks else [])"' '"for w in (t if True else [])"'
 py_mutant "a shell among several values of a variable ignored (10th, L)" "HEREDOC-RUN" '"                shells = [w for w in one if"' '"                shells = [w for w in [] if"'
 py_mutant "a loop fed from a file taken to read the pipe (10th)" "HEREDOC-RUN" '"if loop and not read_again else []"' '"if loop else []"'
 py_mutant "a copy made through a glob or a variable not followed (10th)" "HEREDOC-RUN" '"unsure or any(may_meet(x, b) for x in shapes for b in shaped)"' '"unsure"'
 py_mutant "what a function writes to a file ignored (10th)" "HEREDOC-RUN" '"    groups |= {p[0][1][0] for"' '"    _ = {p[0][1][0] for"'
 py_mutant "a copy made in bash -c not followed (10th)" "HEREDOC-RUN" '"if toks and toks[0] in SHELLS and shell_code(toks)[0] == \"code\""' '"if False"'
-py_mutant "a name in an earlier command not held against a later group (11th)" "HEREDOC-RUN" '"moves.append((list(before), set(shown), unsure, targets))"' '"pass"'
+py_mutant "a name in an earlier command not held against a later group (11th)" "HEREDOC-RUN" '"moves.append((list(before), set(shown), unsure, targets, True))"' '"pass"'
 py_mutant "a possible copy not judged when it is run (11th)" "HEREDOC-RUN" '"    loose = {base(f) for f in loose} - bases - {\"\"}"' '"    loose = set()"'
+py_mutant "a document named earlier taken for what a later group prints (12th, H1)" "HEREDOC-RUN" '"            if not group and any(names_file(b, words) for b in new):"' '"            if any(names_file(b, words) for b in new):"'
+py_mutant "a git hook that may hold the text ignored (12th, M1)" "HEREDOC-RUN" '" or hooks and any(toks[0] == \"git\" for _, toks in risky):"' '":"'
+py_mutant "exec > file ignored (12th, M2)" "HEREDOC-RUN" '"if re.match(r\"^\\W*exec\\b\", p[0][0]):"' '"if False:"'
+py_mutant "a possible copy run by its own interpreter ignored (12th, M3)" "HEREDOC-RUN" '" - {\"\"} | CODE_EXT}"' '" - {\"\"}}"'
+py_mutant "a name made from a stored file name not followed (12th)" "HEREDOC-RUN" '" or b in {base(f) for f in renamed}"' '""'
+py_mutant "text read into a variable and written out not followed (12th)" "HEREDOC-RUN" '"        if inside and targets:"' '"        if False:"'
+py_mutant "a hooks folder set with core.hooksPath ignored (12th)" "HEREDOC-RUN" '"\"core.hookspath\" in text.lower()"' '"False"'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
