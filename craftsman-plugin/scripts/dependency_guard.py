@@ -218,7 +218,10 @@ NEVER_RUN = HEREDOC_SINKS | FILTERS | {"mkdir", "touch", "chmod", "chown", "cd",
                                        "for", "done", "fi", "esac", "}"}
 # Files a shell (or make, or git) reads as commands; a name with no extension counts too.
 SCRIPT_EXT = {"", ".sh", ".bash", ".zsh", ".ksh", ".dash", ".fish", ".command", ".mk", ".bats", ".ps1", ".cmd", ".bat", ".envrc"}
-GIT_HOOK = re.compile(r"^((pre|post|prepare|commit|applypatch|fsmonitor|reference|update|push|sendemail|proc)-[a-z0-9-]+|update)$")
+GIT_HOOKS = """applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit
+    pre-rebase post-checkout post-merge pre-push pre-receive post-receive post-update push-to-checkout reference-transaction
+    pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman post-index-change""".split()
+HOOKS_DIR = re.compile(r"(^|[\\/=])([\w.-]*hooks|\.husky)[\\/]*$")
 CODE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua"}  # run by an interpreter of their own
 # Files that are read, not run, unless a command below or a shell gets them.
 DOC_EXT = {".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc", ".html", ".css", ".csv", ".log", ".svg"}
@@ -230,6 +233,7 @@ CONTAINERS = {"docker", "podman", "nerdctl", "kubectl"}
 COPIES = {"cp", "mv", "install", "ln", "rsync"}
 FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch")
 MAX_DEPTH = 8
+MAX_DIRS = 64
 FILLED = "\ue001"  # stands for text that find, xargs or the shell fills in
 OUTSIDE = "\ue002"  # stands for a variable that this call doesn't set
 GLOB = re.compile(r"(?:%s|\{[^{}]*(?:,|\.\.)[^{}]*\}|\$\(.*\)|\$\(.*|`.*`|`.*|\$\{[^}]*\}|\$\w+|\$.|[*?]|\[[^\]]*\])+" % FILLED, re.S)
@@ -1795,11 +1799,7 @@ def may_run(head, everything):
     docs = {b for b in bases if os.path.splitext(b)[1].lower() in DOC_EXT or re.match(r"(docker|container)file", b, re.I)}
     docs |= {base(f) for f in files if re.search(r"(^|[\\/])\.github[\\/]workflows[\\/][^\\/]+\.ya?ml$", f)}
     script = any(re.search(r"[$*?`\[{]", b) or os.path.splitext(b)[1].lower() in SCRIPT_EXT for b in bases - docs)
-    # A git hook: its name and its folder can stand in two paths, cp scripts/pre-commit .git/hooks/
-    hooked = [f for f in files + loose + [f for move in moves for f in move[3]] if re.search(r"(^|[\\/])([\w.-]*hooks|\.husky)([\\/]|$)", f)]
-    if any(re.search(r"core\.hookspath|--git-path\s+hooks", text, re.I) for text, _, _ in commands):
-        hooked = files + loose
-    hooks = hooked and any(GIT_HOOK.match(base(f)) for f in files + loose) or any(re.search(r"[$`*?{]", base(f)) for f in hooked if f in files + loose)
+    targets = files + loose + [f for move in moves for f in move[3]]
     loose = {base(f) for f in loose} - bases - {""}
     bases |= loose
     docs |= {b for b in loose if os.path.splitext(b)[1].lower() not in SCRIPT_EXT - {""} | CODE_EXT}
@@ -1815,6 +1815,7 @@ def may_run(head, everything):
     while grown != len(carriers):  # n=$(basename "$f")
         grown = len(carriers)
         carriers |= {name for name, uses in sets if uses & carriers}
+    named = set()  # files whose name comes from that of a stored one
     for b in loose & set(built):
         how = built[b]
         for _ in range(3):  # o=$(basename "$f" .tpl); cp "$f" "$o"
@@ -1827,6 +1828,15 @@ def may_run(head, everything):
             how = re.sub(r"\$\([^()]*\)|`[^`]*`", lambda m: m.group(0) if carriers & set(re.findall(r"\$\{?(\w+)", m.group(0))) else "x", how)
         if carriers & set(re.findall(r"\$\{?(\w+)", how)):
             stored |= {name_shape(n) for name in literal for n in changed_names(name, how)}
+            named.add(b)
+    # Git runs a hook when the text can have the name of one and the call puts files in a hooks folder.
+    def a_hook(shape):
+        return any(may_meet(shape, (hook,)) for hook in GIT_HOOKS)
+    hooks = any(re.search(r"core\.hookspath(?![ =\"']*/dev/null)|--git-path\s+hooks", text, re.I) for text, _, _ in commands)
+    hooks = hooks or any(HOOKS_DIR.search(w) for _, toks, _ in commands if toks and toks[0] in COPIES | {"cd", "pushd", "ln", "install", "rsync"}
+                         for t in toks[1:] for w in spellings(said, t))
+    into = [f for f in targets if HOOKS_DIR.search(re.split(r"[^\\/]*$", f)[0]) and a_hook(name_shape(f))]
+    hooks = (hooks or bool(into)) and any(map(a_hook, stored)) or any(base(f) in (loose | bases) - named - literal for f in into)
     for p in everything:
         risky = [(text, toks) for text, toks, _ in p if toks and toks[0] not in COPIES and
                  (toks[0] not in NEVER_RUN or hooks and toks[0] == "git")]
@@ -1954,7 +1964,9 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe)
             if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
                 moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
-                possible = list(possible) + [d for d in moved if d not in possible]
+                new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
+                # Every cd may or may not have happened, so the list can double each time. Past the limit: can't be followed.
+                possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None])
                 here = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
         fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
     scan.dirs, scan.reading = entry_dirs, outer_reading

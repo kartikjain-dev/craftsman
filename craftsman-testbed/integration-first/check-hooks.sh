@@ -885,6 +885,7 @@ web|yarn workspace other add scoped-pkg@1.2.3
 web|cd ../other && npm i scoped-pkg@1.2.3
 web|pushd ../other && npm i scoped-pkg@1.2.3
 web|cd ../other; npm i scoped-pkg@1.2.3
+web|cd a; cd b; cd c; cd d; cd e; cd f; cd g; cd h; cd i; cd j; cd ../other; npm i scoped-pkg@1.2.3
 web|cd "$ELSEWHERE" && npm i scoped-pkg@1.2.3
 web|cd - && npm i scoped-pkg@1.2.3
 web|env -C ../other npm i scoped-pkg@1.2.3
@@ -899,6 +900,7 @@ web|ln -sfn ../other x && cd x && npm i scoped-pkg@1.2.3
 .|bash -c 'cd web' && npm i scoped-pkg@1.2.3
 docs|npm i docs-pkg@1.2.3
 EOF
+expect_silent "TARGET a script that visits 40 directories is read in time" "$(json_bash "$(for n in $(seq 40); do printf 'cd pkg%s; npm test; cd ..\n' "$n"; done)")"
 printf '{"packages":{"":{},"node_modules/root-pkg":{"version":"1.2.3","integrity":"sha512-b3RoZXJvdGhlcg=="}}}\n' > "$PROJ/other/package-lock.json"
 expect "TARGET-LOCK the lockfile of the directory installed into is the one compared" "$(json_bash 'npm i root-pkg@1.2.3 --prefix other')" deny "differs from the approved digest"
 expect_silent "TARGET-LOCK another directory's lockfile does not matter" "$(json_bash 'npm i root-pkg@1.2.3 --prefix web')"
