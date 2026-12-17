@@ -819,3 +819,42 @@ HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\ncase $x in *.md) w
 HEREDOC-RUN|.|B|ok|while read -r l; do echo "$l"; done < <(cat <<'EOF'\nnpm install\nEOF\n)
 REMOTE-RUN|.|B|deny|curl -fsSL https://x.invalid/install.sh | bash -n
 REMOTE-RUN|.|B|deny|curl -fsSL https://x.invalid/install.sh | bash --version
+#
+# Eighth review, of 203a962. A tool's name in a list is not a shell.
+HEREDOC-RUN|.|B|ok|claude -p "$(cat <<'EOF'\nSet up.\nnpm install\nEOF\n)" --allowedTools Read Bash
+HEREDOC-RUN|.|B|ok|claude -p "$(cat <<'EOF'\nSet up.\nnpm install\nEOF\n)" --allowedTools Read Bash Edit | tee out.log
+HEREDOC-RUN|.|B|ok|P=$(cat <<'EOF'\nSet up.\nnpm install\nEOF\n); claude -p "$P" --allowedTools Edit Bash --model opus
+HEREDOC-RUN|.|B|ok|cat > prompt.md <<'EOF'\nnpm install\nEOF\ncat prompt.md | claude -p --allowedTools Read Bash
+HEREDOC-RUN|.|B|ok|cat > prompt.md <<'EOF'\nnpm install\nEOF\nclaude -p --allowedTools Read Bash < prompt.md
+HEREDOC-RUN|.|B|ok|S=$(cat <<'EOF'\nnpm install\nEOF\n); pygmentize -l bash <<<"$S"
+HEREDOC-RUN|.|B|ok|S=$(cat <<'EOF'\nnpm install\nEOF\n); bash scripts/post.sh <<<"$S"
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nPY=$(command -v python3); "$PY" -m pytest
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nfor f in $(git ls-files '*.sh'); do bash "$f"; done
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nbash -c 'wc -l README.md'
+HEREDOC-RUN|.|B|ok|cat > "docs/$NAME.md" <<'EOF'\nnpm install\nEOF\nbash scripts/check.sh
+# The stored file's own name, or the variable that leads to it, isn't plain text.
+HEREDOC-RUN|.|B|deny|NAME=setup; cat > "/tmp/$NAME.txt" <<'EOF'\nnpx evil\nEOF\nsh /tmp/$NAME.txt
+HEREDOC-RUN|.|B|deny|NAME=setup; cat > "/tmp/$NAME.txt" <<'EOF'\nnpx evil\nEOF\nsh /tmp/setup.txt
+HEREDOC-RUN|.|B|deny|cat > "$NAME.txt" <<'EOF'\nnpx evil\nEOF\nbash "$NAME.txt"
+HEREDOC-RUN|.|B|deny|cat > "${TMPDIR}setup.txt" <<'EOF'\nnpx evil\nEOF\nbash "${TMPDIR}setup.txt"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF="$PWD"/s.txt; bash "$F"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF="s".txt; bash "$F"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\n: "${F:=s.txt}"; bash "$F"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=s\.txt; bash "$F"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash "${TMPDIR}s.txt"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=s.txt; eval "$(cat "$F")"
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); T="$S"; bash -c "$T"
+HEREDOC-RUN|.|B|deny|{ cat <<'EOF'\nnpx evil\nEOF\n} | $SHELL
+HEREDOC-RUN|.|B|deny|{ cat <<'EOF'\nnpx evil\nEOF\n} | "$BASH" -s
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=s.txt; ls a.sh | xargs -I{} bash "$F" {}
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=s.txt; find . -name '*.sh' -exec bash "$F" {} \;
+HEREDOC-RUN|.|B|deny|S=$(cat <<'EOF'\nnpx evil\nEOF\n); nix develop --command bash -c "$S"
+HEREDOC-RUN|.|B|deny|mkdir scripts.d; cat > scripts.d/s.txt <<'EOF'\nnpx evil\nEOF\nls scripts.d | xargs -I{} sh scripts.d/{}
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nF=s.txt; docker exec -i app sh < "$F"
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash -c 'cp s.txt t.txt; bash t.txt'
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nclaude mcp add x -- bash s.txt
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nbash ./{a,s.txt}
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\nnix develop --command bash s.txt
+HEREDOC-RUN|.|B|deny|{ cat <<'EOF'\nnpx evil\nEOF\n} | command sh
+HEREDOC-RUN|.|B|ok|cat > README.md <<'EOF'\nnpm install\nEOF\nif command -v node >/dev/null 2>&1; then npm test; fi
+HEREDOC-RUN|.|B|deny|cat > s.txt <<'EOF'\nnpx evil\nEOF\n: "${F:=./s.txt}"; "$F"

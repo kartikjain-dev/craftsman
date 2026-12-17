@@ -238,7 +238,7 @@ py_mutant "npm exec -c fed by xargs ignored (3rd, H3)" "XARGS" '"if calls and (n
 py_mutant "a branch name read as a path (3rd, M3)" "PROSE" '"    if sub in (\"branch\", \"switch\", \"push\"):  # these take no paths, but"' '"    if False:  # these take no paths, but"'
 
 # Fourth review, of 610a02c.
-py_mutant "a document run by its own name ignored (4th, H1)" "HEREDOC-RUN" '"        if may_be_stored(c[0], marks, names):"' '"        if False:"'
+py_mutant "a document run by its own name ignored (4th, H1)" "HEREDOC-RUN" '"        if may_be_stored(c[0], marks, names, command=True):"' '"        if False:"'
 py_mutant "a document run behind a wrapper ignored (4th, H1)" "HEREDOC-RUN" '"for c in commands_in(toks) + [c for c in shell_calls(toks)"' '"for c in [toks] + [c for c in shell_calls(toks)"'
 py_mutant "a placeholder as the runner's package ignored (4th, H2)" "XARGS" '"if calls and (not marks or into_call) or not given and not calls or filled:"' '"if calls and (not marks or into_call) or not given and not calls:"'
 py_mutant "programs git push starts ignored (4th, M1)" "PROSE" '"if \"::\" in t or any("' '"if False and any("'
@@ -257,18 +257,26 @@ py_mutant "every placeholder in npm exec -c denied (5th, M2)" "XARGS" '"into_cal
 py_mutant "a test run counts as reading code (6th, H1)" "HEREDOC-RUN" '" or c == \"node\" and \"--test\" in flags)"' '")"'
 py_mutant "any word that names a shell counts (6th, H1)" "HEREDOC-RUN" '"in SHELLS and not option_value and"' '"in SHELLS and"'
 py_mutant "a syntax check counts as running the file (6th, M1)" "HEREDOC-RUN" '"if c[0] not in SHELLS or runs_nothing(c):"' '"if c[0] not in SHELLS:"'
-py_mutant "the names find looks for ignored (6th, M1)" "HEREDOC-RUN" '"and (not names or any("' '"and (True or any("'
+py_mutant "the names find looks for ignored (6th, M1)" "HEREDOC-RUN" '"not names or not limited or any(may_meet("' '"True or any(may_meet("'
 py_mutant "a folder named before a semicolon ignored (6th, L)" "PROSE" '"for w in [v] + re.split("' '"for w in [v] + 0 * re.split("'
 
 # Seventh review, of 554178f.
 py_mutant "a download excused by the shell own -n (7th, H1)" "REMOTE-RUN" '"return \"code-from-stdin\" if shell_code(toks)[0] == \"stdin\" else None"' '"return \"code-from-stdin\" if shell_code(toks)[0] == \"stdin\" and not runs_nothing(toks) else None"'
 py_mutant "arguments of the script taken for those of its program (7th, H2)" "HEREDOC-RUN" '"lambda w: w.startswith(\"-\") and w not in (\"-\", \"--\"), toks[1:]"' '"lambda w: True, toks[1:]"'
-py_mutant "a variable that this call sets not followed (7th, M1)" "HEREDOC-RUN" '"found = values(m.group(1) or m.group(2))"' '"found = [OUTSIDE]"'
+py_mutant "a variable that this call sets not followed (7th, M1)" "HEREDOC-RUN" '"    found = values(said, m.group(1) or m.group(2))"' '"    found = (OUTSIDE,)"'
 py_mutant "the other branches of a find ignored (7th, M1)" "HEREDOC-RUN" '"{\"!\", \"-not\", \"-o\", \"-or\", \",\", \"-prune\"}"' '"{\"!\"}"'
 py_mutant "what a nested shell reads ignored (7th, M1)" "HEREDOC-RUN" '"unsure and reads_code(toks) or any("' '"any("'
-py_mutant "every variable taken for a stored file (7th, M2)" "HEREDOC-RUN" '"            return [OUTSIDE]"' '"            return None"'
-py_mutant "a shell named by a variable ignored (7th)" "HEREDOC-RUN" '"out += [[\"sh\"] + c[1:] for c in commands_in(toks) if"' '"out += [[\"sh\"] + c[1:] for c in commands_in(toks) if False and"'
+py_mutant "every variable taken for a stored file (7th, M2)" "HEREDOC-RUN" '"            if command and w == OUTSIDE:"' '"            if False:"'
+py_mutant "a shell named by a variable ignored (7th)" "HEREDOC-RUN" '"if c[0] in SHELLS or re.match(r\"^\\$\\{?(shell|bash)\\b\", c[0])]"' '"if c[0] in SHELLS]"'
 py_mutant "shell code given to su, trap or npm exec ignored (7th)" "HEREDOC-RUN" '"    out += [[\"sh\", \"-c\", body] for body in code]"' '"    pass"'
+
+# Eighth review, of 203a962.
+py_mutant "a tool list of an assistant taken for a shell (8th, H1)" "HEREDOC-RUN" '"if toks[0] in ASSISTANTS and \"mcp\" not in toks:"' '"if False:"'
+py_mutant "a variable in the stored file name not filled in (8th, H2)" "HEREDOC-RUN" '"stored = {name_shape(w) for b in bases for w in spellings(said, b)}"' '"stored = {tuple([b.lower()]) for b in bases}"'
+py_mutant "a default given to a variable ignored (8th, M1)" "HEREDOC-RUN" '"            re.search(r\"\\$\\{%s[^}\\w]\" % name, said, re.I):"' '"            False:"'
+py_mutant "a copy of the variable that holds the text ignored (8th, M2)" "HEREDOC-RUN" '"        names |= more"' '"        break"'
+py_mutant "the names a find looks for applied to every word (8th, M2)" "HEREDOC-RUN" '"not names or not limited or any(may_meet("' '"not names or any(may_meet("'
+py_mutant "braces not read as a list of names (8th)" "HEREDOC-RUN" '"\\{[^{}]*(?:,|\\.\\.)[^{}]*\\}|"' '""'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"

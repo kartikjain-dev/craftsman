@@ -57,6 +57,7 @@ skills/integration-first/security.md section 7 for the host control that
 covers each.
 """
 
+import functools
 import itertools
 import json
 import os
@@ -222,13 +223,14 @@ DOC_EXT = {".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc", ".html", ".css",
 RUNS_ANY_FILE = {"make", "gmake", "just", "at", "batch", "parallel", "crontab", "ssh", "act"}
 RUNS_ANY_TEXT = {"at", "batch", "parallel", "ssh"}
 TAKES_CODE = {"npm", "npx", "pnpm", "su", "runuser", "script", "flock"}  # -c 'shell code'
+ASSISTANTS = {"claude", "codex", "gemini"}  # Bash after --allowedTools is a tool's name
 CONTAINERS = {"docker", "podman", "nerdctl", "kubectl"}
 COPIES = {"cp", "mv", "install", "ln", "rsync"}
 FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch")
 MAX_DEPTH = 8
 FILLED = "\ue001"  # stands for text that find, xargs or the shell fills in
 OUTSIDE = "\ue002"  # stands for a variable that this call doesn't set
-GLOB = re.compile(r"(?:%s|\$\(.*\)|\$\(.*|`.*`|`.*|\$\{[^}]*\}|\$\w+|\$.|[*?]|\[[^\]]*\])+" % FILLED, re.S)
+GLOB = re.compile(r"(?:%s|\{[^{}]*(?:,|\.\.)[^{}]*\}|\$\(.*\)|\$\(.*|`.*`|`.*|\$\{[^}]*\}|\$\w+|\$.|[*?]|\[[^\]]*\])+" % FILLED, re.S)
 VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 READ_ONLY_GIT = {"diff", "log", "show", "status", "blame", "ls-files", "ls-tree", "grep", "cat-file",
                  "rev-parse", "whatchanged", "shortlog"}
@@ -1364,6 +1366,57 @@ def fits(parts, name):
     return True
 
 
+def name_shape(word):
+    """A file name as its fixed parts, with anything possible between them."""
+    for w in (OUTSIDE, FILLED):
+        word = word.replace(w, FILLED)
+    return tuple(re.split(r"[\\/]", GLOB.sub(FILLED, word.lower()))[-1].split(FILLED))
+
+
+def may_meet(one, two):
+    """Can two name shapes stand for the same name?"""
+    if len(one) == 1 or len(two) == 1:
+        return fits(one, two[0]) if len(two) == 1 else fits(two, one[0])
+    return all(a.startswith(b) or b.startswith(a) for a, b in [(one[0], two[0]), (one[-1][::-1], two[-1][::-1])])
+
+
+@functools.lru_cache(maxsize=4096)
+def values(said, name):
+    """What a variable can hold, as far as the commands `said` tell: plain words,
+    OUTSIDE when only the environment can set it, None when it can't be told."""
+    if not re.match(r"^[a-z]\w*$", name, re.I) or name.upper() in ("REPLY", "MAPFILE", "COPROC") or \
+            re.search(r"\$\{%s[^}\w]" % name, said, re.I):
+        return None
+    mentions = len(re.findall(r"(?<![\w$])(?<!\$\{)%s\b" % name, said, re.I))
+    if not mentions:
+        return (OUTSIDE,)
+    loops = re.findall(r"\bfor\s+%s\s+in\s+([^\n;]*)" % name, said, re.I)
+    sets = re.findall(r"(?:^|[\s;&|'\"(])%s=((?:\"[^\"]*\"|'[^']*'|\$\([^()]*\)|[^\s;&|\"'])*)" % name, said, re.I | re.M)
+    if len(loops) + len(sets) != mentions:
+        return None
+    out = []
+    for v in loops:
+        out += re.sub(r"\$\(git ls-files ([^()$`\\-][^()$`\\]*)\)", r"\1", v).replace('"', "").replace("'", "").split()
+    for v in sets:
+        v = re.sub(r"^\$\((?:command -v|which) ([\w.-]+)\)$", r"\1", re.sub("[\"']", "", v))
+        out.append(v)
+    return tuple(out) if out and not any(re.search(r"[\s\\`(){}]", re.sub(r"\$\{\w+\}", "", w)) for w in out) else None
+
+
+@functools.lru_cache(maxsize=4096)
+def spellings(said, word, depth=0):
+    """The word with its variables filled in, every way these commands allow."""
+    m = VARIABLE.search(word)
+    if not m:
+        return (word,)
+    if depth > 3:
+        return (VARIABLE.sub(FILLED, word),)
+    found = values(said, m.group(1) or m.group(2))
+    if found is None or len(found) > (4 if depth else 40):
+        found = (FILLED,)
+    return tuple(w for v in found for w in spellings(said, word[:m.start()] + v + word[m.end():], depth + 1))
+
+
 def runs_nothing(toks):
     """bash -n, node --test, python3 --version: these don't run what is on stdin.
     Only for text stored in the same call; downloaded code gets no such benefit."""
@@ -1379,23 +1432,33 @@ def runs_nothing(toks):
                                   toks[1:] == ["-v"] and not c.startswith("py") or c == "node" and "--test" in flags)
 
 
+def shells_in(toks):
+    """The shells this command starts itself or behind wrappers the guard knows."""
+    return [["sh"] + c[1:] if c[0] not in SHELLS else c for c in commands_in(toks)
+            if c[0] in SHELLS or re.match(r"^\$\{?(shell|bash)\b", c[0])]
+
+
 def reads_code(toks):
     """Does this command run what it reads on stdin?"""
-    return _kind_of(toks) == "code-from-stdin" and not any(runs_nothing(c) for c in commands_in(toks))
+    return (_kind_of(toks) == "code-from-stdin" or any(shell_code(c)[0] == "stdin" for c in shells_in(toks))) and \
+        not any(runs_nothing(c) for c in commands_in(toks) + shells_in(toks))
 
 
 def shell_calls(toks):
     """The shells a command starts: itself, behind wrappers it knows, and after
     ones it doesn't (docker exec app sh -c ..., su app -c ...)."""
-    out = [c for c in commands_in(toks) if c[0] in SHELLS]
-    out += [["sh"] + c[1:] for c in commands_in(toks) if re.match(r"^\$\{?(shell|bash)\b", c[0])]
+    out = shells_in(toks)
     code = [v for t, v in zip(toks, toks[1:]) if t in ("-c", "--call", "--command")] if toks[0] in TAKES_CODE else \
         toks[1:2] if toks[0] == "trap" else []
     out += [["sh", "-c", body] for body in code]
+    if toks[0] in ASSISTANTS and "mcp" not in toks:
+        return out
     for i, w in enumerate(toks[1:], 1):
-        option_value = toks[i - 1].startswith("--") and toks[i - 1] != "--" and toks[0] not in CONTAINERS  # --lang bash
-        if cmd_name(w) in SHELLS and not option_value and [cmd_name(w)] + toks[i + 1:] not in out:
-            out.append([cmd_name(w)] + toks[i + 1:])
+        call = [cmd_name(w)] + toks[i + 1:]
+        option_value = re.match(r"^(--(?!(?:command|cmd|exec|run)$).|-l$)", toks[i - 1]) and toks[0] not in CONTAINERS and \
+            not re.match(r"^-[a-z]*[cs]$", "".join(call[1:2]))  # --lang bash, but --command bash -c ...
+        if call[0] in SHELLS and not option_value and call not in out:
+            out.append(call)
     return out
 
 
@@ -1430,38 +1493,17 @@ def may_run(head, everything):
     def base(path):
         return re.split(r"[\\/]", path)[-1]
 
-    def values(name):
-        """What a variable can hold: the words this call gives it, nothing known to
-        be stored when only the environment can set it, None when it can't be told."""
-        if not re.match(r"^[a-z]\w*$", name, re.I) or name.upper() in ("REPLY", "MAPFILE", "COPROC"):
-            return None
-        mentions = len(re.findall(r"(?<![\w$])(?<!\$\{)%s\b" % name, said, re.I))
-        if not mentions:
-            return [OUTSIDE]
-        loops = re.findall(r"\bfor\s+%s\s+in\s+([^\n;]*)" % name, said, re.I)
-        sets = re.findall(r"(?:^|[\s;'\"(])%s=(\"[^\"]*\"|'[^']*'|\$\([^\n]*|[^\s;]*)" % name, said, re.I | re.M)
-        return [w.strip("'\"") for v in loops for w in v.split()] + [v.strip("'\"") for v in sets] \
-            if len(loops) + len(sets) == mentions else None
-
-    def spellings(word, depth=0):
-        """The word with its variables filled in, every way this call allows."""
-        m = VARIABLE.search(word)
-        if not m:
-            return [word]
-        if depth > 3:
-            return [VARIABLE.sub(FILLED, word)]
-        found = values(m.group(1) or m.group(2))
-        if found is None or len(found) > (4 if depth else 40):
-            found = [FILLED]
-        return [w for v in found for w in spellings(word[:m.start()] + v + word[m.end():], depth + 1)]
-
-    def may_be_stored(word, marks=(), names=()):
+    def may_be_stored(word, marks=(), names=(), command=False):
         """Can this word, once filled in, name one of the stored files?"""
+        limited = any(m in word for m in marks) or re.search(r"\$\{?[\d@*]", word)
         for m in marks:
             word = word.replace(m, FILLED)
-        for w in spellings(word):
-            parts = base(GLOB.sub(FILLED, w.lower())).split(FILLED)
-            if any(fits(parts, b.lower()) and (not names or any(fits(GLOB.split(n), b.lower()) for n in names)) for b in bases):
+        for w in spellings(said, word):
+            if command and w == OUTSIDE:  # "$PYTHON" -m pytest
+                continue
+            shape = name_shape(w)
+            if any(may_meet(shape, b) and (not names or not limited or any(may_meet(name_shape(n), b) for n in names))
+                   for b in stored):
                 return True
         return False
 
@@ -1469,21 +1511,23 @@ def may_run(head, everything):
         """Does this command run a stored file: as its own name, as the script of a
         shell, or through the code a shell or eval is given? `words` are those of
         its whole pipeline, which is what a shell without a script reads."""
-        if may_be_stored(c[0], marks, names):
+        if may_be_stored(c[0], marks, names, command=True):
             return True
         if c[0] in ("source", "."):
             return any(may_be_stored(w, marks, names) for w in c[1:2])
         if c[0] == "eval":
             inside = " ".join(c[1:]).replace("$(", "", 1)
-            return bool(GLOB.search(" ".join(spellings(inside)))) or any(names_file(b, c) for b in bases)
+            spelled = spellings(said, inside)
+            return any(GLOB.search(w) or any(names_file(b, [w]) for b in bases) for w in spelled)
         if c[0] not in SHELLS or runs_nothing(c):
             return False
         how, body = shell_code(c)
         if how == "stdin":
-            return any(names_file(b, words) for b in bases)
+            return any(names_file(b, words) for b in bases) or any(may_be_stored(w) for w in words if not re.search(r"\s", w))
         if how == "file":
             return any(may_be_stored(w, marks, names) for w in script_of(c))
-        if any(b in body for b in bases):
+        if any(b in body for b in bases) and (">" in body or any(
+                toks and toks[0] not in NEVER_RUN for p in all_pipes(body) for _, toks, _ in p)):
             return True
         for m in marks:
             body = body.replace(m, FILLED)
@@ -1497,7 +1541,8 @@ def may_run(head, everything):
         if toks[0] == "find" and not {"!", "-not", "-o", "-or", ",", "-prune"} & set(toks):
             return [v.lower() for t, v in zip(toks, toks[1:]) if t in ("-name", "-iname")]
         listed = operands(pipe[0][1][1:]) if len(pipe) == 2 and pipe[0][1][:1] == ["ls"] else []
-        return [base(w).lower() for w in listed] if listed and all(re.search(r"\.\w+$", w) for w in listed) else []
+        return [base(w).lower() for w in listed] if listed and all(
+            "*" in base(w) and os.path.splitext(w)[1] in SCRIPT_EXT - {""} for w in listed) else []
     opening = list(all_pipes(head))
     own = [p for p in opening if any(opens(redirs) for _, _, redirs in p)] or opening
     if any(toks and toks[0] not in HEREDOC_SINKS for p in own for _, toks, _ in p):
@@ -1508,7 +1553,8 @@ def may_run(head, everything):
     commands = [(text, toks, redirs) for p in everything for text, toks, redirs in p]
     said = "\n".join(text for text, _, _ in commands)
     # An interpreter that reads a pipe, a group's input or <(...): what it gets can't be told apart.
-    if any(reads_code(toks) and not opens(redirs) for _, toks, redirs in commands):
+    if any(reads_code(toks) and not opens(redirs) for text, toks, redirs in commands if not re.match(
+            r"^\W*(?:(?:if|then|while|until|do|else|elif)\s\W*)?command\s+-[vV]\s", text)):
         return True
     closes_group = any(not toks and opens(redirs) for p in own for _, toks, redirs in p)  # { sh; } <<EOF
     continued = head.rstrip().endswith("|")
@@ -1521,11 +1567,18 @@ def may_run(head, everything):
     fed = any("/dev/fd/63" in [t for _, t in redirs] or opens(redirs) for _, toks, redirs in commands if toks[:1] == ["done"])
     names = {w for p in (everything if fed else own) for _, toks, _ in p if toks[:1] == ["read"] for w in operands(toks[1:])}
     names |= {m.group(1) for text, _, _ in commands for m in [re.match(r"^(?:\w+ +)?(\w+)=.*(?:\$\(|`).*<<", text, re.S)] if m}
+    for _ in names and commands:
+        more = {m.group(1) for text, _, _ in commands for m in [re.match(r"^(?:\w+ +)?(\w+)=.*\$\{?(%s)\b" % "|".join(
+            map(re.escape, sorted(names))), text, re.S)] if m} - names
+        if not more:
+            break
+        names |= more
     used = re.compile(r"\$\{?(%s)\b" % "|".join(map(re.escape, sorted(names))) if names else r"(?!)", re.I)
     for text, toks, redirs in commands:
         if not toks or toks[0] in NEVER_RUN:
             continue
-        if any("<<<" in op and used.search(t) for op, t in redirs) and (toks[0] in RUNS_ANY_FILE or shell_calls(toks)):
+        if any("<<<" in op and used.search(t) for op, t in redirs) and (
+                toks[0] in RUNS_ANY_FILE or any(shell_code(c)[0] == "stdin" for c in shell_calls(toks))):
             return True  # make -f - <<<"$S"
         if not used.search(text) and not (re.search(r"\$\(.*<<", text, re.S) and head.strip() in text):
             continue
@@ -1544,6 +1597,7 @@ def may_run(head, everything):
             if any(names_file(b, words) for b in known):
                 files += [f for _, toks, redirs in p for f in bash_write_targets(toks or [":"], redirs) if f not in files]
     bases = {base(f) for f in files} - {""}
+    stored = {name_shape(w) for b in bases for w in spellings(said, b)}
     docs = {b for b in bases if os.path.splitext(b)[1].lower() in DOC_EXT or re.match(r"(docker|container)file", b, re.I)}
     docs |= {base(f) for f in files if re.search(r"(^|[\\/])\.github[\\/]workflows[\\/][^\\/]+\.ya?ml$", f)}
     script = any(re.search(r"[$*?`\[{]", b) or os.path.splitext(b)[1].lower() in SCRIPT_EXT for b in bases - docs)
