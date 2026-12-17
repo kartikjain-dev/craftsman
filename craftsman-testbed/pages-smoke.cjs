@@ -9,7 +9,7 @@ const {chromium} = load("playwright");
 const axe = load.resolve("axe-core/axe.min.js");
 const root = path.resolve("_site");
 const prefix = "/craftsman/";
-const mime = {".html":"text/html; charset=utf-8",".css":"text/css",".js":"application/javascript",".svg":"image/svg+xml",".xml":"application/xml"};
+const mime = {".html":"text/html; charset=utf-8",".css":"text/css",".js":"application/javascript",".svg":"image/svg+xml",".png":"image/png",".xml":"application/xml"};
 const server = http.createServer((req,res) => {
   const url = new URL(req.url,"http://localhost");
   if (!url.pathname.startsWith(prefix)) {res.writeHead(404).end();return;}
@@ -34,6 +34,11 @@ const server = http.createServer((req,res) => {
       assert.ok(await page.locator("meta[name=description]").getAttribute("content"),route+" description");
       const canonical = await page.locator("link[rel=canonical]").getAttribute("href");
       assert.ok(canonical.startsWith("https://kartikjain-dev.github.io/craftsman/"),route+" canonical: "+canonical);
+      const image = await page.locator("meta[property='og:image']").getAttribute("content");
+      const preview = await context.request.get(image.replace("https://kartikjain-dev.github.io",origin));
+      assert.equal(preview.status(),200,route+" preview image: "+image);
+      const png = await preview.body();
+      assert.deepEqual([png.toString("latin1",1,4),png.readUInt32BE(16),png.readUInt32BE(20)],["PNG",1200,630],route+" preview image size");
       const urls = await page.locator("a[href], link[rel=stylesheet], script[src], img[src]").evaluateAll(nodes => nodes.map(n => n.href || n.src));
       for(const url of new Set(urls.filter(u => u.startsWith(origin+prefix)))){
         const res = await context.request.get(url.split("#")[0]);
@@ -66,6 +71,11 @@ const server = http.createServer((req,res) => {
     await page.goto(origin+prefix+"quickstart.html");
     await page.setViewportSize({width:320,height:900});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),"Quickstart horizontal overflow");
+    await page.addScriptTag({path:axe});
+    const quickstartViolations = await page.evaluate(async () =>
+      (await window.axe.run({runOnly:["scrollable-region-focusable"]})).violations
+        .map(violation => violation.nodes.map(node => node.target)));
+    assert.deepEqual(quickstartViolations,[],"Keyboard access to Quickstart code blocks");
     console.log("Pages smoke passed: 9 routes, local links, sitemap, metadata, 8 viewport/theme combinations, axe checks, copy and workflow interactions.");
   } finally {if(browser) await browser.close(); await new Promise(resolve=>server.close(resolve));}
 })().catch(err=>{console.error(err);process.exitCode=1;});
