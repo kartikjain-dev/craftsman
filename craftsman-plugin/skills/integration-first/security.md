@@ -165,7 +165,9 @@ PowerShell tools. In every mode, warn and off included:
   only for the directory the install writes to (`--prefix`, `-C`, `--cwd`, workspace and global
   flags and their abbreviations, pip's target options, a preceding `cd`, `npm_config_prefix` and its
   like in Bash or PowerShell); when the text doesn't settle that directory, no approval counts. A package
-  runner is judged by the project the command's `cd`s lead to when each of them works;
+  runner is judged by the project the command's `cd`s lead to when each of them works, followed into
+  `( )` groups, each part of a pipeline, `case` arms, a heredoc a shell reads, `env -C`, a runner's own
+  folder option and `find -execdir` (the folders `find` starts from);
 - policy and approvals are read from the base commit's own objects: replace refs, grafts and `GIT_*`
   redirections are ignored, and each object must hash to its id, so an alternate can't swap it;
 - ask (deny under `deny`): other policy edits, an unreadable or malformed policy file, writing an
@@ -199,14 +201,20 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or
   `ssh` reads, as a git hook written after a `cd` into the hooks folder to a name only a variable holds,
   or after a copy of a whole folder (`grep -r`, `ls | xargs cat`)
-  or one made by a program or function the hook does not follow (`rsync`, `split`, `find -exec cp`). Control: the sandbox.
+  or one made by a program or function the hook does not follow (`split`, `find -exec cp`). Control: the sandbox.
 - **Scripts of `gem install`, `cargo install`/`build`, `go get`, `bundle add` and `composer require`:** these are treated as
   dependency additions (by policy mode), not as script execution. Control: the sandbox.
 - **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an
   activated virtualenv, an interpreter named by its path). Control: the preflight's `resolved` check
   and the sandbox's network allowlist.
-- **A package runner after a `cd` to a place the text doesn't settle** (`cd "$DIR"`, `cd -`, `popd`): it is
-  judged as if it ran in this project. Control: the sandbox.
+- **A package runner in a place the text doesn't settle** (`cd "$DIR"`, `cd -`, `popd`, `env -C "$D"`,
+  `npx --prefix "$p"`, `find "$D" -execdir`, with a variable only the environment sets): it is judged as
+  if it ran in this project, and a `cd` in one `case` arm counts for the arms after it. A variable the
+  call sets itself is filled in; one it sets in a way the guard can't follow (`read`, a command's
+  output, `${d%/*}`) leaves the place unknown, and so does an absolute folder with an unknown tail
+  (`/tmp/$1`). Also judged as this project: `cd "$(mktemp -d)"`, `cd "$d/$1"`, `eval cd`, `pushd`/`popd`
+  and `cd -` back to an earlier folder, and a `CDPATH` or `npm_config_prefix` exported earlier in the
+  call. Control: the sandbox.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,

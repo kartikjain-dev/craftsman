@@ -936,7 +936,7 @@ for line in open(sys.argv[1], encoding="utf-8"):
         continue
     family, where, tool, want, cmd = line.rstrip("\r\n").split("|", 4)
     call = {"tool_name": {"B": "Bash", "P": "PowerShell"}[tool], "cwd": os.path.join(sys.argv[2], where),
-            "tool_input": {"command": cmd.replace("\\n", "\n")}}
+            "tool_input": {"command": cmd.replace("\\n", "\n").replace("@PROJ@", sys.argv[2])}}  # @PROJ@: the test project
     print({"ok": "SILENT"}.get(want, want), "%s %s %s" % (family, where, cmd.replace("\t", "\\t")), json.dumps(call), sep="\t")
 EOF
   ran_cases=0
