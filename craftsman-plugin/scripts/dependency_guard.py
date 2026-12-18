@@ -787,7 +787,8 @@ def glob_folder(base, word, said=""):
     anywhere in the call (cd ..) may climb out of it."""
     m = re.search(r"[*?\[]", word)
     if not m or os.path.isabs(os.path.expanduser(word)) or re.search(r"(^|/)\.\.(/|$)", word) \
-            or re.search(r"(^|/)[.\[]", word[word.rfind("/", 0, m.start()) + 1:]) or re.search(r"(^|[\s/=\"'])\.\.([\s/;&|)\"']|$)", re.sub(r"\\(.)|''|\"\"", r"\1", said)):
+            or re.search(r"(^|/)[.\[]", word[word.rfind("/", 0, m.start()) + 1:]) or "$'" in said \
+            or re.search(r"(^|[\s/=])\.\.([\s/;&|)]|$)", re.sub(r"\\\n|[\\'\"]", "", said)):  # any quoting of ..
         return None
     return resolve_dir(base, word[:m.start()].rpartition("/")[0] or ".")
 

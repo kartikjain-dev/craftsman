@@ -1279,3 +1279,7 @@ TARGET-RUNNER|.|B|deny|d=*; cd "$d"; cd ../..; npx eslint .
 TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd .\.; npx eslint .; done
 TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd .''.; npx eslint .; done
 TARGET-RUNNER|.|B|deny|for d in packages/*/.*/.*; do cd "$d"; npx eslint .; done
+TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd '.'.; npx eslint .; done
+TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd ".".; npx eslint .; done
+TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd .\\\n.; npx eslint .; done
+TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd $'\\056\\056'; npx eslint .; done
