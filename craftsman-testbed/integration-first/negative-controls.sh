@@ -171,7 +171,7 @@ py_mutant "object ids not verified (Codex 3)" "GIT-OBJECTS" '").hexdigest() == o
 py_mutant "git environment trusted (Codex 3)" "GIT-OBJECTS" '" if k.upper() not in GIT_REDIRECTS"' '""'
 py_mutant "packages judged once per name (Codex 4)" "PER-CALL" \
   '"if (eco, name, spec, frozenset(flags), tuple(dirs)) in seen:"' '"if any(x[:2] == (eco, name) for x in seen):"'
-py_mutant "directory flags ignored (Codex 5)" "TARGET" '"    if named:\n        found = list("' '"    if False:\n        found = list("'
+py_mutant "directory flags ignored (Codex 5)" "TARGET" '"    if named:\n        found = settle("' '"    if False:\n        found = settle("'
 py_mutant "global and workspace installs bound to the cwd (Codex 5)" "TARGET" '"flag_is(flag, ELSEWHERE_FLAGS) or re.match("' '"False and re.match("'
 py_mutant "a setting changed earlier in the command ignored (Codex 5)" "TARGET" '"any(sets_target(toks, assigns) for"' '"any(False for"'
 py_mutant "cd ignored (Codex 5)" "TARGET" '"            if toks and (toks[0] in CD_CMDS or"' '"            if False and (toks[0] in CD_CMDS or"'
@@ -306,7 +306,7 @@ py_mutant "exec > file ignored (12th, M2)" "HEREDOC-RUN" '"if re.match(r\"^\\W*e
 py_mutant "a possible copy run by its own interpreter ignored (12th, M3)" "HEREDOC-RUN" '" - {\"\"} | CODE_EXT}"' '" - {\"\"}}"'
 py_mutant "a name made from a stored file name not followed (12th)" "HEREDOC-RUN" '"    for b in loose & set(built):"' '"    for b in set():"'
 py_mutant "text read into a variable and written out not followed (12th)" "HEREDOC-RUN" '"        if inside and targets:"' '"        if False:"'
-py_mutant "a hooks folder set with core.hooksPath ignored (12th)" "HEREDOC-RUN" '"hooks = any(re.search(r\"core"' '"hooks = False and any(re.search(r\"core"'
+py_mutant "a hooks folder set with core.hooksPath ignored (12th)" "HEREDOC-RUN" '"anywhere = any(re.search(r\"core"' '"anywhere = False and any(re.search(r\"core"'
 py_mutant "any file in a hooks folder taken for a git hook (13th, H1)" "HEREDOC-RUN" '"return any(may_meet(shape, (hook,)) for hook in GIT_HOOKS)"' '"return True"'
 py_mutant "a name in a folder only known at run time not followed (13th, H2)" "HEREDOC-RUN" '"for w in spellings(said, base(built.get(b, b))) for shape"' '"for w in () for shape"'
 py_mutant "a loop that copies line by line not followed (13th, M2)" "HEREDOC-RUN" '"for _, t in redirs] + looped)"' '"for _, t in redirs])"'
@@ -315,15 +315,26 @@ py_mutant "a name changed in an unknown way taken for harmless (14th)" "HEREDOC-
 py_mutant "a replaced part of a name not followed (14th)" "HEREDOC-RUN" '"    for old, new in swaps:"' '"    for old, new in []:"'
 py_mutant "a loop over a listing not followed (14th)" "HEREDOC-RUN" '"elif toks[:1] == [\"for\"] and re.search("' '"elif False and re.search("'
 py_mutant "a name built without quotes cut off (14th)" "HEREDOC-RUN" '"bash_write_targets(joined(toks) or"' '"bash_write_targets(toks or"'
-py_mutant "a hook copied by the name of its folder ignored (15th, H1)" "HEREDOC-RUN" '"    hooks = hooks or any(HOOKS_DIR.search(w)"' '"    hooks = hooks or False and any(HOOKS_DIR.search(w)"'
+py_mutant "a hook copied by the name of its folder ignored (15th, H1)" "HEREDOC-RUN" '"    hooks = anywhere or any(HOOKS_DIR.search(w)"' '"    hooks = anywhere or False and any(HOOKS_DIR.search(w)"'
 py_mutant "a command that only supplies the folder held against the name (15th, H2)" "HEREDOC-RUN" '" else \"x\", how)"' '" else m.group(0), how)"'
 py_mutant "a name computed in a hooks folder taken for any hook (16th, H1)" "HEREDOC-RUN" '" - named - literal for f in into)"' '" for f in into)"'
 py_mutant "a hook put there from inside the hooks folder ignored (16th, H2)" "HEREDOC-RUN" '"COPIES | {\"cd\", \"pushd\", "' '"COPIES | {"'
-py_mutant "a runner judged by every folder it might be in (17th, H3 and H4)" "TARGET-RUNNER" '"dirs = target_dirs(toks, assigns, scan.course, runner=True)"' '"dirs = target_dirs(toks, assigns, scan.dirs, runner=True)"'
+py_mutant "a runner judged by every folder it might be in (17th, H3 and H4)" "TARGET-RUNNER" '"dirs = target_dirs(toks, assigns, scan.course, runner=True"' '"dirs = target_dirs(toks, assigns, scan.dirs, runner=True"'
 py_mutant "a cd outlives its subshell for a runner (17th)" "TARGET-RUNNER" '"closed, group = True, group[:-1]"' '"closed = True"'
-py_mutant "a runner after a cd taken to be in the project (17th)" "TARGET-RUNNER" '"scan.course = scan.start if course == [None] else course"' '"scan.course = scan.start"'
-py_mutant "a name only a variable holds taken for a hook (17th, H1)" "HEREDOC-RUN" '"any(a_hook(s) for s in stored if any(s))"' '"any(map(a_hook, stored))"'
+py_mutant "a runner after a cd taken to be in the project (17th)" "TARGET-RUNNER" '"            row.append(start if course == [None] else course)"' '"            row.append(start)"'
+py_mutant "a name only a variable holds taken for a hook (17th, H1)" "HEREDOC-RUN" '"any(a_hook(s) for s in reaching if any(s))"' '"any(map(a_hook, reaching))"'
 py_mutant "a hooks folder written with a trailing dot ignored (17th, H2)" "HEREDOC-RUN" '"|\\.husky)(?:[\\\\/]+\\.?)*$\")"' '"|\\.husky)[\\\\/]*$\")"'
+
+# Follow-up to the final review of 80515ae (MEDIUM 1-3).
+py_mutant "a heredoc body judged where the text starts, not where its reader stands (M1)" "TARGET-RUNNER" '"                scan.course = spots[0] if spots else course"' '"                scan.course = course"'
+py_mutant "a cd in one part of a longer pipeline ignored (M1)" "TARGET-RUNNER" '"if moves and (len(parsed) == 1 or len(g) > len(group)):"' '"if moves and len(parsed) == 1:"'
+py_mutant "a case pattern read as a command (M1)" "TARGET-RUNNER" '"        if c == \")\" and in_pattern():"' '"        if c == \")\" and False:"'
+py_mutant "find -execdir judged where the text starts (M1)" "TARGET-RUNNER" '" if t in (\"-execdir\", \"-okdir\") else (scan.dirs, scan.course))"' '" if False else (scan.dirs, scan.course))"'
+py_mutant "a runner folder option the text doesn't settle taken for anywhere (M3)" "TARGET-RUNNER" '"runner=True, unknown=scan.start)"' '"runner=True)"'
+py_mutant "a message file outside any hooks folder taken for a hook (M2)" "HEREDOC-RUN" '"    staying = set() if wild else"' '"    staying = set() if True else"'
+py_mutant "a file kept in place although a copy may take it anywhere (M2)" "HEREDOC-RUN" '"    wild = anywhere or any("' '"    wild = anywhere or False and any("'
+py_mutant "a file kept in place although its whole folder is copied (M2)" "HEREDOC-RUN" '"or any(_under(f, w) for w in words"' '"or any(False for w in words"'
+py_mutant "a file kept in place although a copy names it (M2)" "HEREDOC-RUN" '"        and not any(names_file(b, words) or"' '"        and not any(False or"'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"

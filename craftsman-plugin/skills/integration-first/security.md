@@ -165,7 +165,9 @@ PowerShell tools. In every mode, warn and off included:
   only for the directory the install writes to (`--prefix`, `-C`, `--cwd`, workspace and global
   flags and their abbreviations, pip's target options, a preceding `cd`, `npm_config_prefix` and its
   like in Bash or PowerShell); when the text doesn't settle that directory, no approval counts. A package
-  runner is judged by the project the command's `cd`s lead to when each of them works;
+  runner is judged by the project the command's `cd`s lead to when each of them works, followed into
+  `( )` groups, each part of a pipeline, `case` arms, a heredoc a shell reads, `env -C`, a runner's own
+  folder option and `find -execdir` (the folders `find` starts from);
 - policy and approvals are read from the base commit's own objects: replace refs, grafts and `GIT_*`
   redirections are ignored, and each object must hash to its id, so an alternate can't swap it;
 - ask (deny under `deny`): other policy edits, an unreadable or malformed policy file, writing an
@@ -197,7 +199,10 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **A `.txt` or `.md` file stored in the same call** and run by an interpreter other than a shell
   (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`), by another user or container
   (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or
-  `ssh` reads, as a git hook written after a `cd` into the hooks folder to a name only a variable holds,
+  `ssh` reads, as a git hook written after a `cd` into the hooks folder to a name only a variable holds, or moved into
+  a hooks folder by a program the hook does not follow (`tar`, `find -exec cp`); a file written by its
+  full name outside any hooks folder, which no copy, move or link in the call names, is taken to stay
+  there,
   or after a copy of a whole folder (`grep -r`, `ls | xargs cat`)
   or one made by a program or function the hook does not follow (`rsync`, `split`, `find -exec cp`). Control: the sandbox.
 - **Scripts of `gem install`, `cargo install`/`build`, `go get`, `bundle add` and `composer require`:** these are treated as
@@ -205,8 +210,9 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an
   activated virtualenv, an interpreter named by its path). Control: the preflight's `resolved` check
   and the sandbox's network allowlist.
-- **A package runner after a `cd` to a place the text doesn't settle** (`cd "$DIR"`, `cd -`, `popd`): it is
-  judged as if it ran in this project. Control: the sandbox.
+- **A package runner in a place the text doesn't settle** (`cd "$DIR"`, `cd -`, `popd`, `env -C "$D"`,
+  `npx --prefix "$p"`): it is judged as if it ran in this project, and a `cd` in one `case` arm counts for
+  the arms after it. Control: the sandbox.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,
