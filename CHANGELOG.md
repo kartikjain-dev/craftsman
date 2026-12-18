@@ -98,6 +98,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - Each testbed result line shows the seconds since the previous one.
 - The negative controls run in parallel (`CRAFTSMAN_MUTANT_JOBS`), and `CRAFTSMAN_MUTANT_ONLY` runs one
   family as a partial run that prints `SKIP:` and never counts as a pass.
+- The dependency guard reads the base commit's objects through one `git cat-file --batch` process instead
+  of one git process per object, about a quarter less CPU per call. Hash checks, the `GIT_*` filter
+  and the 3-second limit are unchanged.
 - Prompts tuned for Claude 5-generation models. The reviewer reports every finding with a
   high/medium/low confidence, lists low ones as possible issues and ends with a `BLOCKING:` count.
   The orchestrator's review gate reads the findings and that count rather than the handoff

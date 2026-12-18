@@ -2913,11 +2913,80 @@ GIT_REDIRECTS = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE"}
 
 
+def _git_env():
+    return {k: v for k, v in os.environ.items() if k.upper() not in GIT_REDIRECTS}
+
+
 def git(root, *args, **kw):
     import subprocess
-    env = {k: v for k, v in os.environ.items() if k.upper() not in GIT_REDIRECTS}
     return subprocess.run(["git", "--no-replace-objects", "-C", root] + list(args), capture_output=True,
-                          text=kw.get("text", True), timeout=3, env=env)
+                          text=kw.get("text", True), timeout=3, env=_git_env())
+
+
+class _Batch:
+    """One `git cat-file --batch` per repository for the life of this process. A call
+    reads a ref's commit, several trees and a blob or two; asking one process for
+    all of them replaces a git process for each. It ends with this process, when
+    its input closes. The same options and environment as git() apply."""
+    procs = {}
+
+    @staticmethod
+    def once(root, name):
+        """The same answer from a git process of its own. Windows takes this way:
+        select() can't wait on a pipe there."""
+        import subprocess
+        out = subprocess.run(["git", "--no-replace-objects", "-C", root, "cat-file", "--batch"],
+                             input=name.encode("utf-8") + b"\n", capture_output=True, timeout=3, env=_git_env())
+        head, _, rest = out.stdout.partition(b"\n")
+        parts = head.decode("utf-8", "replace").split(" ")
+        if len(parts) != 3 or not parts[2].isdigit() or len(rest) < int(parts[2]):
+            return None
+        return parts[0], parts[1], rest[:int(parts[2])]
+
+    @classmethod
+    def ask(cls, root, name):
+        """(oid, kind, bytes) of the object `name` names, or None when there is none.
+        Raises subprocess.TimeoutExpired after 3 s, like git(), and OSError when the
+        process is gone."""
+        import select, subprocess, time
+        if not name or any(c in name for c in "\n\r\0"):
+            return None  # a second line would answer the wrong request
+        if os.name == "nt":
+            return cls.once(root, name)
+        p = cls.procs.get(root)
+        if p is None or p.poll() is not None:
+            p = cls.procs[root] = subprocess.Popen(
+                ["git", "--no-replace-objects", "-C", root, "cat-file", "--batch"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, env=_git_env())
+        buf, end, fd = bytearray(), time.monotonic() + 3, p.stdout.fileno()
+
+        def fill(until):  # read until `until(buf)` holds
+            while not until(buf):
+                left = end - time.monotonic()
+                if left <= 0 or not select.select([fd], [], [], left)[0]:
+                    p.kill()
+                    cls.procs.pop(root, None)
+                    raise subprocess.TimeoutExpired("git cat-file --batch", 3)
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    cls.procs.pop(root, None)
+                    raise OSError("git cat-file --batch ended")
+                buf.extend(chunk)
+
+        try:
+            p.stdin.write(name.encode("utf-8") + b"\n")
+        except OSError:
+            cls.procs.pop(root, None)
+            raise
+        fill(lambda b: b"\n" in b)
+        head, _, rest = bytes(buf).partition(b"\n")
+        parts = head.decode("utf-8", "replace").split(" ")
+        if len(parts) != 3 or not parts[2].isdigit():  # "<name> missing" or "ambiguous"
+            return None
+        size = int(parts[2])
+        buf[:] = rest
+        fill(lambda b: len(b) >= size + 1)
+        return parts[0], parts[1], bytes(buf[:size])
 
 
 def git_object(root, kind, oid, cache={}):
@@ -2926,10 +2995,11 @@ def git_object(root, kind, oid, cache={}):
     serve other content under the base commit's id."""
     import hashlib
     if (root, oid) not in cache:
-        out = git(root, "cat-file", kind, oid, text=False)
-        ok = out.returncode == 0 and hashlib.sha1(
-            ("%s %d\0" % (kind, len(out.stdout))).encode() + out.stdout).hexdigest() == oid
-        cache[root, oid] = out.stdout if ok else None
+        got = _Batch.ask(root, oid)
+        data = got[2] if got and got[1] == kind else None
+        ok = data is not None and hashlib.sha1(
+            ("%s %d\0" % (kind, len(data))).encode() + data).hexdigest() == oid
+        cache[root, oid] = data if ok else None
     return cache[root, oid]
 
 
@@ -2959,8 +3029,8 @@ def tree_at(root, sha, rel):
 
 def _rev(root, ref):
     try:
-        out = git(root, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
-        return out.stdout.strip() if out.returncode == 0 and HEX40.match(out.stdout.strip()) else None
+        got = _Batch.ask(root, ref + "^{commit}")
+        return got[0] if got and got[1] == "commit" and HEX40.match(got[0]) else None
     except Exception:
         return None
 
