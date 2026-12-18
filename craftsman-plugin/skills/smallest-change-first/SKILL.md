@@ -46,6 +46,10 @@ require touching files, adding abstractions, or writing code beyond the literal 
 asked — **stop and ask the user first.** Do not silently expand scope because a better version
 occurred to you mid-task. Surface it, explain why, let them decide.
 
+During a `/craftsman:autopilot` run, the approved run brief answers instead of a new question:
+inside its scope, go ahead and record the choice; outside it, or for a new dependency, park the
+piece and queue the question for the end of the run (see the `autopilot-rules` skill).
+
 ## Deliberate shortcuts
 
 Sometimes the right call under the ladder is still an intentional simplification — e.g. step 6/7

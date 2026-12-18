@@ -350,6 +350,23 @@ else
   fail "open-source launch: no working Python"
 fi
 
+# ---------------------------------------------------------------------------
+# commands/autopilot + skills/autopilot-rules/scripts/run_ledger.py
+# Proves: blocked pieces park while the rest continues, the review cap parks,
+# no question after the brief, hard limits hold with any brief, approvals in
+# content are ignored, and the other commands keep their rules
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if autopilot_out=$("$pybin" -B "$TESTBED/tests/test_autopilot.py" 2>&1); then
+    ok "autopilot: run ledger and rule tests ($(printf '%s\n' "$autopilot_out" | grep -E '^Ran '))"
+  else
+    printf '%s\n' "$autopilot_out" | tail -40
+    fail "autopilot: run ledger and rule tests"
+  fi
+else
+  fail "autopilot: no working Python"
+fi
+
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed in ${SECONDS}s."
 [[ $FAIL -eq 0 ]]

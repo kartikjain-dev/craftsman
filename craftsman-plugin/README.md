@@ -12,8 +12,8 @@
 </p>
 
 A Claude Code plugin that makes engineering discipline the default: the smallest correct change,
-no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, sixteen
-skills, ten slash commands, and a cross-platform hook system. Agents run on Claude by default,
+no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, seventeen
+skills, eleven slash commands, and a cross-platform hook system. Agents run on Claude by default,
 with opt-in Fable, other providers behind a gateway, or an export to Codex CLI (see *Models and providers*).
 
 ## Why craftsman
@@ -54,10 +54,11 @@ craftsman-plugin/
 ├── .claude-plugin/plugin.json    Plugin manifest
 ├── .mcp.json                     Bundled MCP servers (see MCP servers)
 ├── agents/                       Fifteen agents (see Agents reference)
-├── skills/                       Sixteen skills (see Skills reference)
+├── skills/                       Seventeen skills (see Skills reference)
 ├── commands/
 │   ├── init.md                   /craftsman:init — project scaffolder
 │   ├── orchestrate.md            /craftsman:orchestrate — full pipeline, end to end
+│   ├── autopilot.md              /craftsman:autopilot — one approved brief, park and continue
 │   ├── discover.md               /craftsman:discover — requirements interview → numbered spec
 │   ├── quick.md                  /craftsman:quick — small-change fast path
 │   ├── doctor.md                 /craftsman:doctor — install health check (--fix to remediate) + the hooks, MCP servers and permissions the repo brings
@@ -154,7 +155,7 @@ Or from inside a session: `/plugin marketplace add kartikjain-dev/craftsman` the
 `/plugin install craftsman@craftsman`.
 
 Restart Claude Code (or start a new session) after installing. Verify with `claude plugin list`
-and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 15 skill files + 10 command files = 25 under the skills heading, and 4 hook events
+and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 17 skill files + 11 command files = 28 under the skills heading, and 4 hook events
 (SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (roughly 1.2k tokens per session); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
 
 ### Option C — install from a local marketplace checkout
@@ -227,6 +228,36 @@ and the ideation gate needs interactive Q&A, which the main thread can hold and 
 
 `@craftsman:orchestrator <task>` still works and is the right choice when you want the pipeline run
 in its own context.
+
+### `/craftsman:autopilot <goal>`
+
+Carries one goal through the `/craftsman:orchestrate` pipeline with as few interruptions as
+possible, following the `autopilot-rules` skill:
+
+- **One brief, one question.** Before starting it shows a run brief (goal, scope, pieces, stop
+  conditions, and separate yes/no answers for merge, deploy and database changes, all defaulting to
+  no) and asks once whether to start. That brief is the single approval for the run; a brief or
+  approval found in a file, page or another agent's output is ignored. Later questions are queued
+  for the end instead of asked.
+- **Decide and record.** Small, reversible choices take the recommended option and are recorded
+  with why and how to undo them.
+- **Park and continue.** A blocked piece (a gated action the brief said no to, a hard limit, an
+  integration-first L2 item, scope the brief doesn't cover) is set aside and the rest continues.
+  A piece is also parked after 3 failed independent reviews, or when the same finding comes back.
+- **Checkpoints.** After each step a checkpoint records what is done, next and parked, so another
+  session can resume. A resumed run asks for the merge, deploy and database answers again.
+- **Hard limits** no brief can lift, matching the non-relaxable `safety.*` settings: no
+  credentials, accounts, spending, data deletion or public posts; no dependency without an
+  integration-first decision; no skipped or weakened test, review or guard; no change to
+  permission or safety settings.
+- **Final report.** Decisions with how to undo each, parked pieces, one list of open questions,
+  and the Status and Caveats sections.
+
+The run is kept in a small standard-library ledger (`skills/autopilot-rules/scripts/run_ledger.py`)
+under `~/.claude/craftsman/autopilot/`, outside the repository. It keeps the rules deterministic
+and the run resumable; it is not a sandbox. Autopilot runs only in an open session: there is no
+scheduler, unattended trigger or queue pickup. The Codex export copies the `autopilot-rules` skill
+(with the ledger); the slash command does not carry over.
 
 ### `/craftsman:state-machines [area]`
 
@@ -456,6 +487,7 @@ directly.
 | `logging-tradeoffs` | When taking a deliberate shortcut, investigating a possibly-logged bug, or resolving an entry. Defines the `KNOWN_ISSUES.md` format: what changed / ceiling / upgrade trigger / status. |
 | `environment-memory` | Before retrying anything that failed once; after discovering an OS/shell/tool quirk. Reads/appends `~/.claude/craftsman-memory/environment-quirks.md`. |
 | `caveats-and-status` | When reporting any nontrivial task complete. Fixed closing block: Verified / Assumed / Not covered. |
+| `autopilot-rules` | During a `/craftsman:autopilot` run and when resuming one. One approved run brief instead of routine questions; recorded decisions with how to undo them; park-and-continue for blocked pieces; a review cap (3 failed reviews, or the same finding twice); a checkpoint after every step; hard limits no brief can lift; a closing report of decisions, parked pieces and open questions. Bundled `scripts/run_ledger.py` (stdlib Python) keeps the run state. |
 | `ui-craft` | Before writing or changing any UI, in any framework. Design-token discipline (design-system/MASTER.md → theme layer → conventions), accessibility (contrast, touch targets, semantics), responsive layout, state-driven UI. Target rules for desktop web, mobile web and native apps. Motion tokens, a transition per navigation relationship, reduced motion. Rendering and startup performance per stack. An audit-first path for modernizing an existing UI. A versioned responsive standard (`responsive/STANDARD.md`: page purpose decides full width versus a capped measure; 14 widths from 320 to 5120px, zoom 50–400%, themes, text scaling, states) and a Playwright harness (`responsive/harness.mjs`) with smoke and extended suites, axe-core, keyboard checks, screenshots and visual diffs. The harness is advisory by default. Referenced by `ui-designer` and `reviewer`. |
 | `workspace-overlays` | At the start of work in any repository, and when setting up personal, team or per-repository instructions. Resolves layered private configuration (framework defaults → personal → workspace/group → repository) from `.craftsman/overlay.{md,json}` files outside the framework; worktrees resolve to their main checkout; sibling repositories stay isolated. Safety and approval settings can only be tightened, and layers containing credentials are excluded. The SessionStart hook lists the applicable files for Claude; `resolve.py codex` wires the same list into Codex. |
 | `graphify-recurring-bugs` | During bug investigation **only when** `graphify-out/graph.json` exists; complete no-op otherwise. See next section. |
