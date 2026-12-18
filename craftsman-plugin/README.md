@@ -246,10 +246,12 @@ possible, following the `autopilot-rules` skill:
 - **Park and continue.** A blocked piece (a gated action the brief said no to, a hard limit, an
   integration-first L2 item, scope the brief doesn't cover) is set aside and the rest continues.
   A piece is also parked after 3 failed independent reviews, or when the same finding comes back,
-  and is done only after a passing review with its verification evidence.
+  and is done only after a passing review, with the command run and its result as evidence (the
+  ledger checks that evidence's shape only).
 - **Checkpoints.** After each step a checkpoint records what is done, next and parked, so another
   session can resume; a resumed run shows the brief again and asks once. Two sessions on one run
-  can't overwrite each other (each save checks the revision it read, under a lock).
+  can't overwrite each other (each save checks the revision it read, under a lock), and questions
+  are answered by their exact text, never by position.
 - **Hard limits** no brief can lift, matching the non-relaxable `safety.*` settings: no
   credentials, accounts, spending, data deletion or public posts; no dependency without an
   integration-first decision; no skipped or weakened test, review or guard; no change to

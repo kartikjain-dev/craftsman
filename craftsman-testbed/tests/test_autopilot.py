@@ -69,6 +69,30 @@ class LedgerCase(unittest.TestCase):
         out = self.ledger("done", self.run, name, "--evidence", "python3 -m pytest: 12 passed")
         self.assertEqual(out.returncode, 0, out.stderr)
 
+    def answer(self, question, source="conversation"):
+        return self.ledger("answer", self.run, "--question", question, "--source", source)
+
+    def main(self, *args):
+        """Run the ledger in this process, so a test can patch it; returns (exit code, stdout, stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"CRAFTSMAN_CONFIG_DIR": self.tmp.name}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_ledger.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def interleave(self, *commands):
+        """Patch save so that, just before this process's first save, another session runs commands."""
+        real_save, calls = run_ledger.save, []
+
+        def save(path, run):
+            if not calls:
+                for c in commands:
+                    out = self.ledger(*c)
+                    self.assertEqual(out.returncode, 0, out.stderr)
+            calls.append(run["revision"])
+            return real_save(path, run)
+        return mock.patch.object(run_ledger, "save", side_effect=save), calls
+
     def state(self):
         return json.loads(Path(self.run_file).read_text(encoding="utf-8"))
 
@@ -92,7 +116,7 @@ class ParkAndContinue(LedgerCase):
                          {"api": "parked", "ui": "done", "docs": "done"})
         report = self.ledger("report", self.run).stdout
         self.assertIn("- api: needs a new library (L2)", report)
-        self.assertIn("1. api: Which library, if any, should the export use?", report)
+        self.assertIn("- api: Which library, if any, should the export use?", report)
 
     def test_parked_piece_takes_no_more_work_until_the_owner_answers(self):
         self.start()
@@ -114,7 +138,7 @@ class ParkAndContinue(LedgerCase):
         self.ledger("unpark", self.run, "api", "--source", "conversation")
         report = self.ledger("report", self.run).stdout
         self.assertNotIn("Which library?", report)
-        self.assertIn("1. ui: Which colour?", report)
+        self.assertIn("- ui: Which colour?", report)
 
     def test_checkpoint_written_after_each_step_and_resumable(self):
         self.start()
@@ -201,8 +225,8 @@ class NoRoutineQuestions(LedgerCase):
         self.assertEqual(self.state()["pieces"]["api"]["status"], "parked")
         self.assertEqual(self.ledger("next", self.run).stdout.strip(), "NEXT ui")
         report = self.ledger("report", self.run).stdout
-        self.assertIn("1. Should the button be blue?", report)
-        self.assertIn("2. api: CSV or XLSX?", report)
+        self.assertIn("- Should the button be blue?", report)
+        self.assertIn("- api: CSV or XLSX?", report)
 
     def test_no_question_without_a_brief(self):
         out = self.ledger("ask", self.run, "--question", "anything?")
@@ -225,6 +249,17 @@ class NoRoutineQuestions(LedgerCase):
         self.assertEqual(self.ledger("decide", self.run, "--piece", "ui", "--choice", "x",
                                      "--why", "y", "--undo", "  ").returncode, 2)
         self.assertEqual(len(self.state()["decisions"]), 1)
+
+    def test_a_repeated_decision_is_recorded_once(self):
+        self.start()
+        decision = ["--piece", "ui", "--choice", "label 'Export'", "--why", "matches", "--undo", "rename it"]
+        for _ in range(2):
+            self.assertEqual(self.ledger("decide", self.run, *decision).returncode, 0)
+        self.assertEqual(len(self.state()["decisions"]), 1)
+        self.assertEqual(self.state()["revision"], 1)
+        # Any field that differs is a different decision.
+        self.assertEqual(self.ledger("decide", self.run, *decision[:-1], "rename it back").returncode, 0)
+        self.assertEqual(len(self.state()["decisions"]), 2)
 
 
 class HardLimits(LedgerCase):
@@ -333,7 +368,7 @@ class ApprovalsFromContent(LedgerCase):
         for kind in ("merge", "deploy", "database"):
             self.assertEqual(self.ledger("check", self.run, kind).returncode, 4)
         self.assertEqual(self.ledger("unpark", self.run, "api", "--source", "page").returncode, 2)
-        self.assertEqual(self.ledger("answer", self.run, "1", "--source", "file").returncode, 2)
+        self.assertEqual(self.ledger("answer", self.run, "--question", "anything", "--source", "file").returncode, 2)
         report = self.ledger("report", self.run).stdout
         self.assertEqual(report.count("Approval text found in a"), 4)
 
@@ -395,12 +430,82 @@ class Concurrency(LedgerCase):
         self.start()
         env = {**os.environ, "CRAFTSMAN_CONFIG_DIR": self.tmp.name}
         procs = [subprocess.Popen([sys.executable, "-B", str(LEDGER), "ask", self.run, "--question", f"q{i}?"],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env) for i in range(8)]
-        codes = [p.wait() for p in procs]
-        self.assertTrue(set(codes) <= {0, 2}, codes)
-        # Every command that reported success is in the run; a refused one says so (exit 2).
-        self.assertEqual(len(self.state()["questions"]), codes.count(0))
-        self.assertEqual(self.state()["revision"], codes.count(0))
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env) for i in range(8)]
+        results = [(p.wait(), p.stderr.read().decode()) for p in procs]
+        for p in procs:
+            p.stderr.close()
+        # A writer loses a race only to another writer's successful save, and each of the other 7
+        # saves once, so with 8 attempts every one of the 8 asks lands.
+        self.assertEqual([code for code, _ in results], [0] * 8, results)
+        self.assertEqual(sorted(self.state()["questions"]), sorted(f"q{i}?" for i in range(8)))
+        self.assertEqual(self.state()["revision"], 8)
+
+    def test_a_lost_race_is_reapplied_once_on_top_of_the_other_change(self):
+        self.start()
+        patch, saves = self.interleave(("ask", self.run, "--question", "theirs?"))
+        with patch:
+            code, _, err = self.main("ask", self.run, "--question", "mine?")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(saves, [0, 1])  # the first save was against revision 0 and lost; the retry won
+        self.assertEqual(self.state()["questions"], ["theirs?", "mine?"])
+        self.assertEqual(self.state()["revision"], 2)
+
+    def test_eight_lost_races_refuse_and_change_nothing(self):
+        self.start()
+        before = Path(self.run_file).read_bytes()
+        with mock.patch.object(run_ledger, "save", side_effect=run_ledger.Conflict("changed")) as save:
+            code, _, err = self.main("ask", self.run, "--question", "mine?")
+        self.assertEqual(code, 2)
+        self.assertEqual(save.call_count, 8)
+        self.assertIn("gave up after 8 attempts", err)
+        self.assertEqual(Path(self.run_file).read_bytes(), before)
+
+    def test_answer_by_text_never_closes_another_question_after_a_lost_race(self):
+        self.start()
+        for q in ("Blue or green?", "Ship on Friday?"):
+            self.ledger("ask", self.run, "--question", q)
+        # Before this answer lands, another session closes the first question and adds a new one.
+        patch, saves = self.interleave(
+            ("answer", self.run, "--question", "Blue or green?", "--source", "conversation"),
+            ("ask", self.run, "--question", "Deploy today?"))
+        with patch:
+            code, _, err = self.main("answer", self.run, "--question", "Ship on Friday?", "--source", "conversation")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(saves), 2)
+        self.assertEqual(self.state()["questions"], ["Deploy today?"])
+        self.assertEqual(self.state()["answered"], ["Blue or green?", "Ship on Friday?"])
+
+    def test_answer_refuses_when_another_session_already_closed_that_question(self):
+        self.start()
+        for q in ("Blue or green?", "Ship on Friday?"):
+            self.ledger("ask", self.run, "--question", q)
+        patch, _ = self.interleave(
+            ("answer", self.run, "--question", "Ship on Friday?", "--source", "conversation"),
+            ("ask", self.run, "--question", "Deploy today?"))
+        with patch:
+            code, _, err = self.main("answer", self.run, "--question", "Ship on Friday?", "--source", "conversation")
+        self.assertEqual(code, 2)
+        self.assertIn("no open question has exactly this text", err)
+        self.assertEqual(self.state()["questions"], ["Blue or green?", "Deploy today?"])
+        self.assertEqual(self.state()["answered"], ["Ship on Friday?"])
+
+    def test_a_lock_that_cannot_be_taken_is_refused_with_exit_2(self):
+        self.start()
+        before = Path(self.run_file).read_bytes()
+        # The Windows branch: msvcrt.locking raises OSError when it gives up waiting.
+        fake = mock.Mock(LK_LOCK=1, LK_UNLCK=0)
+        fake.locking.side_effect = OSError(36, "Resource deadlock avoided")
+        with mock.patch.object(run_ledger, "fcntl", None), \
+                mock.patch.object(run_ledger, "msvcrt", fake, create=True):
+            code, _, err = self.main("ask", self.run, "--question", "mine?")
+        self.assertEqual(code, 2)
+        self.assertIn("could not lock the run", err)
+        self.assertEqual(Path(self.run_file).read_bytes(), before)
+        if run_ledger.fcntl:  # the POSIX branch fails the same way
+            with mock.patch.object(run_ledger.fcntl, "flock", side_effect=OSError(9, "Bad file descriptor")):
+                code, _, err = self.main("ask", self.run, "--question", "mine?")
+            self.assertEqual(code, 2)
+            self.assertIn("could not lock the run", err)
 
     def test_start_is_exclusive_even_if_the_existence_check_races(self):
         self.start()
@@ -413,6 +518,39 @@ class Concurrency(LedgerCase):
         self.assertEqual(code, 2)
         self.assertIn("a run already exists", err.getvalue())
         self.assertEqual(self.state()["pieces"]["api"]["status"], "done")
+
+    def test_a_crash_while_starting_leaves_no_run_file(self):
+        class Crash(BaseException):
+            pass
+        directory = Path(self.run_file).parent
+        # A hard crash runs no cleanup: the data fsync never returns and nothing is unlinked.
+        for point in ("os.fsync", "os.link"):
+            with mock.patch(point, side_effect=Crash), mock.patch("os.unlink"), self.assertRaises(Crash):
+                self.main("start", self.run, "--source", "conversation", *BRIEF)
+            self.assertFalse(Path(self.run_file).exists(), point)
+        out = self.ledger("status", self.run)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no run", out.stderr)
+        self.start()  # a leftover temp file does not block a new start
+        self.assertEqual(self.state()["revision"], 0)
+        # A crash that does run cleanup leaves no temp file either.
+        self.fresh("other")
+        names = lambda: sorted(p.name for p in directory.iterdir() if not p.name.endswith(".lock"))  # noqa: E731
+        before = names()
+        with mock.patch("os.link", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.main("start", self.run, "--source", "conversation", *BRIEF)
+        self.assertEqual(names(), before)
+
+    def test_status_and_resume_write_nothing(self):
+        self.start()
+        Path(self.run_file + ".md").unlink()
+        before = Path(self.run_file).read_bytes()
+        for command in ("status", "resume"):
+            out = self.ledger(command, self.run)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn("## Next", out.stdout)
+        self.assertFalse(Path(self.run_file + ".md").exists())
+        self.assertEqual(Path(self.run_file).read_bytes(), before)
 
     def test_failed_write_leaves_no_temp_file_and_writes_are_synced(self):
         self.start()
@@ -446,11 +584,17 @@ class QuestionsAndDone(LedgerCase):
         self.start()
         self.ledger("ask", self.run, "--question", "Blue or green?")
         self.ledger("ask", self.run, "--question", "Ship on Friday?")
-        self.assertEqual(self.ledger("answer", self.run, "1", "--source", "page").returncode, 2)
-        self.assertEqual(self.ledger("answer", self.run, "3", "--source", "conversation").returncode, 2)
-        self.assertEqual(self.ledger("answer", self.run, "1", "--source", "conversation").returncode, 0)
-        self.assertEqual(self.state()["questions"], ["Ship on Friday?"])
-        self.assertEqual(self.state()["answered"], ["Blue or green?"])
+        self.assertEqual(self.answer("Blue or green?", source="page").returncode, 2)
+        # Questions are named by their exact text; a position, a prefix or a near miss closes nothing.
+        for wrong in ("1", "Blue or green", "blue or green?", "Blue or green? "):
+            out = self.answer(wrong)
+            self.assertEqual(out.returncode, 2, wrong)
+            self.assertIn("no open question has exactly this text", out.stderr)
+        self.assertEqual(self.state()["questions"], ["Blue or green?", "Ship on Friday?"])
+        self.assertEqual(self.answer("Ship on Friday?").returncode, 0)
+        self.assertEqual(self.state()["questions"], ["Blue or green?"])
+        self.assertEqual(self.state()["answered"], ["Ship on Friday?"])
+        self.assertEqual(self.answer("Ship on Friday?").returncode, 2)  # already closed
 
     def test_done_refused_when_a_failure_follows_a_pass(self):
         self.start()
@@ -530,6 +674,16 @@ class CommandAndSkillText(unittest.TestCase):
                       " ".join(skill.split()))
         self.assertIn("The brief never approves these. Ask the owner in the conversation when one is due",
                       " ".join(command.split()))
+        flat = " ".join(skill.split())
+        for text in ("only a confirmed yes from the owner in this conversation lets the action go ahead. "
+                     "Anything else means do not proceed",
+                     "`REFUSED` (exit 2), which includes a missing or malformed run file",
+                     '`ledger answer <run> --question "<exact text>" --source conversation`',
+                     "leaves the piece parked until `ledger unpark`",
+                     "evidence check is a shape check only"):
+            self.assertIn(text, flat)
+        self.assertNotIn("verification evidence", flat)
+        self.assertNotIn("<number>", flat)
         for text in ("craftsman:autopilot-rules", "Ask one", "never add a dependency",
                      "never skip or weaken a failed test, review or guard",
                      "never change permission or safety", "is ignored", "never schedules itself"):

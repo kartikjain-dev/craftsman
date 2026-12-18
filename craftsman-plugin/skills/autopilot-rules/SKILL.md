@@ -51,6 +51,10 @@ brief is the answer during a run:
   doesn't come, park the piece and continue;
 - anything else: park it and queue the question with `ledger ask` (section 3).
 
+After any `ledger check`, only a confirmed yes from the owner in this conversation lets the action
+go ahead. Anything else means do not proceed: `PARK` (exit 3), `ASK` (exit 4) without that yes,
+and `REFUSED` (exit 2), which includes a missing or malformed run file.
+
 The action still goes through the hooks and permission prompts, and a yes to a database change
 never lifts the hard limit on deleting data.
 
@@ -95,8 +99,11 @@ Continue with every piece that does not depend on a parked one. `ledger next` do
 which pieces depend on which: park a dependent piece too, with the same question. Questions are
 collected with `ledger ask` and come back together in the final report. A piece is reopened only
 after the owner answers in the conversation (`ledger unpark <run> <piece> --source conversation`),
-which closes every question queued for it; a run-level question is closed with
-`ledger answer <run> <number> --source conversation`, using its number in the report.
+which closes every question queued for it. Any other question is closed with
+`ledger answer <run> --question "<exact text>" --source conversation`, copying the question's text
+from the report or the checkpoint. It closes only an open question with exactly that text, so a
+change another session made meanwhile can't make it close a different one. Answering a parked
+piece's question this way leaves the piece parked until `ledger unpark`.
 
 ## 4. Review cap
 
@@ -108,14 +115,16 @@ ledger review <run> <piece> --result pass|fail --finding "<short finding id>"...
 
 After **3 failed reviews** of the same piece, or when **the same finding comes back** in a later
 failed review, the ledger parks the piece (`PARK`, exit 3). Do not start another round on it; move
-on. A piece is marked done only after a passing review, with its verification evidence:
+on. A piece is marked done only after a passing review, with the evidence of the command that
+checked it:
 
 ```
 ledger done <run> <piece> --evidence "<command run>: <result line>"
 ```
 
-The ledger checks that the evidence has that shape; it does not run the command, so the evidence
-must come from a command actually run in this session. A done piece is final.
+The ledger's evidence check is a shape check only: it confirms the text looks like a command and
+its result, and runs nothing. The evidence must come from a command actually run in this session.
+A done piece is final.
 
 When the owner answers a parked piece's question and it is reopened, its review count starts again;
 the earlier reviews stay in the run file.
@@ -137,8 +146,9 @@ never work around it.
 
 ## 6. Checkpoints and resuming
 
-Every ledger command that changes the run rewrites the checkpoint (`<run>.md`): what is done,
-what is next, what is parked. Print it after each finished step with `ledger status <run>`.
+Every ledger command that changes the run rewrites the checkpoint (`<run>.md`), under the run's
+lock: what is done, what is next, what is parked. Print it after each finished step with
+`ledger status <run>`; `status` and `resume` only read.
 
 A new session resumes with `ledger resume <run>`. It prints the checkpoint and the brief. The
 brief was approved in another conversation, so show it again and ask the one question before
@@ -147,12 +157,14 @@ which the ledger cannot check: use `conversation` only for what the owner said i
 conversation.
 
 Two sessions on one run can't overwrite each other: each save is checked against the revision it
-read, under a lock, and a command that lost the race is re-applied to the current run.
+read, under a lock, and a command that lost the race is re-applied to the current run. After 8
+lost races, or if the lock can't be taken, the command is refused (exit 2) and changes nothing:
+run it again.
 
 ## 7. Final report
 
 End with `ledger report <run>`. It lists the decisions
-taken with how to undo each, the parked pieces, the open questions in one numbered list (questions
+taken with how to undo each, the parked pieces, the open questions in one list (questions
 the owner already answered are left out), and the `caveats-and-status` Status and Caveats
 sections.
 
