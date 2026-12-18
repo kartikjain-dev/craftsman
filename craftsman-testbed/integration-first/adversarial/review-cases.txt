@@ -1283,11 +1283,16 @@ TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd '.'.; npx eslint .; done
 TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd ".".; npx eslint .; done
 TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd .\\\n.; npx eslint .; done
 TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd $'\\056\\056'; npx eslint .; done
-# US-189 follow-up on main: a { } group that is a later part of a pipeline runs in a subshell
+# US-189 follow-up on main: a { } group that is a later part of a pipeline: a subshell in bash, this shell in zsh (its cd counts in and after it)
 TARGET-RUNNER|.|B|deny|echo | { cd /; npx eslint .; }
 TARGET-RUNNER|.|B|deny|echo x | { cd / && npx eslint .; }
 TARGET-RUNNER|.|B|ok|echo | { cd web; npx eslint .; }
-TARGET-RUNNER|.|B|ok|echo | { cd /; }; npx eslint .
+TARGET-RUNNER|.|B|deny|echo | { cd /; }; npx eslint .
+TARGET-RUNNER|.|B|deny|cat a | { read x; cd /tmp; } >out; npx eslint .
+TARGET-RUNNER|.|B|deny|echo | { cd /; }>x; npx eslint .
+TARGET-RUNNER|.|B|deny|echo | ( { cd /; }; npx eslint . )
+TARGET-RUNNER|.|B|deny|echo | { { cd /; }; npx eslint .; }
+TARGET-RUNNER|.|B|ok|echo | { cd web; }; npx eslint .
 TARGET-RUNNER|.|B|deny|{ cd /; }; npx eslint .
 TARGET-RUNNER|.|B|ok|echo "${x}" | { read -r y; npx eslint .; }
 # US-189 follow-up on main: hooks folders in other letter case, with trailing dots or spaces, and husky's _

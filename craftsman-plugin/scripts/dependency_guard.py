@@ -426,7 +426,7 @@ def shell_parts(cmd, powershell=False, state=None):
     ands, joined, closed, piped = [], False, False, False
     groups, group, standing, opened, wheres = [], (), (), 0, []
     cases, pattern = 0, False  # open case statements; True while a pattern is being read
-    braces = []  # open { } groups: True for one that is a later part of a pipeline (a subshell)
+    braces, braced = [], set()  # open { } groups: True for one that is a later part of a pipeline
 
     def last():
         return cur[-1][-1:] if cur else ""
@@ -560,7 +560,7 @@ def shell_parts(cmd, powershell=False, state=None):
             if "".join(cur).strip():
                 flush_pipe()
             opened += 1
-            group += (opened,)
+            group, piped = group + (opened,), False
             i += 1
             continue
         if c == ")":
@@ -574,15 +574,16 @@ def shell_parts(cmd, powershell=False, state=None):
             continue
         if not powershell and c == "{" and not "".join(cur).strip() and re.match(r"\s", cmd[i + 1:i + 2]):
             braces.append(bool(piped))
-            if piped:  # echo | { cd /; npx x; }: the part runs in a subshell, like ( )
+            if piped:  # echo | { cd /; npx x; }: bash runs the part in a subshell, zsh (the last part) in this shell
                 opened += 1
-                group += (opened,)
+                group, piped = group + (opened,), False
+                braced.add(opened)
                 i += 1
                 continue
-        elif not powershell and c == "}" and braces and not "".join(cur).strip() and re.match(r"^$|[\s;&|)]", cmd[i + 1:i + 2]):
+        elif not powershell and c == "}" and braces and not "".join(cur).strip() and re.match(r"^$|[\s;&|)<>]", cmd[i + 1:i + 2]):
             if braces.pop():
                 flush_cmd()
-                closed, group = True, group[:-1]
+                group = group[:-1]
                 i += 1
                 continue
         cur.append(c)
@@ -590,6 +591,7 @@ def shell_parts(cmd, powershell=False, state=None):
     flush_pipe()
     if state is not None:
         state["open"], state["and"], state["subshell"], state["where"] = q is not None, ands, groups, wheres
+        state["braced"] = braced
     return pipelines
 
 
@@ -1102,6 +1104,12 @@ def courses_along(pipes, state, entry, start, powershell=False, said=""):
                 courses[g] = list(dict.fromkeys(x for d in course for x in (
                     moves_to(toks, assigns, start[0] if full else d, powershell, said) if toks[0] in CD_CMDS
                     else [STRICT] if d == STRICT else [None])))
+                for n in range(len(g), 0, -1):  # a piped { } group: zsh keeps its cd after it, bash doesn't
+                    if g[n - 1] not in state.get("braced", ()):
+                        break
+                    was = next(courses[g[:m]] for m in range(n - 1, -1, -1) if g[:m] in courses)
+                    both = list(dict.fromkeys(list(start if was == [None] else was) + courses[g]))
+                    courses[g[:n - 1]] = both if len(both) <= MAX_DIRS else [None]
         rows.append(row)
     return rows
 
