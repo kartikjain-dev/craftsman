@@ -93,6 +93,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - Docs: configuration layers and discovery, capability inventory, standalone example.
 
 ### Changed
+- Checks for the guard's one-process git reader (`BATCH-READ`): a name with a line break, a git that stalls
+  or is gone, the Windows route, `GIT_DIR`, and the answers for a commit, a tree and a 300 KB blob. Twelve
+  negative controls break one branch each.
 - The testbed checks take one of two per-machine slots (`CRAFTSMAN_CHECK_SLOTS`, default 2, `0` for no
   limit) before they run, so parallel sessions stop slowing each other down. Not applied on GitHub Actions.
 - Each testbed result line shows the seconds since the previous one.

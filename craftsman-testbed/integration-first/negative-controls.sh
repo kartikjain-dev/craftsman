@@ -193,6 +193,20 @@ hook_mutant "no limit on the check without python (Codex 2)" "DEADLINE a deeply"
 py_mutant "git replace objects honoured (Codex 3)" "GIT-OBJECTS" '"\"--no-replace-objects\", "' '""'
 py_mutant "object ids not verified (Codex 3)" "GIT-OBJECTS" '").hexdigest() == oid"' '").hexdigest() != \"\""'
 py_mutant "git environment trusted (Codex 3)" "GIT-OBJECTS" '" if k.upper() not in GIT_REDIRECTS"' '""'
+
+# The one-process reader (BATCH-READ): each branch of _Batch.ask and once().
+py_mutant "a name with a line break sent to the batch reader (BATCH-READ)" "BATCH-READ" '"if not name or any(c in name for c in \"\\n\\r\\0\"):"' '"if not name:"'
+py_mutant "a new git process for every request (BATCH-READ)" "BATCH-READ" '"        p = cls.procs.get(root)\n"' '"        p = None\n"'
+py_mutant "a dead git process kept and written to (BATCH-READ)" "BATCH-READ" '"if p is None or p.poll() is not None:"' '"if p is None:"'
+py_mutant "a stalled git left running after the time limit (BATCH-READ)" "BATCH-READ" '"                    p.kill()\n"' '""'
+py_mutant "a stalled git kept for the next request (BATCH-READ)" "BATCH-READ" '"                    cls.procs.pop(root, None)\n                    raise subprocess.TimeoutExpired"' '"                    raise subprocess.TimeoutExpired"'
+py_mutant "a git that ended kept for the next request (BATCH-READ)" "BATCH-READ" '"                    cls.procs.pop(root, None)\n                    raise OSError(\"git cat-file --batch ended\")"' '"                    raise OSError(\"git cat-file --batch ended\")"'
+py_mutant "a failed write to git kept for the next request (BATCH-READ)" "BATCH-READ" '"        except OSError:\n            cls.procs.pop(root, None)\n            raise\n"' '"        except OSError:\n            raise\n"'
+py_mutant "a 3 s limit stretched to 8 s (BATCH-READ)" "BATCH-READ" '"time.monotonic() + 3, p.stdout.fileno()"' '"time.monotonic() + 8, p.stdout.fileno()"'
+py_mutant "Windows reads through the persistent process (BATCH-READ)" "BATCH-READ" '"        if os.name == \"nt\":\n            return cls.once(root, name)\n"' '""'
+py_mutant "the one-process reader returns the trailing newline too (BATCH-READ)" "BATCH-READ" '"return parts[0], parts[1], rest[:int(parts[2])]"' '"return parts[0], parts[1], rest"'
+py_mutant "the batch process gets the whole environment (BATCH-READ)" "BATCH-READ" '"stderr=subprocess.DEVNULL, bufsize=0, env=_git_env()"' '"stderr=subprocess.DEVNULL, bufsize=0"'
+py_mutant "_rev answers for a commit it could not read (BATCH-READ)" "BATCH-READ" '"    except Exception:\n        return None\n\n\ndef base_commit"' '"    except Exception:\n        return \"0\" * 40\n\n\ndef base_commit"'
 py_mutant "packages judged once per name (Codex 4)" "PER-CALL" \
   '"if (eco, name, spec, frozenset(flags), tuple(dirs)) in seen:"' '"if any(x[:2] == (eco, name) for x in seen):"'
 py_mutant "directory flags ignored (Codex 5)" "TARGET" '"    if named:\n        found = settle("' '"    if False:\n        found = settle("'
