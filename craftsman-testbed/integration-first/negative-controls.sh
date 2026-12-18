@@ -383,6 +383,7 @@ py_mutant "a cd in a piped { } group dropped after it, as bash does but zsh does
 py_mutant "a hooks folder in another letter case not taken for one (US-189 follow-up)" "HEREDOC-RUN" '", re.I)  # macOS and Windows"' '")  # macOS and Windows"'
 py_mutant "a hooks folder with a trailing dot or space not taken for one (US-189 follow-up)" "HEREDOC-RUN" '"_)?)[. ]*(?:"' '"_)?)(?:"'
 py_mutant "husky's own _ folder not taken for a hooks folder (US-189 follow-up)" "HEREDOC-RUN" '"\\.husky(?:[\\\\/]+_)?)"' '"\\.husky)"'
+py_mutant "a ( group opened after a pipe taken to end the pipeline at its newline (US-189 follow-up)" "REMOTE-RUN" '"            group += (opened,)\n            i += 1\n            continue\n        if c == \")\":"' '"            group, piped = group + (opened,), False\n            i += 1\n            continue\n        if c == \")\":"'
 # No mutant for the climb refusal: without it, cd .. after a glob folder is judged one level too high, which
 # matters only when that level is another repository's (a nested repo whose parent has node_modules/.bin), and
 # review cases have no nested-repo fixture. The refusal stays; review-cases only show the verdict.

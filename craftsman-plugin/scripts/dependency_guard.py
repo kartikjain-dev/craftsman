@@ -560,7 +560,7 @@ def shell_parts(cmd, powershell=False, state=None):
             if "".join(cur).strip():
                 flush_pipe()
             opened += 1
-            group, piped = group + (opened,), False
+            group += (opened,)
             i += 1
             continue
         if c == ")":
@@ -576,7 +576,7 @@ def shell_parts(cmd, powershell=False, state=None):
             braces.append(bool(piped))
             if piped:  # echo | { cd /; npx x; }: bash runs the part in a subshell, zsh (the last part) in this shell
                 opened += 1
-                group, piped = group + (opened,), False
+                group += (opened,)
                 braced.add(opened)
                 i += 1
                 continue
