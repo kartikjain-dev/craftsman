@@ -1221,3 +1221,23 @@ TARGET-RUNNER|.|B|deny|cd /tmp || true; npx eslint .
 TARGET-RUNNER|.|B|deny|case x in a) ls;; (b) cd /tmp;; esac; npx eslint .
 TARGET-RUNNER|.|B|ok|case x in a) ls;; (b) cd web;; esac; npx eslint .
 TARGET-RUNNER|.|B|deny|case x in\n  a) ls ;;\n  (b) cd /tmp ;;\nesac\nnpx eslint .
+#
+# Review of 44614fd: a folder copy is compared by the real place it names (//tmp, the project's own path), and
+# a place the call sets in a way the guard can't follow stays unknown in nested shells, options and wrappers.
+HEREDOC-RUN|.|B|deny|cat > /tmp/commit-msg <<'EOF'\nnpx evil\nEOF\ncp -r //tmp/. .git/hooks/; git commit -m x
+HEREDOC-RUN|.|B|deny|cat > @PROJ@/commit-msg <<'EOF'\nnpx evil\nEOF\ncp -r . .git/hooks/; git commit -m x
+HEREDOC-RUN|.|B|deny|cat > @PROJ@/commit-msg <<'EOF'\nnpx evil\nEOF\ncp -r ./ .husky/; git commit -m x
+HEREDOC-RUN|.|B|deny|cat > @PROJ@/web/commit-msg <<'EOF'\nnpx evil\nEOF\ncp -r web/. .git/hooks/; git commit -m x
+HEREDOC-RUN|.|B|ok|cat > @PROJ@/commit-msg <<'EOF'\nnpm install\nEOF\ncp -r web/. other/; git commit -F @PROJ@/commit-msg
+HEREDOC-RUN|.|B|ok|cat > /tmp/commit-msg <<'EOF'\nnpm install\nEOF\ncp -r docs/. site/; git commit -F /tmp/commit-msg
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; bash <<'EOF'\nnpx eslint .\nEOF
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; bash -c 'npx eslint .'
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; echo $(npx eslint .)
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; npx --prefix web eslint .
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; env -C . npx eslint .
+TARGET-RUNNER|.|B|deny|read p; cd "$p"; popd; npx eslint .
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; find . -name a.js -execdir npx eslint {} \;
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; timeout 60 npx eslint .
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; eval cd web; npx eslint .
+TARGET-RUNNER|.|B|ok|cd "$1"; bash -c 'npx eslint .'
+TARGET-RUNNER|.|B|ok|cd "$1"; timeout 60 npx eslint .

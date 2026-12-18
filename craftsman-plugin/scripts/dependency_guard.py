@@ -745,7 +745,7 @@ def resolve_dir(base, path):
     None when the text doesn't settle it."""
     if re.match(r"^\$\(git rev-parse --show-toplevel\)$", path or "") and base:
         return os.path.realpath(find_root(base))
-    if base is None or not path or path == "-" or re.search(r"[$`*?\[{%]", path):
+    if base is None or base == STRICT or not path or path == "-" or re.search(r"[$`*?\[{%]", path):
         return None
     if os.name == "nt":  # Git Bash spells C:\\x as /c/x
         path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", path) + ("/" if re.match(r"^/[A-Za-z]$", path) else "")
@@ -853,7 +853,9 @@ def target_dirs(toks, assigns, dirs, runner=False, project=True, unknown=(None,)
     if named:
         found = settle([x for d in dirs for v in dict.fromkeys(named) for x in places(d, v, said)], unknown)
         return found if len(found) <= MAX_DIRS else [None]
-    return [project_dir(d, tool) for d in dirs] if project else dirs
+    # A place the text sets but the guard can't follow is unknown where it is judged; a wrapper
+    # (project=False) hands it on as it is, so the command it runs is not judged at the start.
+    return [None if d == STRICT else project_dir(d, tool) for d in dirs] if project else dirs
 
 
 def sets_target(toks, assigns):
@@ -885,7 +887,7 @@ def moves_to(toks, assigns, base, powershell, said=None):
     args = [t for t in toks[1:] if not t.startswith("-") or t == "-"]
     if toks[0] in ("popd", "pop-location") or len(args) > 1 or any(a.startswith("CDPATH=") for a in assigns) \
             or not args and (powershell or toks[0] != "cd"):
-        return None if said is None else [None]
+        return None if said is None else [STRICT] if base == STRICT else [None]
     return resolve_dir(base, args[0] if args else "~") if said is None else places(base, args[0] if args else "~", said)
 
 
@@ -1061,12 +1063,13 @@ def courses_along(pipes, state, entry, start, powershell=False, said=""):
         row = []
         for (text, _, toks, assigns, _), g in zip(parsed, where):
             course = next(courses[g[:n]] for n in range(len(g), -1, -1) if g[:n] in courses)
-            row.append(start if course == [None] else [None if d == STRICT else d for d in course])
+            row.append(start if course == [None] else course)
             moves = toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text))
             if moves and (len(parsed) == 1 or len(g) > len(group)):
                 full = any(os.path.isabs(os.path.expanduser(t)) for t in toks[1:])  # settles the place wherever it was
                 courses[g] = list(dict.fromkeys(x for d in course for x in (
-                    moves_to(toks, assigns, start[0] if full else d, powershell, said) if toks[0] in CD_CMDS else [None])))
+                    moves_to(toks, assigns, start[0] if full else d, powershell, said) if toks[0] in CD_CMDS
+                    else [STRICT] if d == STRICT else [None])))
         rows.append(row)
     return rows
 
@@ -1456,10 +1459,23 @@ def all_pipes(cmd, depth=0):
             yield from all_pipes(split_heredocs(body)[0], depth + 1)
 
 
-def _under(path, folder):
-    """Is `path` inside `folder` (cp -r /tmp/x .git/hooks moves /tmp/x/commit-msg)?"""
-    folder = os.path.normpath(folder) if folder and not folder.startswith("-") else ""
-    return bool(folder) and os.path.normpath(path).startswith(folder.rstrip("/") + "/")
+def _real(path, start):
+    """`path` with ~ and links resolved, a relative one from `start`; None when that is unknown."""
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path):
+        if not start:
+            return None
+        path = os.path.join(start, path)
+    return os.path.realpath(path)
+
+
+def _under(path, folder, start=None):
+    """Is `path` inside `folder` (cp -r /tmp/x .git/hooks moves /tmp/x/commit-msg)? Both
+    are compared as the real places they name: //tmp, /private/tmp and ~ alike."""
+    if not folder or folder.startswith("-"):
+        return False
+    real, inside = _real(folder, start), _real(path, start)
+    return bool(real and inside) and inside.startswith(real.rstrip("/") + "/")
 
 
 def names_file(name, words):
@@ -1699,7 +1715,7 @@ def commands_in(toks):
     return out
 
 
-def may_run(head, everything):
+def may_run(head, everything, start=None):
     """Can the text of a heredoc opened on the line `head` run as commands? Yes,
     unless that line only stores or shows it and nothing else in the same call
     (`everything`: its pipelines) runs the file or variable it ends up in."""
@@ -1952,7 +1968,7 @@ def may_run(head, everything):
         moved or re.search(r"(^|[\\/])\.\.([\\/]|$)", t)) for words in copiers for t in words)
     staying = set() if wild else {b for b in literal if any(base(f) == b for f in targets) and all(
         re.match(r"^[/~]", f) and not HOOKS_DIR.search(re.split(r"[^\\/]*$", f)[0]) for f in targets if base(f) == b)
-        and not any(names_file(b, words) or any(_under(f, w) for w in words for f in targets if base(f) == b)
+        and not any(names_file(b, words) or any(_under(f, w, start) for w in words for f in targets if base(f) == b)
                     for words in copiers)}
     reaching = {name_shape(b) for b in bases - staying} | (stored - {name_shape(b) for b in bases})
     hooks = anywhere or any(HOOKS_DIR.search(w) for _, toks, _ in commands if toks and toks[0] in COPIES | {"cd", "pushd", "ln", "install", "rsync"}
@@ -2038,7 +2054,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 scan.floor("ask", "unparsed heredoc: shells disagree on where it ends, so the guard can't tell which "
                                   "lines are commands")
             cmds = [simple(t)[:2] for pipe in shell_parts(head) for t, _ in pipe]
-            if may_run(head, everything):
+            if may_run(head, everything, scan.start[0]):
                 here, course = scan.dirs, scan.course
                 scan.dirs = list(here) + [None] if moves or any(moved_by(a, here) != here for _, a in cmds) else here
                 scan.course = spots[k] if len(spots) == len(docs) else any_spot

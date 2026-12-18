@@ -205,7 +205,7 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   after a `cd`, or one that climbs with `..`, may), is taken to stay there, even when a `core.hooksPath`
   set by an earlier call points at its folder,
   or after a copy of a whole folder (`grep -r`, `ls | xargs cat`)
-  or one made by a program or function the hook does not follow (`rsync`, `split`, `find -exec cp`). Control: the sandbox.
+  or one made by a program or function the hook does not follow (`split`, `find -exec cp`). Control: the sandbox.
 - **Scripts of `gem install`, `cargo install`/`build`, `go get`, `bundle add` and `composer require`:** these are treated as
   dependency additions (by policy mode), not as script execution. Control: the sandbox.
 - **Which registry or environment the machine's own configuration picks** (`.npmrc`, `pip.conf`, an
