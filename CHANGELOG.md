@@ -101,6 +101,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - The dependency guard reads the base commit's objects through one `git cat-file --batch` process instead
   of one git process per object, about a quarter less CPU per call. Hash checks, the `GIT_*` filter
   and the 3-second limit are unchanged.
+- `skills/integration-first/security.md` section 7(d): where a review of the dependency guard stops. At
+  most two rounds, and a finding that is one more spelling of a class in 7(c) is closed with a pointer
+  to it instead of a new parser rule and negative control.
 - Prompts tuned for Claude 5-generation models. The reviewer reports every finding with a
   high/medium/low confidence, lists low ones as possible issues and ends with a `BLOCKING:` count.
   The orchestrator's review gate reads the findings and that count rather than the handoff

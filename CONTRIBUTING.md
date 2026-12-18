@@ -96,3 +96,7 @@ Each result line shows the seconds since the previous one, so a slow check is vi
 The negative controls run `CRAFTSMAN_MUTANT_JOBS` at a time (default: a quarter of the CPUs). While working on one
 part of the guard, `CRAFTSMAN_MUTANT_ONLY=<regex on the family>` runs just those mutants. That is a
 partial run and prints a `SKIP:` line, so it never counts as a pass; the full set runs at merge.
+
+A review of `dependency_guard.py` stops where `skills/integration-first/security.md` section 7(d)
+says: at most two rounds, and findings that are one more spelling of a class in 7(c) are closed with a
+pointer to it.
