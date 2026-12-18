@@ -90,3 +90,5 @@ doesn't start on its own: a maintainer starts it by hand when needed.
 On one machine at most two copies of the checks run at once; a third waits for a free slot.
 `CRAFTSMAN_CHECK_SLOTS=N` changes the limit (`0` turns it off) and `CRAFTSMAN_CHECK_WAIT_S` how long
 a run waits before it goes ahead anyway.
+
+Each result line shows the seconds since the previous one, so a slow check is visible.

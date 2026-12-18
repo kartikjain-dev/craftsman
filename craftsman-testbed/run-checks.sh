@@ -9,8 +9,10 @@ TESTBED="$(cd "$(dirname "$0")" && pwd)"
 . "$TESTBED/check-slot.sh"; craftsman_take_check_slot  # at most two runs at once per machine
 PASS=0; FAIL=0
 
-ok()   { echo "PASS: $*"; PASS=$((PASS+1)); }
-fail() { echo "FAIL: $*"; FAIL=$((FAIL+1)); }
+# Seconds since the last result, so a slow check is visible in the log.
+LAST=$SECONDS
+ok()   { echo "PASS: $* ($((SECONDS - LAST))s)"; LAST=$SECONDS; PASS=$((PASS+1)); }
+fail() { echo "FAIL: $* ($((SECONDS - LAST))s)"; LAST=$SECONDS; FAIL=$((FAIL+1)); }
 
 pick_python() {
   # Some machines only have `python3` on PATH, others only `python`; on some
@@ -333,5 +335,5 @@ else
 fi
 
 echo ""
-echo "Testbed checks: $PASS passed, $FAIL failed."
+echo "Testbed checks: $PASS passed, $FAIL failed in ${SECONDS}s."
 [[ $FAIL -eq 0 ]]
