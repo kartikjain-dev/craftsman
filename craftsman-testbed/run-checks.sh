@@ -6,6 +6,7 @@
 set -uo pipefail
 
 TESTBED="$(cd "$(dirname "$0")" && pwd)"
+. "$TESTBED/check-slot.sh"; craftsman_take_check_slot  # at most two runs at once per machine
 PASS=0; FAIL=0
 
 ok()   { echo "PASS: $*"; PASS=$((PASS+1)); }

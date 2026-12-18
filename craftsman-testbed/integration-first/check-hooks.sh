@@ -11,6 +11,7 @@ set -uo pipefail
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/../check-slot.sh"; craftsman_take_check_slot  # before HOME is replaced below
 HOOKS="$(cd "$HERE/../../craftsman-plugin/hooks" && pwd)"
 GUARD="${CRAFTSMAN_GUARD_UNDER_TEST:-$HOOKS/pretooluse-dependency-guard}"
 ROUTER="$HOOKS/userpromptsubmit-task-router"
