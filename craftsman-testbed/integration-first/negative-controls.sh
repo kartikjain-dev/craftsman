@@ -354,8 +354,9 @@ py_mutant "a relative glob loop taken for a place outside the project (183b96d, 
 py_mutant "a cd after an unfollowable one taken for this project (183b96d, M)" "TARGET-RUNNER" '"    if base == STRICT:\n        return [STRICT]\n    named"' '"    if False:\n        return [STRICT]\n    named"'
 py_mutant "an absolute cd after an unfollowable one left unknown (183b96d, M)" "TARGET-RUNNER" '"moves_to(toks, assigns, start[0] if full else d, powershell, said)"' '"moves_to(toks, assigns, d, powershell, said)"'
 py_mutant "a dot glob that may match .. taken to stay in its folder (33193af, M)" "TARGET-RUNNER" '"re.search(r\"(^|/)[.\\[]\", word[word.rfind(\"/\", 0, m.start()) + 1:])"' '"False"'
-# Not a mutant: without the climb refusal, cd .. after a glob folder lands one level above the shell's real
-# folder, and a folder above one outside the project is outside too, so it can only deny more (equivalent).
+# No mutant for the climb refusal: without it, cd .. after a glob folder is judged one level too high, which
+# matters only when that level is another repository's (a nested repo whose parent has node_modules/.bin), and
+# review cases have no nested-repo fixture. The refusal stays; review-cases only show the verdict.
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
