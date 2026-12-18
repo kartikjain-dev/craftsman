@@ -199,11 +199,7 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **A `.txt` or `.md` file stored in the same call** and run by an interpreter other than a shell
   (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`), by another user or container
   (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or
-  `ssh` reads, as a git hook written after a `cd` into the hooks folder to a name only a variable holds, or moved into
-  a hooks folder by a program the hook does not follow (`tar`, `find -exec cp`); a file written by its
-  full name outside any hooks folder, which no copy, move or link in the call names (a relative copy
-  after a `cd`, or one that climbs with `..`, may), is taken to stay there, even when a `core.hooksPath`
-  set by an earlier call points at its folder,
+  `ssh` reads, as a git hook written after a `cd` into the hooks folder to a name only a variable holds,
   or after a copy of a whole folder (`grep -r`, `ls | xargs cat`)
   or one made by a program or function the hook does not follow (`split`, `find -exec cp`). Control: the sandbox.
 - **Scripts of `gem install`, `cargo install`/`build`, `go get`, `bundle add` and `composer require`:** these are treated as
@@ -215,7 +211,10 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   `npx --prefix "$p"`, `find "$D" -execdir`, with a variable only the environment sets): it is judged as
   if it ran in this project, and a `cd` in one `case` arm counts for the arms after it. A variable the
   call sets itself is filled in; one it sets in a way the guard can't follow (`read`, a command's
-  output) leaves the place unknown. Control: the sandbox.
+  output, `${d%/*}`) leaves the place unknown, and so does an absolute folder with an unknown tail
+  (`/tmp/$1`). Also judged as this project: `cd "$(mktemp -d)"`, `cd "$d/$1"`, `eval cd`, `pushd`/`popd`
+  and `cd -` back to an earlier folder, and a `CDPATH` or `npm_config_prefix` exported earlier in the
+  call. Control: the sandbox.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,

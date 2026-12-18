@@ -217,8 +217,8 @@ py_mutant "go run module@version allowed (2nd, 2)" "REMOTE-RUN" '"if \"@\" in t 
 py_mutant "uv run with a URL allowed (2nd, 2)" "REMOTE-RUN" '"if prefix == [\"uv\", \"run\"] and any("' '"if False and any("'
 py_mutant "an option hides the second subcommand word (2nd, 3)" "SUB-FLAG" '"more, j = leading_options(rest, 0,"' '"more, j = [], 0 and ("'
 py_mutant "gh repo remotes not checked (2nd, 4)" "GH-REMOTE" '"if toks[0] == \"gh\":\n        check_gh"' '"if False:\n        check_gh"'
-py_mutant "a heredoc script run later not judged (2nd, 5)" "HEREDOC-RUN" '"if may_run(head, everything, scan.start[0]):"' '"if False:"'
-py_mutant "every heredoc judged as commands (2nd, 5)" "HEREDOC-RUN" '"if may_run(head, everything, scan.start[0]):"' '"if True:"'
+py_mutant "a heredoc script run later not judged (2nd, 5)" "HEREDOC-RUN" '"if may_run(head, everything):"' '"if False:"'
+py_mutant "every heredoc judged as commands (2nd, 5)" "HEREDOC-RUN" '"if may_run(head, everything):"' '"if True:"'
 py_mutant "bun add --trust runs no scripts (2nd, 6)" "TRUST" '"trusts = prefix == [\"bun\", \"add\"] and"' '"trusts = False and"'
 py_mutant "one name rule for every ecosystem (2nd, 7)" "NAMES" '"if eco in (\"\", \"pypi\"):"' '"if True:"'
 py_mutant "a copy into a directory not seen (2nd, 8)" "COPY" '"out += [f for f in (dest + \"/\" +"' '"out += [] and [f for f in (dest + \"/\" +"'
@@ -322,7 +322,7 @@ py_mutant "a hook put there from inside the hooks folder ignored (16th, H2)" "HE
 py_mutant "a runner judged by every folder it might be in (17th, H3 and H4)" "TARGET-RUNNER" '"dirs = target_dirs(toks, assigns, scan.course, runner=True"' '"dirs = target_dirs(toks, assigns, scan.dirs, runner=True"'
 py_mutant "a cd outlives its subshell for a runner (17th)" "TARGET-RUNNER" '"closed, group = True, group[:-1]"' '"closed = True"'
 py_mutant "a runner after a cd taken to be in the project (17th)" "TARGET-RUNNER" '"            row.append(start if course == [None] else course)"' '"            row.append(start)"'
-py_mutant "a name only a variable holds taken for a hook (17th, H1)" "HEREDOC-RUN" '"any(a_hook(s) for s in reaching if any(s))"' '"any(map(a_hook, reaching))"'
+py_mutant "a name only a variable holds taken for a hook (17th, H1)" "HEREDOC-RUN" '"any(a_hook(s) for s in stored if any(s))"' '"any(map(a_hook, stored))"'
 py_mutant "a hooks folder written with a trailing dot ignored (17th, H2)" "HEREDOC-RUN" '"|\\.husky)(?:[\\\\/]+\\.?)*$\")"' '"|\\.husky)[\\\\/]*$\")"'
 
 # Follow-up to the final review of 80515ae (MEDIUM 1-3).
@@ -330,25 +330,22 @@ py_mutant "a cd in one part of a longer pipeline ignored (M1)" "TARGET-RUNNER" '
 py_mutant "a case pattern read as a command (M1)" "TARGET-RUNNER" '"        if c == \")\" and in_pattern():"' '"        if c == \")\" and False:"'
 py_mutant "find -execdir judged where the text starts (M1)" "TARGET-RUNNER" '" if t in (\"-execdir\", \"-okdir\") else (scan.dirs, scan.course))"' '" if False else (scan.dirs, scan.course))"'
 py_mutant "a runner folder option the text doesn't settle taken for anywhere (M3)" "TARGET-RUNNER" '"runner=True, unknown=scan.start, said"' '"runner=True, said"'
-py_mutant "a message file outside any hooks folder taken for a hook (M2)" "HEREDOC-RUN" '"    staying = set() if wild else"' '"    staying = set() if True else"'
-py_mutant "a file kept in place although a copy may take it anywhere (M2)" "HEREDOC-RUN" '"    wild = anywhere or any("' '"    wild = anywhere or False and any("'
-py_mutant "a file kept in place although its whole folder is copied (M2)" "HEREDOC-RUN" '"or any(_under(f, w, start) for w in words"' '"or any(False for w in words"'
-py_mutant "a file kept in place although a copy names it (M2)" "HEREDOC-RUN" '"        and not any(names_file(b, words) or"' '"        and not any(False or"'
 
 # Review of f212893.
 py_mutant "every heredoc on a line read where the first << stands (f212893, H2)" "TARGET-RUNNER" '"                scan.course = spots[k] if len(spots) == len(docs) else any_spot"' '"                scan.course = spots[0] if spots else any_spot"'
 py_mutant "a heredoc body judged without the cds on earlier lines (f212893, H1)" "TARGET-RUNNER" '"for _ in re.findall(re.escape(OP) + r\"<<(?!<)\", t)]"' '"for _ in re.findall(re.escape(OP) + r\"<<(?!<)\", t)][:0]"'
 py_mutant "a folder variable the call sets taken for one the environment sets (f212893)" "TARGET-RUNNER" '"    if not said or not named or"' '"    if True or not named or"'
 py_mutant "a folder the call sets in a way the guard can't follow taken for the start (f212893)" "TARGET-RUNNER" '"        out.append(STRICT if FILLED in w else"' '"        out.append(None if FILLED in w else"'
-py_mutant "a relative copy after a cd taken to leave the file in place (f212893, M)" "HEREDOC-RUN" '"        moved or re.search("' '"        False or re.search("'
 py_mutant "a quoted core.hooksPath ignored (f212893, M)" "HEREDOC-RUN" '"for text, toks, _ in commands for line in (text, \" \".join(toks)))"' '"for text, toks, _ in commands for line in (text,))"'
 py_mutant "a case pattern after ;; read as a command (f212893, L)" "TARGET-RUNNER" '"            flush_pipe()\n            pattern = True"' '"            flush_pipe()\n            pattern = False"'
 
 # Review of 44614fd.
-py_mutant "a folder copy compared as written, not as the place it names (44614fd, H)" "HEREDOC-RUN" '"    real, inside = _real(folder, start), _real(path, start)"' '"    real, inside = os.path.normpath(folder), os.path.normpath(path)"'
-py_mutant "a relative folder copy not read from where the call starts (44614fd, H)" "HEREDOC-RUN" '"            if may_run(head, everything, scan.start[0]):"' '"            if may_run(head, everything):"'
 py_mutant "an unfollowable place forgotten by a later eval cd (44614fd, M)" "TARGET-RUNNER" '"                    else [STRICT] if d == STRICT else [None])))"' '"                    else [None])))"'
 py_mutant "an unfollowable place forgotten by popd (44614fd, M)" "TARGET-RUNNER" '"[STRICT] if base == STRICT else [None]"' '"[None]"'
+
+# Review of 8109119.
+py_mutant "a folder form the guard doesn't fill in taken for this project (8109119, M)" "TARGET-RUNNER" '"        return [STRICT]  # ${d%/*} of a d the text sets"' '"        return [None]  # ${d%/*} of a d the text sets"'
+py_mutant "an absolute folder with an unknown tail taken for this project (8109119, M)" "TARGET-RUNNER" '"        return [STRICT if said and not found and re.match("' '"        return [None if said and not found and re.match("'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"

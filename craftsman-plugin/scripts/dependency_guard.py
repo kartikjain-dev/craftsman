@@ -787,8 +787,13 @@ def places(base, word, said=""):
     if base == STRICT:
         return [STRICT]
     named = [m.group(1) or m.group(3) for m in VARIABLE.finditer(word or "")]
+    if said and re.search(r"\$\{(?!=?\w+(?::?-[\w./ -]*)?\})", word or "") and any(
+            values(said, n) != (OUTSIDE,) for n in re.findall(r"\$\{?[#!]?([A-Za-z_]\w*)", word)):
+        return [STRICT]  # ${d%/*} of a d the text sets: a form the guard doesn't fill in
     if not said or not named or re.search(r"\$\(|`", word) or not all(re.match(r"^[A-Za-z_]\w*$", n) for n in named):
-        return [resolve_dir(base, word)]  # $0, $1 and command output come from outside the text
+        found = resolve_dir(base, word)  # $0, $1 and command output come from outside the text
+        # ... but /tmp/$1 is somewhere under /tmp, not here
+        return [STRICT if said and not found and re.match(r"^(/|~/)[^$`]", word or "") else found]
     out = []
     for w in spellings(said, word):
         full = os.path.isabs(os.path.expanduser(w))
@@ -1459,25 +1464,6 @@ def all_pipes(cmd, depth=0):
             yield from all_pipes(split_heredocs(body)[0], depth + 1)
 
 
-def _real(path, start):
-    """`path` with ~ and links resolved, a relative one from `start`; None when that is unknown."""
-    path = os.path.expanduser(path)
-    if not os.path.isabs(path):
-        if not start:
-            return None
-        path = os.path.join(start, path)
-    return os.path.realpath(path)
-
-
-def _under(path, folder, start=None):
-    """Is `path` inside `folder` (cp -r /tmp/x .git/hooks moves /tmp/x/commit-msg)? Both
-    are compared as the real places they name: //tmp, /private/tmp and ~ alike."""
-    if not folder or folder.startswith("-"):
-        return False
-    real, inside = _real(folder, start), _real(path, start)
-    return bool(real and inside) and inside.startswith(real.rstrip("/") + "/")
-
-
 def names_file(name, words):
     """Is the file `name` in these words, once quotes and escapes are gone?"""
     return any(name in w for w in words)
@@ -1715,7 +1701,7 @@ def commands_in(toks):
     return out
 
 
-def may_run(head, everything, start=None):
+def may_run(head, everything):
     """Can the text of a heredoc opened on the line `head` run as commands? Yes,
     unless that line only stores or shows it and nothing else in the same call
     (`everything`: its pipelines) runs the file or variable it ends up in."""
@@ -1959,22 +1945,10 @@ def may_run(head, everything, start=None):
         return any(may_meet(shape, (hook,)) for hook in GIT_HOOKS)
     anywhere = any(re.search(r"core\.hookspath(?![ =\"']*/dev/null)|--git-path\s+hooks", line, re.I)
                    for text, toks, _ in commands for line in (text, " ".join(toks)))  # core.hooks'P'ath
-    # A file written by its full name outside a hooks folder, which no copy, move or link names,
-    # stays where it is: git -F /tmp/commit-msg reads it as a message, never runs it.
-    copiers = [toks[1:] for _, toks, _ in commands if toks and toks[0] in COPIES]
-    # A relative word after a cd, or one that climbs with .., may be the folder that holds it.
-    moved = any(toks and toks[0] in CD_CMDS for _, toks, _ in commands)
-    wild = anywhere or any(re.search(r"[$`*?\[{]", t) or not re.match(r"^[/~-]", t) and (
-        moved or re.search(r"(^|[\\/])\.\.([\\/]|$)", t)) for words in copiers for t in words)
-    staying = set() if wild else {b for b in literal if any(base(f) == b for f in targets) and all(
-        re.match(r"^[/~]", f) and not HOOKS_DIR.search(re.split(r"[^\\/]*$", f)[0]) for f in targets if base(f) == b)
-        and not any(names_file(b, words) or any(_under(f, w, start) for w in words for f in targets if base(f) == b)
-                    for words in copiers)}
-    reaching = {name_shape(b) for b in bases - staying} | (stored - {name_shape(b) for b in bases})
     hooks = anywhere or any(HOOKS_DIR.search(w) for _, toks, _ in commands if toks and toks[0] in COPIES | {"cd", "pushd", "ln", "install", "rsync"}
                          for t in toks[1:] for w in spellings(said, t))
     into = [f for f in targets if HOOKS_DIR.search(re.split(r"[^\\/]*$", f)[0]) and a_hook(name_shape(f))]
-    hooks = (hooks or bool(into)) and any(a_hook(s) for s in reaching if any(s)) or any(base(f) in (loose | bases) - named - literal for f in into)
+    hooks = (hooks or bool(into)) and any(a_hook(s) for s in stored if any(s)) or any(base(f) in (loose | bases) - named - literal for f in into)
     for p in everything:
         risky = [(text, toks) for text, toks, _ in p if toks and toks[0] not in COPIES and
                  (toks[0] not in NEVER_RUN or hooks and toks[0] == "git")]
@@ -2054,7 +2028,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 scan.floor("ask", "unparsed heredoc: shells disagree on where it ends, so the guard can't tell which "
                                   "lines are commands")
             cmds = [simple(t)[:2] for pipe in shell_parts(head) for t, _ in pipe]
-            if may_run(head, everything, scan.start[0]):
+            if may_run(head, everything):
                 here, course = scan.dirs, scan.course
                 scan.dirs = list(here) + [None] if moves or any(moved_by(a, here) != here for _, a in cmds) else here
                 scan.course = spots[k] if len(spots) == len(docs) else any_spot
