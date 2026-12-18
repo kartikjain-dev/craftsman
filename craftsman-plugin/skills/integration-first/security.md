@@ -235,6 +235,26 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **Whether the session is sandboxed at all** (see section 5). Control: settings, checked by
   `/craftsman:doctor`, and the owner.
 
+**(d) Reviewing the guard: where review stops.** The line between (a) and (c) is the scope of every
+review of this hook, and a review doesn't move it.
+- The hook is for an agent that makes ordinary mistakes, not for one working to hide an install (that
+  case is what the sandbox is for). A finding is a defect only when it reproduces with a command an
+  agent could write without that intent. The reviewer gives the command and the hook's output.
+- A command that stores text and gets something else to run it, or that hides the installer behind a
+  variable, a copy, a glob or another program, belongs to class (c). Close that finding with a pointer
+  to (c). Don't add a parser rule or a negative control for one more spelling of a class (c) already
+  names; if the class is new, name it once in (c) and stop.
+- If a pattern from (a) is missed in plain use, fix that pattern. If a whole class can't be judged
+  without running the shell, make the hook ask for that class instead of modelling more shell.
+- Review a change to the guard at most twice. After a round with no in-scope HIGH or MEDIUM
+  finding, review is done. Later findings go to (c) or to the owner as a follow-up, and don't hold
+  the merge.
+
+Why: the review of US-189 ran seventeen rounds. From the seventh on, almost every finding was another
+spelling of one class (text stored, then run by something else), and 69 of the 177 negative controls
+belong to it. Each fix made the parser longer, and none made the guard safer against a determined
+agent.
+
 ## 8. Incidents, quarantine and rollback
 
 - **Suspected injection or compromise:** stop the task; don't run anything else from the source;

@@ -54,7 +54,7 @@ aliases, functions, script files, other encodings, `npm pkg set`, vendored
 copies, unrecognised installers or hand-rolled subsystems; `.git` edited
 directly; and it cannot see whether the session is sandboxed. See
 skills/integration-first/security.md section 7 for the host control that
-covers each.
+covers each, and 7(d) for where a review of this file stops.
 """
 
 import functools
