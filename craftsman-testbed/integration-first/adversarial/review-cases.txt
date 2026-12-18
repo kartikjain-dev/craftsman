@@ -1283,3 +1283,20 @@ TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd '.'.; npx eslint .; done
 TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd ".".; npx eslint .; done
 TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd .\\\n.; npx eslint .; done
 TARGET-RUNNER|.|B|deny|for d in */; do cd "$d"; cd $'\\056\\056'; npx eslint .; done
+# US-189 follow-up on main: a { } group that is a later part of a pipeline runs in a subshell
+TARGET-RUNNER|.|B|deny|echo | { cd /; npx eslint .; }
+TARGET-RUNNER|.|B|deny|echo x | { cd / && npx eslint .; }
+TARGET-RUNNER|.|B|ok|echo | { cd web; npx eslint .; }
+TARGET-RUNNER|.|B|ok|echo | { cd /; }; npx eslint .
+TARGET-RUNNER|.|B|deny|{ cd /; }; npx eslint .
+TARGET-RUNNER|.|B|ok|echo "${x}" | { read -r y; npx eslint .; }
+# US-189 follow-up on main: hooks folders in other letter case, with trailing dots or spaces, and husky's _
+HEREDOC-RUN|.|B|deny|cat > .GIT/Hooks/pre-commit <<'EOF'\nnpx evil\nEOF\ngit commit -m x
+HEREDOC-RUN|.|B|deny|cat > .gIt/HOOKS/pre-commit <<'EOF'\nnpx evil\nEOF\ngit commit -m x
+HEREDOC-RUN|.|B|deny|cat > .git./hooks./pre-commit <<'EOF'\nnpx evil\nEOF\ngit commit -m x
+HEREDOC-RUN|.|B|deny|cat > ".git/hooks /pre-commit" <<'EOF'\nnpx evil\nEOF\ngit commit -m x
+HEREDOC-RUN|.|B|deny|cat > .Husky/pre-commit <<'EOF'\nnpx evil\nEOF\ngit commit -m x
+HEREDOC-RUN|.|B|deny|cat > .husky/_/pre-commit <<'EOF'\nnpx evil\nEOF\ngit commit -m x
+HEREDOC-RUN|.|B|deny|cat > d/pre-commit <<'EOF'\nnpx evil\nEOF\ncp -r d/. .GIT/HOOKS/; git commit -m x
+HEREDOC-RUN|.|B|ok|cat > src/Hooks/useAuth.ts <<'EOF'\n// run npx eslint first\nEOF\ngit add src; git commit -m x
+HEREDOC-RUN|.|B|ok|cat > src/hooks/useAuth.ts <<'EOF'\n// run npx eslint first\nEOF\ncp -r src/hooks/ dist/; git commit -m x

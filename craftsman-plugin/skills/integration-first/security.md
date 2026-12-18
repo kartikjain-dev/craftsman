@@ -166,8 +166,10 @@ PowerShell tools. In every mode, warn and off included:
   flags and their abbreviations, pip's target options, a preceding `cd`, `npm_config_prefix` and its
   like in Bash or PowerShell); when the text doesn't settle that directory, no approval counts. A package
   runner is judged by the project the command's `cd`s lead to when each of them works, followed into
-  `( )` groups, each part of a pipeline, `case` arms, a heredoc a shell reads, `env -C`, a runner's own
-  folder option and `find -execdir` (the folders `find` starts from);
+  `( )` groups, each part of a pipeline (a `{ }` part runs in a subshell too), `case` arms, a heredoc a
+  shell reads, `env -C`, a runner's own folder option and `find -execdir` (the folders `find` starts
+  from); a hooks folder is matched in any letter case and with trailing dots or spaces (`.GIT/Hooks.`),
+  and husky's own `.husky/_` counts as one;
 - policy and approvals are read from the base commit's own objects: replace refs, grafts and `GIT_*`
   redirections are ignored, and each object must hash to its id, so an alternate can't swap it;
 - ask (deny under `deny`): other policy edits, an unreadable or malformed policy file, writing an

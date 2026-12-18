@@ -378,6 +378,10 @@ py_mutant "a relative glob loop taken for a place outside the project (183b96d, 
 py_mutant "a cd after an unfollowable one taken for this project (183b96d, M)" "TARGET-RUNNER" '"    if base == STRICT:\n        return [STRICT]\n    named"' '"    if False:\n        return [STRICT]\n    named"'
 py_mutant "an absolute cd after an unfollowable one left unknown (183b96d, M)" "TARGET-RUNNER" '"moves_to(toks, assigns, start[0] if full else d, powershell, said)"' '"moves_to(toks, assigns, d, powershell, said)"'
 py_mutant "a dot glob that may match .. taken to stay in its folder (33193af, M)" "TARGET-RUNNER" '"re.search(r\"(^|/)[.\\[]\", word[word.rfind(\"/\", 0, m.start()) + 1:])"' '"False"'
+py_mutant "a { } part of a pipeline not taken for a subshell (US-189 follow-up)" "TARGET-RUNNER" '"            if piped:  # echo | { cd /; npx x; }"' '"            if False:"'
+py_mutant "a hooks folder in another letter case not taken for one (US-189 follow-up)" "HEREDOC-RUN" '", re.I)  # macOS and Windows"' '")  # macOS and Windows"'
+py_mutant "a hooks folder with a trailing dot or space not taken for one (US-189 follow-up)" "HEREDOC-RUN" '"_)?)[. ]*(?:"' '"_)?)(?:"'
+py_mutant "husky's own _ folder not taken for a hooks folder (US-189 follow-up)" "HEREDOC-RUN" '"\\.husky(?:[\\\\/]+_)?)"' '"\\.husky)"'
 # No mutant for the climb refusal: without it, cd .. after a glob folder is judged one level too high, which
 # matters only when that level is another repository's (a nested repo whose parent has node_modules/.bin), and
 # review cases have no nested-repo fixture. The refusal stays; review-cases only show the verdict.

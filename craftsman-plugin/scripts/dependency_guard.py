@@ -222,7 +222,7 @@ GIT_HOOKS = """applypatch-msg pre-applypatch post-applypatch pre-commit pre-merg
     pre-rebase post-checkout post-merge pre-push pre-receive post-receive post-update push-to-checkout reference-transaction
     pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman post-index-change update proc-receive
     p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit""".split()
-HOOKS_DIR = re.compile(r"(^|[\\/=])([\w.-]*hooks|\.husky)(?:[\\/]+\.?)*$")
+HOOKS_DIR = re.compile(r"(^|[\\/=])([\w.-]*hooks|\.husky(?:[\\/]+_)?)[. ]*(?:[\\/]+\.?)*$", re.I)  # macOS and Windows ignore case and trailing dots
 CODE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua"}  # run by an interpreter of their own
 # Files that are read, not run, unless a command below or a shell gets them.
 DOC_EXT = {".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc", ".html", ".css", ".csv", ".log", ".svg"}
@@ -426,6 +426,7 @@ def shell_parts(cmd, powershell=False, state=None):
     ands, joined, closed, piped = [], False, False, False
     groups, group, standing, opened, wheres = [], (), (), 0, []
     cases, pattern = 0, False  # open case statements; True while a pattern is being read
+    braces = []  # open { } groups: True for one that is a later part of a pipeline (a subshell)
 
     def last():
         return cur[-1][-1:] if cur else ""
@@ -571,6 +572,19 @@ def shell_parts(cmd, powershell=False, state=None):
             flush_pipe()
             i += 1
             continue
+        if not powershell and c == "{" and not "".join(cur).strip() and re.match(r"\s", cmd[i + 1:i + 2]):
+            braces.append(bool(piped))
+            if piped:  # echo | { cd /; npx x; }: the part runs in a subshell, like ( )
+                opened += 1
+                group += (opened,)
+                i += 1
+                continue
+        elif not powershell and c == "}" and braces and not "".join(cur).strip() and re.match(r"^$|[\s;&|)]", cmd[i + 1:i + 2]):
+            if braces.pop():
+                flush_cmd()
+                closed, group = True, group[:-1]
+                i += 1
+                continue
         cur.append(c)
         i += 1
     flush_pipe()
