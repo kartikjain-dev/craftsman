@@ -49,8 +49,11 @@ brief is the answer during a run:
 `ALLOW` is advisory: the action still goes through the hooks and permission prompts, and a yes
 to database changes never lifts the hard limit on deleting data.
 
-Inside `/craftsman:orchestrate`'s steps, three places would otherwise stop for the owner:
+Inside `/craftsman:orchestrate`'s steps, four places would otherwise stop for the owner:
 
+- **Step 2, new-dependency stop and discovery gate.** A new dependency or a new capability that
+  escalates to L2 parks the piece, with the L2 question queued. The L2 gate is not run to an
+  owner decision during the run.
 - **Step 3, ideation gate.** Answer its questions from the brief. A question the brief does not
   answer parks the piece; it is not asked.
 - **Step 7, repair.** Its repairs and the review cap (section 4) count the same failed reviews.
@@ -83,7 +86,8 @@ ledger park <run> <piece> --reason "<why>" --question "<what the owner must answ
 ledger next <run>        # the next open piece; parked pieces are skipped
 ```
 
-Continue with every piece that does not depend on a parked one. Questions are collected with
+Continue with every piece that does not depend on a parked one. `ledger next` does not know
+which pieces depend on which: park a dependent piece too, with the same question. Questions are collected with
 `ledger ask` and come back together in the final report. A piece is reopened only after the owner
 answers in the conversation (`ledger unpark <run> <piece> --source conversation`).
 

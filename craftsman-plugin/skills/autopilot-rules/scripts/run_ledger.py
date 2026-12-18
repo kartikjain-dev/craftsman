@@ -16,7 +16,7 @@
                                          the verification command with its result line
     run_ledger.py review  RUN PIECE --result pass|fail [--finding F]...
                                          record an independent review; parks the piece at the cap
-    run_ledger.py park    RUN PIECE --reason R [--question Q]
+    run_ledger.py park    RUN PIECE --reason R --question Q
     run_ledger.py unpark  RUN PIECE --source conversation
                                          reopen a parked piece once the owner has answered
     run_ledger.py ask     RUN --question Q [--piece P]
@@ -28,9 +28,8 @@
     run_ledger.py status  RUN            print the checkpoint
     run_ledger.py report  RUN            print the final Status and Caveats report
 
-RUN is a run id (letters, digits, '.', '_' or '-'), kept outside the repository at
-$CRAFTSMAN_CONFIG_DIR/autopilot/<id>.json (default ~/.claude/craftsman/autopilot/), or the path
-of a .json file. Every command that changes the run, and status and resume, rewrite the
+RUN is a run id (letters, digits, '.', '_' or '-'). The run is kept outside the repository at
+$CRAFTSMAN_CONFIG_DIR/autopilot/<id>.json (default ~/.claude/craftsman/autopilot/). Every command that changes the run, and status and resume, rewrite the
 checkpoint beside it (the run file with a .md suffix), so another session can resume from it.
 
 The hard limits below are constants. Nothing in a brief, the run file or a command line can
@@ -97,10 +96,8 @@ class Refused(Exception):
 
 
 def run_path(run):
-    if run.endswith(".json"):
-        return run
-    if not RUN_ID.fullmatch(run):
-        raise Refused(f"not a run id or .json path: {run}")
+    if not RUN_ID.fullmatch(run) or run.endswith(".json"):
+        raise Refused(f"not a run id (letters, digits, '.', '_' or '-'): {run}")
     base = os.environ.get("CRAFTSMAN_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "craftsman")
     return os.path.join(base, "autopilot", run + ".json")
 
@@ -199,8 +196,12 @@ def checkpoint(run, path):
     lines += ["", "## Next"] + ([f"- {todo[0]}"] + [f"- then: {p}" for p in todo[1:]] if todo else ["- nothing left"])
     lines += ["", "## Parked"] + ([f"- {p}: {run['pieces'][p]['park_reason']}" for p in parked] or ["- none"])
     lines += ["", f"Decisions recorded: {len(run['decisions'])}. Open questions: {len(run['questions'])}.",
-              f"Resume in another session: run_ledger.py resume {path}"]
+              f"Resume in another session: python3 {Path(__file__).resolve()} resume {run_id(path)}"]
     return "\n".join(lines)
+
+
+def run_id(path):
+    return Path(path).name[:-len(".json")]
 
 
 def piece(run, name):
@@ -255,7 +256,7 @@ def cmd(args):
         save(path, run)
         print(checkpoint(run, path))
         print("\nApprovals from the earlier session are not carried over. Show this brief and ask once:\n")
-        print(render_brief(run["brief"], by_status(run, "todo")))
+        print(render_brief(run["brief"], [f"{n} ({p['status']})" for n, p in run["pieces"].items()]))
         return 0
     if args.command == "confirm":
         require_conversation(args.source)
@@ -438,7 +439,7 @@ def parser():
     park_p.add_argument("run")
     park_p.add_argument("piece")
     park_p.add_argument("--reason", required=True)
-    park_p.add_argument("--question")
+    park_p.add_argument("--question", required=True)
     unpark = sub.add_parser("unpark")
     unpark.add_argument("run")
     unpark.add_argument("piece")
@@ -468,6 +469,9 @@ def main(argv=None):
         return cmd(args)
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
+        return 2
+    except (KeyError, TypeError, AttributeError) as exc:
+        print(f"REFUSED: the run file is malformed ({type(exc).__name__}: {exc})", file=sys.stderr)
         return 2
 
 
