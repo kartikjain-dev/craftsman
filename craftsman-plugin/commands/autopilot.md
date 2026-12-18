@@ -19,7 +19,8 @@ Goal: $ARGUMENTS
 2. **Each piece.** Run it through `/craftsman:orchestrate`'s steps 1–8 (read
    `${CLAUDE_PLUGIN_ROOT}/commands/orchestrate.md`): integration-first L1, the minimal pipeline,
    the handoff block, fresh-evidence gates and an independent review. Where those steps say to stop
-   and ask, the brief answers instead, as the skill describes; an L2 escalation parks the piece.
+   and ask (the ideation gate, a repair that runs out, an L2 escalation), the brief answers or the
+   piece is parked, as the skill describes.
 3. **Decide, park, cap.** Record small reversible choices with how to undo them. Park a blocked
    piece and continue with the rest. Park a piece after 3 failed reviews or the same finding twice.
 4. **Checkpoint** after each finished step, so another session can resume.

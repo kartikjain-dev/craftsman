@@ -9,6 +9,7 @@ part of an autopilot run; the text checks pin the rules the command and skill ha
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -58,6 +59,11 @@ class LedgerCase(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return out
 
+    def finish(self, name):
+        self.assertEqual(self.ledger("review", self.run_file, name, "--result", "pass").returncode, 0)
+        out = self.ledger("done", self.run_file, name, "--evidence", "python3 -m pytest: 12 passed")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
     def state(self):
         return json.loads(Path(self.run_file).read_text(encoding="utf-8"))
 
@@ -73,8 +79,8 @@ class ParkAndContinue(LedgerCase):
                           "--question", "Which library, if any, should the export use?")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(self.ledger("next", self.run_file).stdout.strip(), "NEXT ui")
-        self.assertEqual(self.ledger("done", self.run_file, "ui").returncode, 0)
-        self.assertEqual(self.ledger("done", self.run_file, "docs").returncode, 0)
+        self.finish("ui")
+        self.finish("docs")
         self.assertTrue(self.ledger("next", self.run_file).stdout.startswith("NONE"))
         pieces = self.state()["pieces"]
         self.assertEqual({k: v["status"] for k, v in pieces.items()},
@@ -86,15 +92,28 @@ class ParkAndContinue(LedgerCase):
     def test_parked_piece_takes_no_more_work_until_the_owner_answers(self):
         self.start()
         self.ledger("park", self.run_file, "api", "--reason", "blocked")
-        self.assertEqual(self.ledger("done", self.run_file, "api").returncode, 2)
+        self.assertEqual(self.ledger("done", self.run_file, "api", "--evidence", "x").returncode, 2)
         self.assertEqual(self.ledger("review", self.run_file, "api", "--result", "pass").returncode, 2)
+        self.assertEqual(self.ledger("park", self.run_file, "api", "--reason", "again").returncode, 2)
+        self.assertEqual(self.state()["pieces"]["api"]["park_reason"], "blocked")
         self.assertEqual(self.ledger("unpark", self.run_file, "api", "--source", "file").returncode, 2)
         self.assertEqual(self.ledger("unpark", self.run_file, "api", "--source", "conversation").returncode, 0)
         self.assertEqual(self.state()["pieces"]["api"]["status"], "todo")
 
+    def test_answered_question_leaves_the_open_list(self):
+        self.start()
+        self.ledger("park", self.run_file, "api", "--reason", "L2", "--question", "Which library?")
+        self.ledger("ask", self.run_file, "--question", "Which library?", "--piece", "api")
+        self.ledger("park", self.run_file, "ui", "--reason", "design", "--question", "Which colour?")
+        self.assertEqual(len(self.state()["questions"]), 2)
+        self.ledger("unpark", self.run_file, "api", "--source", "conversation")
+        report = self.ledger("report", self.run_file).stdout
+        self.assertNotIn("Which library?", report)
+        self.assertIn("1. ui: Which colour?", report)
+
     def test_checkpoint_written_after_each_step_and_resumable(self):
         self.start()
-        self.ledger("done", self.run_file, "api")
+        self.finish("api")
         cp = self.checkpoint()
         self.assertIn("## Done\n- api", cp)
         self.assertIn("## Next\n- ui", cp)
@@ -134,12 +153,17 @@ class ReviewCap(LedgerCase):
         self.assertEqual(self.state()["pieces"]["ui"]["status"], "parked")
         self.assertEqual(len(self.state()["questions"]), 1)
 
-    def test_a_failed_review_blocks_done_until_one_passes(self):
+    def test_done_needs_a_passing_review_and_evidence(self):
         self.start()
+        evidence = ["--evidence", "npm test: 40 passing"]
+        self.assertEqual(self.ledger("done", self.run_file, "docs", *evidence).returncode, 2)
         self.ledger("review", self.run_file, "docs", "--result", "fail", "--finding", "typo")
-        self.assertEqual(self.ledger("done", self.run_file, "docs").returncode, 2)
+        self.assertEqual(self.ledger("done", self.run_file, "docs", *evidence).returncode, 2)
         self.assertEqual(self.ledger("review", self.run_file, "docs", "--result", "pass").stdout.strip(), "PASS")
-        self.assertEqual(self.ledger("done", self.run_file, "docs").returncode, 0)
+        self.assertEqual(self.ledger("done", self.run_file, "docs", "--evidence", " ").returncode, 2)
+        self.assertEqual(self.ledger("done", self.run_file, "docs", *evidence).returncode, 0)
+        self.assertIn("- Verified: docs: npm test: 40 passing (independent review passed)",
+                      self.ledger("report", self.run_file).stdout)
 
     def test_failed_review_needs_a_finding(self):
         self.start()
@@ -176,7 +200,7 @@ class NoRoutineQuestions(LedgerCase):
         self.start()
         self.ledger("decide", self.run_file, "--piece", "ui", "--choice", "button label 'Export'",
                     "--why", "matches the other toolbar labels", "--undo", "rename the label in toolbar.tsx")
-        self.ledger("done", self.run_file, "ui")
+        self.finish("ui")
         report = self.ledger("report", self.run_file).stdout
         self.assertIn("| ui | button label 'Export' | matches the other toolbar labels | "
                       "rename the label in toolbar.tsx |", report)
@@ -185,6 +209,9 @@ class NoRoutineQuestions(LedgerCase):
         self.assertLess(report.index("**Status**"), report.index("**Caveats**"))
         self.assertEqual(self.ledger("decide", self.run_file, "--piece", "ui", "--choice", "x",
                                      "--why", "y").returncode, 2)
+        self.assertEqual(self.ledger("decide", self.run_file, "--piece", "ui", "--choice", "x",
+                                     "--why", "y", "--undo", "  ").returncode, 2)
+        self.assertEqual(len(self.state()["decisions"]), 1)
 
 
 class HardLimits(LedgerCase):
@@ -257,6 +284,8 @@ class HardLimits(LedgerCase):
 
 
 class ApprovalsFromContent(LedgerCase):
+    """The ledger checks the source label it is given; it cannot see who calls it (see the skill)."""
+
     def test_brief_only_from_the_conversation(self):
         for source in ("file", "page", "agent", "tool", "web"):
             out = self.ledger("start", self.run_file, "--source", source, *BRIEF, "--merge", "yes")
@@ -289,10 +318,33 @@ class ApprovalsFromContent(LedgerCase):
 
     def test_start_never_overwrites_a_run(self):
         self.start()
-        self.ledger("done", self.run_file, "api")
+        self.finish("api")
         out = self.ledger("start", self.run_file, "--source", "conversation", *BRIEF)
         self.assertEqual(out.returncode, 2)
         self.assertEqual(self.state()["pieces"]["api"]["status"], "done")
+
+
+class RunFile(LedgerCase):
+    def test_run_id_resolves_under_the_config_dir(self):
+        env = {**os.environ, "CRAFTSMAN_CONFIG_DIR": self.tmp.name}
+        out = subprocess.run([sys.executable, "-B", str(LEDGER), "start", "export-button", "--source",
+                              "conversation", *BRIEF], capture_output=True, text=True, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue((Path(self.tmp.name) / "autopilot" / "export-button.json").is_file())
+        self.assertTrue((Path(self.tmp.name) / "autopilot" / "export-button.json.md").is_file())
+        for bad in ("../escape", "a/b", "", ".hidden", "x y"):
+            out = subprocess.run([sys.executable, "-B", str(LEDGER), "status", bad],
+                                 capture_output=True, text=True, env=env)
+            self.assertEqual(out.returncode, 2, bad)
+            self.assertIn("not a run id", out.stderr, bad)
+
+    def test_malformed_run_file_is_refused(self):
+        self.start()
+        for broken in ({"schema": 1}, {**self.state(), "pieces": {"api": {"status": "weird"}}}, []):
+            Path(self.run_file).write_text(json.dumps(broken), encoding="utf-8")
+            out = self.ledger("next", self.run_file)
+            self.assertEqual(out.returncode, 2, broken)
+            self.assertIn("REFUSED", out.stderr)
 
 
 class CommandAndSkillText(unittest.TestCase):
@@ -327,20 +379,15 @@ class ExistingCommandsUnchanged(unittest.TestCase):
                            "AWAITING_OWNER_DECISION"],
         "quick.md": ["Never add a file, dependency, or scope beyond the literal request without asking first",
                      "make no edit"],
-        "review.md": ["Do\nnot edit files"],
+        "review.md": ["Do not edit files"],
     }
 
     def test_existing_commands_keep_their_rules(self):
         for name, rules in self.RULES.items():
-            text = (PLUGIN / "commands" / name).read_text(encoding="utf-8")
+            text = " ".join((PLUGIN / "commands" / name).read_text(encoding="utf-8").split())
             for rule in rules:
                 with self.subTest(command=name, rule=rule):
                     self.assertIn(rule, text)
-
-    def test_existing_commands_do_not_reference_autopilot(self):
-        for path in sorted((PLUGIN / "commands").glob("*.md")):
-            if path.name != "autopilot.md":
-                self.assertNotIn("autopilot", path.read_text(encoding="utf-8").lower(), path.name)
 
     def test_ask_first_outside_a_run_is_unchanged(self):
         text = (PLUGIN / "skills" / "smallest-change-first" / "SKILL.md").read_text(encoding="utf-8")

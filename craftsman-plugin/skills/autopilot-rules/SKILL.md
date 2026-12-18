@@ -14,9 +14,10 @@ comes back as one list at the end.
 
 **Core principle:** ask once, record everything, park what is blocked, never cross a hard limit.
 
-The run is kept in a ledger, `scripts/run_ledger.py` (standard library only). Its file lives
-outside the repository, at `$CRAFTSMAN_CONFIG_DIR/autopilot/<run-id>.json` (default
-`~/.claude/craftsman/autopilot/`), with a Markdown checkpoint beside it. Below, `ledger` means
+The run is kept in a ledger, `scripts/run_ledger.py` (standard library only). Give it a short run
+id (`<run>` below, such as `export-button`); it keeps the run outside the repository, at
+`$CRAFTSMAN_CONFIG_DIR/autopilot/<run>.json` (default `~/.claude/craftsman/autopilot/`), with a
+Markdown checkpoint beside it. Below, `ledger` means
 `python3 <skill base directory>/scripts/run_ledger.py` (the base directory is shown when this skill loads).
 
 ## 1. The run brief: one approval, one question
@@ -44,6 +45,18 @@ brief is the answer during a run:
 - inside the brief's scope and not gated: go ahead, and record the choice if one was made;
 - gated (merge, deploy, database): `ledger check <run> <kind>`; `ALLOW` only when the brief said yes;
 - anything else: park it and queue the question with `ledger ask` (section 3).
+
+`ALLOW` is advisory: the action still goes through the hooks and permission prompts, and a yes
+to database changes never lifts the hard limit on deleting data.
+
+Inside `/craftsman:orchestrate`'s steps, three places would otherwise stop for the owner:
+
+- **Step 3, ideation gate.** Answer its questions from the brief. A question the brief does not
+  answer parks the piece; it is not asked.
+- **Step 7, repair.** Its repairs and the review cap (section 4) count the same failed reviews.
+  Where step 7 would stop and report a blocker, park the piece instead and continue.
+- **Step 8, report.** Report each piece's evidence as you go; the run ends with the ledger's
+  report (section 7), which replaces the Orchestrator Report.
 
 Commit, push and open a pull request only when the brief's scope says so. A brief approves one run;
 it never carries over to another run or to work outside its scope.
@@ -84,7 +97,14 @@ ledger review <run> <piece> --result pass|fail --finding "<short finding id>"...
 
 After **3 failed reviews** of the same piece, or when **the same finding comes back** in a later
 failed review, the ledger parks the piece (`PARK`, exit 3). Do not start another round on it; move
-on. A piece whose last review failed cannot be marked done.
+on. A piece is marked done only after a passing review, with its verification evidence:
+
+```
+ledger done <run> <piece> --evidence "<command run>: <result line>"
+```
+
+When the owner answers a parked piece's question and it is reopened, its review count starts again;
+the earlier reviews stay in the run file.
 
 ## 5. Hard limits
 
@@ -109,13 +129,15 @@ what is next, what is parked. Print it after each finished step with `ledger sta
 A new session resumes with `ledger resume <run>`. It prints the checkpoint and the brief, and
 drops the earlier session's merge, deploy and database answers: those were given in another
 conversation, so show the brief again, ask the one question, and record the answer with
-`ledger confirm <run> --source conversation`.
+`ledger confirm <run> --source conversation`. The `--source` label is the caller's own claim,
+which the ledger cannot check: use `conversation` only for what the owner said in this conversation.
 
 ## 7. Final report
 
-End with `ledger report <run>`, then add the evidence for each done piece. It lists the decisions
-taken with how to undo each, the parked pieces, the open questions in one numbered list, and the
-`caveats-and-status` Status and Caveats sections.
+End with `ledger report <run>`. It lists the decisions
+taken with how to undo each, the parked pieces, the open questions in one numbered list (questions
+the owner already answered are left out), and the `caveats-and-status` Status and Caveats
+sections.
 
 ## What this does not do
 

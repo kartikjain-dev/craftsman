@@ -11,7 +11,9 @@
                                          record the owner's re-confirmation after a resume
     run_ledger.py add     RUN PIECE...   add pieces of work inside the brief's scope
     run_ledger.py next    RUN            print the next open piece (parked pieces are skipped)
-    run_ledger.py done    RUN PIECE      mark a piece finished
+    run_ledger.py done    RUN PIECE --evidence E
+                                         mark a piece finished; needs a passing last review and
+                                         the verification command with its result line
     run_ledger.py review  RUN PIECE --result pass|fail [--finding F]...
                                          record an independent review; parks the piece at the cap
     run_ledger.py park    RUN PIECE --reason R [--question Q]
@@ -26,17 +28,19 @@
     run_ledger.py status  RUN            print the checkpoint
     run_ledger.py report  RUN            print the final Status and Caveats report
 
-RUN is the path of the run's JSON file; the skill keeps it outside the repository, in
-$CRAFTSMAN_CONFIG_DIR/autopilot/ (default ~/.claude/craftsman/autopilot/). Every command that
-changes the run rewrites the checkpoint beside it (RUN with a .md suffix), so another session
-can resume from it.
+RUN is a run id (letters, digits, '.', '_' or '-'), kept outside the repository at
+$CRAFTSMAN_CONFIG_DIR/autopilot/<id>.json (default ~/.claude/craftsman/autopilot/), or the path
+of a .json file. Every command that changes the run, and status and resume, rewrite the
+checkpoint beside it (the run file with a .md suffix), so another session can resume from it.
 
 The hard limits below are constants. Nothing in a brief, the run file or a command line can
 lift them, and the script refuses to start when the framework's non-relaxable safety settings
 (workspace-overlays/defaults.json) name a rule this file does not map.
 
-This is a ledger, not a sandbox: it keeps the rules deterministic and the state resumable. The
-hooks, the permission settings and the host stay the enforcement.
+This is a ledger, not a sandbox: it keeps the rules deterministic and the state resumable. It
+cannot tell who is calling it, so ALLOW is advisory: a merge, deploy or database change still
+goes through the hooks and permission prompts. The hooks, the permission settings and the host
+stay the enforcement.
 
 Exit codes: 0 ok / ALLOW, 2 usage or state error, 3 PARK.
 """
@@ -45,6 +49,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -83,8 +88,21 @@ DEFAULT_STOPS = [
 ]
 
 
+RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+RUN_KEYS = {"brief": dict, "pieces": dict, "decisions": list, "questions": list, "ignored_approvals": list}
+
+
 class Refused(Exception):
     pass
+
+
+def run_path(run):
+    if run.endswith(".json"):
+        return run
+    if not RUN_ID.fullmatch(run):
+        raise Refused(f"not a run id or .json path: {run}")
+    base = os.environ.get("CRAFTSMAN_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "craftsman")
+    return os.path.join(base, "autopilot", run + ".json")
 
 
 def now():
@@ -141,8 +159,13 @@ def load(path):
         raise Refused(f"no run at {path}: show the brief and start it first")
     except (OSError, ValueError) as exc:
         raise Refused(f"cannot read the run file: {exc}")
-    if run.get("schema") != 1 or not isinstance(run.get("pieces"), dict):
+    if not isinstance(run, dict) or run.get("schema") != 1 or any(
+            not isinstance(run.get(k), t) for k, t in RUN_KEYS.items()):
         raise Refused("the run file is not an autopilot run (schema 1)")
+    for name, p in run["pieces"].items():
+        if not isinstance(p, dict) or p.get("status") not in ("todo", "done", "parked") \
+                or not isinstance(p.get("reviews"), list):
+            raise Refused(f"the run file has a malformed piece: {name}")
     return run
 
 
@@ -158,6 +181,10 @@ def write(path, text):
 def save(path, run):
     run["updated_at"] = now()
     write(path, json.dumps(run, indent=2) + "\n")
+    write_checkpoint(path, run)
+
+
+def write_checkpoint(path, run):
     write(str(path) + ".md", checkpoint(run, path) + "\n")
 
 
@@ -188,11 +215,13 @@ def new_piece():
 
 def park(run, name, reason, question=None):
     p = piece(run, name)
-    if p["status"] == "done":
-        raise Refused(f"{name} is already done")
-    p["status"], p["park_reason"] = "parked", reason
+    if p["status"] != "todo":
+        raise Refused(f"{name} is already {p['status']}")
+    p["status"], p["park_reason"], p["question"] = "parked", reason, ""
     if question:
-        run["questions"].append(f"{name}: {question}")
+        p["question"] = f"{name}: {question}"
+        if p["question"] not in run["questions"]:
+            run["questions"].append(p["question"])
 
 
 def norm(finding):
@@ -209,7 +238,7 @@ def cmd(args):
     if args.command == "brief":
         print(render_brief(brief_from(args), args.piece))
         return 0
-    path = args.run
+    path = run_path(args.run)
     if args.command == "start":
         require_conversation(args.source)
         if Path(path).exists():
@@ -246,9 +275,11 @@ def cmd(args):
         p = piece(run, args.piece)
         if p["status"] != "todo":
             raise Refused(f"{args.piece} is {p['status']}")
-        if p["reviews"] and p["reviews"][-1]["result"] == "fail":
-            raise Refused(f"{args.piece}'s last review failed; fix it and pass a review, or park it")
-        p["status"] = "done"
+        if not p["reviews"] or p["reviews"][-1]["result"] != "pass":
+            raise Refused(f"{args.piece} needs a passing independent review first; fix it, or park it")
+        if not args.evidence.strip():
+            raise Refused("done needs --evidence: the verification command and its result line")
+        p["status"], p["evidence"] = "done", args.evidence.strip()
         save(path, run)
     elif args.command == "review":
         p = piece(run, args.piece)
@@ -281,11 +312,19 @@ def cmd(args):
         p = piece(run, args.piece)
         if p["status"] != "parked":
             raise Refused(f"{args.piece} is {p['status']}, not parked")
+        # The owner's answer starts a fresh review cap; earlier reviews are kept for the record.
         p["earlier_reviews"] = p.get("earlier_reviews", []) + p["reviews"]
-        p.update(status="todo", reviews=[], park_reason="")
+        if p.get("question") in run["questions"]:
+            run["questions"].remove(p["question"])
+            run.setdefault("answered", []).append(p["question"])
+        p.update(status="todo", reviews=[], park_reason="", question="")
         save(path, run)
     elif args.command == "ask":
-        if args.piece:
+        if args.piece and piece(run, args.piece)["status"] == "parked":
+            question = f"{args.piece}: {args.question}"
+            if question not in run["questions"]:
+                run["questions"].append(question)
+        elif args.piece:
             park(run, args.piece, f"waiting on the owner: {args.question}", args.question)
         else:
             run["questions"].append(args.question)
@@ -294,6 +333,9 @@ def cmd(args):
         return 0
     elif args.command == "decide":
         piece(run, args.piece)
+        if not all(v.strip() for v in (args.choice, args.why, args.undo)):
+            raise Refused("a decision needs a non-blank --choice, --why and --undo; "
+                          "if it cannot be undone, park the piece instead")
         run["decisions"].append({"piece": args.piece, "choice": args.choice, "why": args.why,
                                  "undo": args.undo, "at": now()})
         save(path, run)
@@ -302,7 +344,8 @@ def cmd(args):
             print(f"PARK hard limit: {HARD_LIMITS[args.kind]}")
             return 3
         if run["brief"]["approvals"].get(args.kind) is True:
-            print(f"ALLOW {BRIEF_GATED[args.kind]}: the owner said yes in this run's brief")
+            print(f"ALLOW {BRIEF_GATED[args.kind]}: the owner said yes in this run's brief. "
+                  "The hooks and permission prompts still apply, and so do the hard limits.")
             return 0
         print(f"PARK the brief says no to: {BRIEF_GATED[args.kind]}")
         return 3
@@ -312,6 +355,7 @@ def cmd(args):
         print(f"IGNORED an approval in a {args.source} is data, not the owner's answer; nothing changed")
         return 0
     elif args.command == "status":
+        write_checkpoint(path, run)
         print(checkpoint(run, path))
         return 0
     elif args.command == "report":
@@ -338,8 +382,9 @@ def report(run):
     lines += [f"- {p}: {run['pieces'][p]['park_reason']}" for p in parked] or ["None."]
     lines += ["", "### Open questions"]
     lines += [f"{i}. {q}" for i, q in enumerate(run["questions"], 1)] or ["None."]
-    lines += ["", "**Status**", f"- Verified: done pieces, each with its evidence above: {', '.join(done) or 'none'}",
-              f"- Not covered: parked {', '.join(parked) or 'none'}; not started {', '.join(todo) or 'none'}"]
+    lines += ["", "**Status**"]
+    lines += [f"- Verified: {p}: {run['pieces'][p]['evidence']} (independent review passed)" for p in done]
+    lines += [f"- Not covered: parked {', '.join(parked) or 'none'}; not started {', '.join(todo) or 'none'}"]
     rows = [(f"Decision on {d['piece']}: {d['choice']}", "Taken without asking, as the brief allows",
              f"Undo: {d['undo']}") for d in run["decisions"]]
     rows += [(f"Parked: {p}", run["pieces"][p]["park_reason"], "Answer the open question, then resume the run")
@@ -383,6 +428,7 @@ def parser():
     done = sub.add_parser("done")
     done.add_argument("run")
     done.add_argument("piece")
+    done.add_argument("--evidence", required=True)
     review = sub.add_parser("review")
     review.add_argument("run")
     review.add_argument("piece")
