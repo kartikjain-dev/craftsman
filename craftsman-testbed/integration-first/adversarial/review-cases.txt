@@ -1271,3 +1271,8 @@ TARGET-RUNNER|.|B|deny|read d; cd "$d"; find . -name a.js -execdir npx --prefix 
 TARGET-RUNNER|.|B|deny|read d; cd "$d"; cd web; npx eslint .
 TARGET-RUNNER|.|B|ok|read d; cd "$d"; cd @PROJ@/web; npx eslint .
 TARGET-RUNNER|.|B|ok|env -C web npx --prefix web eslint .
+TARGET-RUNNER|.|B|deny|for d in .*; do (cd "$d" && npx eslint .); done
+TARGET-RUNNER|.|B|deny|for d in .?; do (cd "$d" && npx eslint .); done
+TARGET-RUNNER|.|B|deny|for d in [.][.]; do (cd "$d" && npx eslint .); done
+TARGET-RUNNER|.|B|deny|for d in *; do cd "$d"; cd ..; npx eslint .; done
+TARGET-RUNNER|.|B|deny|d=*; cd "$d"; cd ../..; npx eslint .

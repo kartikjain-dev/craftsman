@@ -350,9 +350,11 @@ py_mutant "an absolute folder with an unknown tail taken for this project (81091
 # Review of 183b96d.
 py_mutant "an unfollowable place forgotten by a later folder option (183b96d, M)" "TARGET-RUNNER" '"unknown, keep=bool(said))"' '"unknown)"'
 py_mutant "an unfollowable place forgotten under find -execdir (183b96d, M)" "TARGET-RUNNER" '"scan.start, keep=True)"' '"scan.start)"'
-py_mutant "a relative glob loop taken for a place outside the project (183b96d, M)" "TARGET-RUNNER" '"                   or glob_folder(base, w) or (STRICT"' '"                   or (STRICT"'
+py_mutant "a relative glob loop taken for a place outside the project (183b96d, M)" "TARGET-RUNNER" '"                   or glob_folder(base, w, said) or (STRICT"' '"                   or (STRICT"'
 py_mutant "a cd after an unfollowable one taken for this project (183b96d, M)" "TARGET-RUNNER" '"    if base == STRICT:\n        return [STRICT]\n    named"' '"    if False:\n        return [STRICT]\n    named"'
 py_mutant "an absolute cd after an unfollowable one left unknown (183b96d, M)" "TARGET-RUNNER" '"moves_to(toks, assigns, start[0] if full else d, powershell, said)"' '"moves_to(toks, assigns, d, powershell, said)"'
+py_mutant "a dot glob that may match .. taken to stay in its folder (33193af, M)" "TARGET-RUNNER" '"re.search(r\"(^|/)[.\\[]\", word[word.rfind(\"/\", 0, m.start()) + 1:])"' '"False"'
+py_mutant "a glob folder kept although the call climbs with .. (33193af, M)" "TARGET-RUNNER" '"or re.search(r\"(^|[\\s/=\\\"\x27])\\.\\.([\\s/;&|)\\\"\x27]|$)\", said)"' '"or False"'
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"

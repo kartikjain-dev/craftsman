@@ -781,11 +781,13 @@ def settle(found, unknown, keep=False):
     return list(dict.fromkeys(x for d in found for x in ([STRICT if keep else None] if d == STRICT else [d] if d else unknown)))
 
 
-def glob_folder(base, word):
+def glob_folder(base, word, said=""):
     """The folder a relative glob without `..` stays under (packages/* is under packages),
-    or None when the word isn't one."""
+    or None when the word isn't one. A part that may match `..` (.*, .?, [.]) or a `..`
+    anywhere in the call (cd ..) may climb out of it."""
     m = re.search(r"[*?\[]", word)
-    if not m or os.path.isabs(os.path.expanduser(word)) or re.search(r"(^|/)\.\.(/|$)", word):
+    if not m or os.path.isabs(os.path.expanduser(word)) or re.search(r"(^|/)\.\.(/|$)", word) \
+            or re.search(r"(^|/)[.\[]", word[word.rfind("/", 0, m.start()) + 1:]) or re.search(r"(^|[\s/=\"'])\.\.([\s/;&|)\"']|$)", said):
         return None
     return resolve_dir(base, word[:m.start()].rpartition("/")[0] or ".")
 
@@ -808,7 +810,7 @@ def places(base, word, said=""):
     for w in spellings(said, word):
         full = os.path.isabs(os.path.expanduser(w))
         out.append(STRICT if FILLED in w else None if OUTSIDE in w else resolve_dir("/" if full else base, w)
-                   or glob_folder(base, w) or (STRICT if full or base else None))
+                   or glob_folder(base, w, said) or (STRICT if full or base else None))
     return out
 
 
