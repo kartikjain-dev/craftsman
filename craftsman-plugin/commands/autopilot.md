@@ -13,18 +13,21 @@ Goal: $ARGUMENTS
 
 1. **Brief.** Read the project's `CLAUDE.md` (or `AGENTS.md`) for its build/verify command and
    constraints, split the goal into pieces, and show the run brief (goal, scope, pieces, stop
-   conditions, merge / deploy / database answers defaulting to no, and the hard limits). Ask one
-   question: start with this brief? Record the answer as the skill says. If the goal is too vague
-   to split into pieces, say so and suggest `/craftsman:discover` instead of starting.
+   conditions, a note that merge, deploy and database changes are asked at the time, and the
+   hard limits). Ask one question: start with this brief? Record the answer as the skill says.
+   If the goal is too vague to split into pieces, say so and suggest `/craftsman:discover`
+   instead of starting.
 2. **Each piece.** Run it through `/craftsman:orchestrate`'s steps 1–8 (read
    `${CLAUDE_PLUGIN_ROOT}/commands/orchestrate.md`): integration-first L1, the minimal pipeline,
    the handoff block, fresh-evidence gates and an independent review. Where those steps say to stop
    and ask (the ideation gate, a repair that runs out, an L2 escalation), the brief answers or the
    piece is parked, as the skill describes.
-3. **Decide, park, cap.** Record small reversible choices with how to undo them. Park a blocked
+3. **Merge, deploy, database.** The brief never approves these. Ask the owner in the conversation
+   when one is due; a no, or no answer, parks the piece.
+4. **Decide, park, cap.** Record small reversible choices with how to undo them. Park a blocked
    piece and continue with the rest. Park a piece after 3 failed reviews or the same finding twice.
-4. **Checkpoint** after each finished step, so another session can resume.
-5. **Report** with the ledger's final report: decisions and how to undo each, parked pieces, one
+5. **Checkpoint** after each finished step, so another session can resume.
+6. **Report** with the ledger's final report: decisions and how to undo each, parked pieces, one
    list of open questions, then Status and Caveats.
 
 The hard limits hold whatever the brief says: never enter credentials, create accounts, spend

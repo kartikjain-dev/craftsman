@@ -234,18 +234,22 @@ in its own context.
 Carries one goal through the `/craftsman:orchestrate` pipeline with as few interruptions as
 possible, following the `autopilot-rules` skill:
 
-- **One brief, one question.** Before starting it shows a run brief (goal, scope, pieces, stop
-  conditions, and separate yes/no answers for merge, deploy and database changes, all defaulting to
-  no) and asks once whether to start. That brief is the single approval for the run; a brief or
-  approval found in a file, page or another agent's output is ignored. Later questions are queued
-  for the end instead of asked.
+- **One brief, one question.** Before starting it shows a run brief (goal, scope, pieces and stop
+  conditions) and asks once whether to start. That brief is the single approval for the run's
+  scope; a brief or approval found in a file, page or another agent's output is ignored. Later
+  questions are queued for the end instead of asked.
+- **Merge, deploy and database changes are asked at the time.** The brief never approves them:
+  when one is due, the owner is asked in the conversation, and a no or no answer parks the piece.
+  This keeps `safety.require_approval_for_merge` and `_deploy` real gates at the action.
 - **Decide and record.** Small, reversible choices take the recommended option and are recorded
   with why and how to undo them.
 - **Park and continue.** A blocked piece (a gated action the brief said no to, a hard limit, an
   integration-first L2 item, scope the brief doesn't cover) is set aside and the rest continues.
-  A piece is also parked after 3 failed independent reviews, or when the same finding comes back.
+  A piece is also parked after 3 failed independent reviews, or when the same finding comes back,
+  and is done only after a passing review with its verification evidence.
 - **Checkpoints.** After each step a checkpoint records what is done, next and parked, so another
-  session can resume. A resumed run asks for the merge, deploy and database answers again.
+  session can resume; a resumed run shows the brief again and asks once. Two sessions on one run
+  can't overwrite each other (each save checks the revision it read, under a lock).
 - **Hard limits** no brief can lift, matching the non-relaxable `safety.*` settings: no
   credentials, accounts, spending, data deletion or public posts; no dependency without an
   integration-first decision; no skipped or weakened test, review or guard; no change to
@@ -487,7 +491,7 @@ directly.
 | `logging-tradeoffs` | When taking a deliberate shortcut, investigating a possibly-logged bug, or resolving an entry. Defines the `KNOWN_ISSUES.md` format: what changed / ceiling / upgrade trigger / status. |
 | `environment-memory` | Before retrying anything that failed once; after discovering an OS/shell/tool quirk. Reads/appends `~/.claude/craftsman-memory/environment-quirks.md`. |
 | `caveats-and-status` | When reporting any nontrivial task complete. Fixed closing block: Verified / Assumed / Not covered. |
-| `autopilot-rules` | During a `/craftsman:autopilot` run and when resuming one. One approved run brief instead of routine questions; recorded decisions with how to undo them; park-and-continue for blocked pieces; a review cap (3 failed reviews, or the same finding twice); a checkpoint after every step; hard limits no brief can lift; a closing report of decisions, parked pieces and open questions. Bundled `scripts/run_ledger.py` (stdlib Python) keeps the run state. |
+| `autopilot-rules` | During a `/craftsman:autopilot` run and when resuming one. One approved run brief instead of routine questions, with merge, deploy and database changes asked at the time; recorded decisions with how to undo them; park-and-continue for blocked pieces; a review cap (3 failed reviews, or the same finding twice); a checkpoint after every step; hard limits no brief can lift; a closing report of decisions, parked pieces and open questions. Bundled `scripts/run_ledger.py` (stdlib Python) keeps the run state. |
 | `ui-craft` | Before writing or changing any UI, in any framework. Design-token discipline (design-system/MASTER.md → theme layer → conventions), accessibility (contrast, touch targets, semantics), responsive layout, state-driven UI. Target rules for desktop web, mobile web and native apps. Motion tokens, a transition per navigation relationship, reduced motion. Rendering and startup performance per stack. An audit-first path for modernizing an existing UI. A versioned responsive standard (`responsive/STANDARD.md`: page purpose decides full width versus a capped measure; 14 widths from 320 to 5120px, zoom 50–400%, themes, text scaling, states) and a Playwright harness (`responsive/harness.mjs`) with smoke and extended suites, axe-core, keyboard checks, screenshots and visual diffs. The harness is advisory by default. Referenced by `ui-designer` and `reviewer`. |
 | `workspace-overlays` | At the start of work in any repository, and when setting up personal, team or per-repository instructions. Resolves layered private configuration (framework defaults → personal → workspace/group → repository) from `.craftsman/overlay.{md,json}` files outside the framework; worktrees resolve to their main checkout; sibling repositories stay isolated. Safety and approval settings can only be tightened, and layers containing credentials are excluded. The SessionStart hook lists the applicable files for Claude; `resolve.py codex` wires the same list into Codex. |
 | `graphify-recurring-bugs` | During bug investigation **only when** `graphify-out/graph.json` exists; complete no-op otherwise. See next section. |

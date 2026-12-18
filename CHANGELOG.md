@@ -18,9 +18,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   clean. Read-only apart from `accept`, and a second look, not a security boundary: it can miss
   hidden commands.
 - `/craftsman:autopilot <goal>` and the `autopilot-rules` skill: carry one goal through the
-  `/craftsman:orchestrate` pipeline under a single approved run brief (goal, scope, stop
-  conditions, and merge / deploy / database answers that default to no), with one question before
-  starting and none after it. Small reversible choices are recorded with how to undo them; blocked
+  `/craftsman:orchestrate` pipeline under a single approved run brief (goal, scope, pieces, stop
+  conditions), with one question before starting and none after it. Merge, deploy and database
+  changes are never approved by the brief: the owner is asked at the time. Small reversible choices are recorded with how to undo them; blocked
   pieces and integration-first L2 items are parked while the rest continues; a piece is parked
   after 3 failed reviews or the same finding twice; a checkpoint after each step lets another
   session resume; hard limits matching the non-relaxable `safety.*` settings hold whatever the

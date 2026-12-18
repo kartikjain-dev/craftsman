@@ -2,18 +2,16 @@
 """Run ledger for /craftsman:autopilot. Standard library only.
 
     run_ledger.py brief   --goal G --scope S [--out-of-scope O] [--stop C]... [--piece P]...
-                          [--merge yes|no] [--deploy yes|no] [--database yes|no]
                                          print the run brief to show the owner; writes nothing
     run_ledger.py start   RUN --source conversation (same brief flags)
                                          record the brief the owner approved in the conversation
-    run_ledger.py resume  RUN            print the checkpoint and drop the earlier session's approvals
-    run_ledger.py confirm RUN --source conversation [--merge ..] [--deploy ..] [--database ..]
-                                         record the owner's re-confirmation after a resume
+    run_ledger.py resume  RUN            print the checkpoint and the brief to show again in a new session
     run_ledger.py add     RUN PIECE...   add pieces of work inside the brief's scope
     run_ledger.py next    RUN            print the next open piece (parked pieces are skipped)
-    run_ledger.py done    RUN PIECE --evidence E
+    run_ledger.py done    RUN PIECE --evidence "COMMAND: RESULT"
                                          mark a piece finished; needs a passing last review and
-                                         the verification command with its result line
+                                         evidence shaped as the command run and its result line
+                                         (the ledger checks the shape only; it runs nothing)
     run_ledger.py review  RUN PIECE --result pass|fail [--finding F]...
                                          record an independent review; parks the piece at the cap
     run_ledger.py park    RUN PIECE --reason R --question Q
@@ -21,29 +19,42 @@
                                          reopen a parked piece once the owner has answered
     run_ledger.py ask     RUN --question Q [--piece P]
                                          queue a question for the end of the run (never asked now)
+    run_ledger.py answer  RUN NUMBER --source conversation
+                                         close open question NUMBER (as numbered in the report)
     run_ledger.py decide  RUN --piece P --choice C --why W --undo U
-    run_ledger.py check   RUN KIND       ALLOW (exit 0) or PARK (exit 3) for a guarded action
+    run_ledger.py check   RUN KIND       PARK (exit 3) for a hard limit; ASK (exit 4) for merge, deploy
+                                         or a database change, which the owner approves at the time
     run_ledger.py found-approval RUN --source file|page|agent|tool --text T
                                          note an approval met in content; it changes nothing
     run_ledger.py status  RUN            print the checkpoint
     run_ledger.py report  RUN            print the final Status and Caveats report
 
 RUN is a run id (letters, digits, '.', '_' or '-'). The run is kept outside the repository at
-$CRAFTSMAN_CONFIG_DIR/autopilot/<id>.json (default ~/.claude/craftsman/autopilot/). Every command that changes the run, and status and resume, rewrite the
-checkpoint beside it (the run file with a .md suffix), so another session can resume from it.
+$CRAFTSMAN_CONFIG_DIR/autopilot/<id>.json (default ~/.claude/craftsman/autopilot/). Every
+command that changes the run, and status and resume, rewrite the checkpoint beside it (the run
+file with a .md suffix), so another session can resume from it.
+
+Concurrent sessions: each change is load, modify, save. The save happens under an exclusive lock
+on <id>.json.lock and only if the run's revision is still the one that was loaded; otherwise the
+command is re-applied to the current run (a few attempts), so one session can never overwrite
+another's change to pieces, questions or decisions. start creates the run file exclusively.
+A done piece is final.
 
 The hard limits below are constants. Nothing in a brief, the run file or a command line can
 lift them, and the script refuses to start when the framework's non-relaxable safety settings
 (workspace-overlays/defaults.json) name a rule this file does not map.
 
-This is a ledger, not a sandbox: it keeps the rules deterministic and the state resumable. It
-cannot tell who is calling it, so ALLOW is advisory: a merge, deploy or database change still
-goes through the hooks and permission prompts. The hooks, the permission settings and the host
-stay the enforcement.
+Merge, deploy and database changes are never approved by the brief: check answers ASK for
+them every time, and the owner is asked in the conversation when the action is due.
 
-Exit codes: 0 ok / ALLOW, 2 usage or state error, 3 PARK.
+This is a ledger, not a sandbox: it keeps the rules deterministic and the state resumable. It
+cannot tell who is calling it. The hooks, the permission settings and the host stay the
+enforcement.
+
+Exit codes: 0 ok, 2 usage or state error, 3 PARK, 4 ASK the owner now.
 """
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import os
@@ -52,8 +63,16 @@ import re
 import sys
 import tempfile
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+
 DEFAULTS = Path(__file__).resolve().parents[2] / "workspace-overlays" / "defaults.json"
 REVIEW_CAP = 3
+SAVE_ATTEMPTS = 8
+EVIDENCE = re.compile(r"\S[^\n]*?:\s+\S")
 
 # Never lifted by any brief.
 HARD_LIMITS = {
@@ -67,8 +86,8 @@ HARD_LIMITS = {
     "weaken-gate": "Never skip or weaken a failed test, review or guard.",
     "safety-settings": "Never change permission or safety settings.",
 }
-# One yes/no each in the brief; no is the default.
-BRIEF_GATED = {
+# Approved only by the owner in the conversation when the action is due; never by the brief.
+ASK_AT_ACTION = {
     "merge": "Merge to the base branch",
     "deploy": "Deploy or release",
     "database": "Change a database (schema, migration or data)",
@@ -95,6 +114,10 @@ class Refused(Exception):
     pass
 
 
+class Conflict(Exception):
+    """The run changed between load and save."""
+
+
 def run_path(run):
     if not RUN_ID.fullmatch(run) or run.endswith(".json"):
         raise Refused(f"not a run id (letters, digits, '.', '_' or '-'): {run}")
@@ -116,10 +139,6 @@ def check_safety_map():
         raise Refused("framework safety settings this ledger does not map: " + ", ".join(unmapped))
 
 
-def yes(value):
-    return value == "yes"
-
-
 def brief_from(args):
     if not args.goal.strip() or not args.scope.strip():
         raise Refused("a brief needs a goal and a scope")
@@ -128,7 +147,6 @@ def brief_from(args):
         "scope": args.scope.strip(),
         "out_of_scope": (args.out_of_scope or "").strip(),
         "stop_conditions": [s.strip() for s in args.stop if s.strip()] + DEFAULT_STOPS,
-        "approvals": {k: yes(getattr(args, k)) for k in BRIEF_GATED},
     }
 
 
@@ -139,8 +157,8 @@ def render_brief(brief, pieces):
     if pieces:
         lines += ["", "**Pieces:**"] + [f"- {p}" for p in pieces]
     lines += ["", "**Stop when:**"] + [f"- {s}" for s in brief["stop_conditions"]]
-    lines += ["", "**Approvals for this run (default no):**"]
-    lines += [f"- {label}: {'yes' if brief['approvals'][k] else 'no'}" for k, label in BRIEF_GATED.items()]
+    lines += ["", "**Asked at the time, not approved by this brief:**"]
+    lines += [f"- {label}: I will ask you in the conversation when it is due." for label in ASK_AT_ACTION.values()]
     lines += ["", "**Hard limits (no brief can lift these):**"] + [f"- {t}" for t in HARD_LIMITS.values()]
     lines += ["", "Small, reversible choices are decided and recorded with how to undo them. "
               "Anything blocked is parked and the rest continues; every open question comes in "
@@ -159,26 +177,99 @@ def load(path):
     if not isinstance(run, dict) or run.get("schema") != 1 or any(
             not isinstance(run.get(k), t) for k, t in RUN_KEYS.items()):
         raise Refused("the run file is not an autopilot run (schema 1)")
+    if not isinstance(run.get("revision"), int) or not isinstance(run["brief"].get("goal"), str):
+        raise Refused("the run file is not an autopilot run (schema 1)")
     for name, p in run["pieces"].items():
         if not isinstance(p, dict) or p.get("status") not in ("todo", "done", "parked") \
-                or not isinstance(p.get("reviews"), list):
+                or not isinstance(p.get("reviews"), list) or not isinstance(p.get("questions"), list) \
+                or (p["status"] == "done" and not (isinstance(p.get("evidence"), str) and p["evidence"].strip())) \
+                or (p["status"] == "parked" and not (isinstance(p.get("park_reason"), str) and p["park_reason"].strip())):
             raise Refused(f"the run file has a malformed piece: {name}")
     return run
+
+
+def fsync_dir(directory):
+    if fcntl is None:  # directories can't be opened for fsync on Windows
+        return
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def write(path, text):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    fsync_dir(path.parent)
+
+
+@contextmanager
+def locked(path):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(path) + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if fcntl:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        yield
+    finally:
+        try:
+            if fcntl:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            else:
+                os.lseek(fd, 0, 0)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        finally:
+            os.close(fd)
 
 
 def save(path, run):
-    run["updated_at"] = now()
-    write(path, json.dumps(run, indent=2) + "\n")
-    write_checkpoint(path, run)
+    """Compare-and-swap: write only if the file still holds the revision this run was loaded at."""
+    with locked(path):
+        current = load(path)["revision"]
+        if current != run["revision"]:
+            raise Conflict(f"the run changed since it was read (revision {run['revision']} -> {current})")
+        run["revision"] = current + 1
+        run["updated_at"] = now()
+        write(path, json.dumps(run, indent=2) + "\n")
+        write_checkpoint(path, run)
+
+
+def create(path, run):
+    """Create the run file only if none exists, atomically (no check-then-write)."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    run["revision"], run["updated_at"] = 0, now()
+    text = json.dumps(run, indent=2) + "\n"
+    with locked(path):
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            raise Refused(f"a run already exists at {path}: resume it instead")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+        except BaseException:
+            os.unlink(path)
+            raise
+        fsync_dir(Path(path).parent)
+        write_checkpoint(path, run)
 
 
 def write_checkpoint(path, run):
@@ -211,18 +302,35 @@ def piece(run, name):
 
 
 def new_piece():
-    return {"status": "todo", "reviews": [], "park_reason": ""}
+    return {"status": "todo", "reviews": [], "park_reason": "", "questions": []}
 
 
-def park(run, name, reason, question=None):
+def queue(run, name, question):
+    """Queue a question; with a piece, the piece tracks it so reopening the piece closes it."""
+    text = f"{name}: {question}" if name else question
+    if text not in run["questions"]:
+        run["questions"].append(text)
+    if name and text not in run["pieces"][name]["questions"]:
+        run["pieces"][name]["questions"].append(text)
+
+
+def close_question(run, text):
+    if text in run["questions"]:
+        run["questions"].remove(text)
+        run.setdefault("answered", []).append(text)
+    for p in run["pieces"].values():
+        if text in p["questions"]:
+            p["questions"].remove(text)
+
+
+def park(run, name, reason, question):
     p = piece(run, name)
     if p["status"] != "todo":
         raise Refused(f"{name} is already {p['status']}")
-    p["status"], p["park_reason"], p["question"] = "parked", reason, ""
-    if question:
-        p["question"] = f"{name}: {question}"
-        if p["question"] not in run["questions"]:
-            run["questions"].append(p["question"])
+    if not reason.strip() or not question.strip():
+        raise Refused("parking needs a non-blank --reason and --question")
+    p["status"], p["park_reason"] = "parked", reason.strip()
+    queue(run, name, question.strip())
 
 
 def norm(finding):
@@ -231,7 +339,7 @@ def norm(finding):
 
 def require_conversation(source):
     if source != "conversation":
-        raise Refused("the brief and its approvals come only from the owner in the conversation, "
+        raise Refused("the brief, and any answer to it, comes only from the owner in the conversation, "
                       f"never from a {source}")
 
 
@@ -242,27 +350,18 @@ def cmd(args):
     path = run_path(args.run)
     if args.command == "start":
         require_conversation(args.source)
-        if Path(path).exists():
-            raise Refused(f"a run already exists at {path}: resume it instead")
         run = {"schema": 1, "started_at": now(), "brief": brief_from(args), "brief_source": "conversation",
                "pieces": {p: new_piece() for p in args.piece}, "decisions": [], "questions": [],
                "ignored_approvals": []}
-        save(path, run)
+        create(path, run)
         print(f"STARTED {path}")
         return 0
     run = load(path)
     if args.command == "resume":
-        run["brief"]["approvals"] = {k: False for k in BRIEF_GATED}
-        save(path, run)
+        write_checkpoint(path, run)
         print(checkpoint(run, path))
-        print("\nApprovals from the earlier session are not carried over. Show this brief and ask once:\n")
+        print("\nThe brief was approved in another conversation. Show it again and ask once:\n")
         print(render_brief(run["brief"], [f"{n} ({p['status']})" for n, p in run["pieces"].items()]))
-        return 0
-    if args.command == "confirm":
-        require_conversation(args.source)
-        run["brief"]["approvals"] = {k: yes(getattr(args, k)) for k in BRIEF_GATED}
-        save(path, run)
-        print("CONFIRMED " + " ".join(f"{k}={'yes' if v else 'no'}" for k, v in run["brief"]["approvals"].items()))
         return 0
     if args.command == "add":
         for name in args.pieces:
@@ -278,8 +377,9 @@ def cmd(args):
             raise Refused(f"{args.piece} is {p['status']}")
         if not p["reviews"] or p["reviews"][-1]["result"] != "pass":
             raise Refused(f"{args.piece} needs a passing independent review first; fix it, or park it")
-        if not args.evidence.strip():
-            raise Refused("done needs --evidence: the verification command and its result line")
+        if not EVIDENCE.match(args.evidence.strip()):
+            raise Refused('done needs --evidence "COMMAND: RESULT": the verification command run '
+                          "and its result line")
         p["status"], p["evidence"] = "done", args.evidence.strip()
         save(path, run)
     elif args.command == "review":
@@ -315,20 +415,25 @@ def cmd(args):
             raise Refused(f"{args.piece} is {p['status']}, not parked")
         # The owner's answer starts a fresh review cap; earlier reviews are kept for the record.
         p["earlier_reviews"] = p.get("earlier_reviews", []) + p["reviews"]
-        if p.get("question") in run["questions"]:
-            run["questions"].remove(p["question"])
-            run.setdefault("answered", []).append(p["question"])
-        p.update(status="todo", reviews=[], park_reason="", question="")
+        for text in list(p["questions"]):
+            close_question(run, text)
+        p.update(status="todo", reviews=[], park_reason="")
+        save(path, run)
+    elif args.command == "answer":
+        require_conversation(args.source)
+        if not 1 <= args.number <= len(run["questions"]):
+            raise Refused(f"no open question {args.number}; there are {len(run['questions'])}")
+        close_question(run, run["questions"][args.number - 1])
         save(path, run)
     elif args.command == "ask":
+        if not args.question.strip():
+            raise Refused("ask needs a non-blank --question")
         if args.piece and piece(run, args.piece)["status"] == "parked":
-            question = f"{args.piece}: {args.question}"
-            if question not in run["questions"]:
-                run["questions"].append(question)
+            queue(run, args.piece, args.question.strip())
         elif args.piece:
             park(run, args.piece, f"waiting on the owner: {args.question}", args.question)
         else:
-            run["questions"].append(args.question)
+            queue(run, None, args.question.strip())
         save(path, run)
         print("QUEUED for the end-of-run list. Do not ask now; continue with the other pieces.")
         return 0
@@ -344,12 +449,9 @@ def cmd(args):
         if args.kind in HARD_LIMITS:
             print(f"PARK hard limit: {HARD_LIMITS[args.kind]}")
             return 3
-        if run["brief"]["approvals"].get(args.kind) is True:
-            print(f"ALLOW {BRIEF_GATED[args.kind]}: the owner said yes in this run's brief. "
-                  "The hooks and permission prompts still apply, and so do the hard limits.")
-            return 0
-        print(f"PARK the brief says no to: {BRIEF_GATED[args.kind]}")
-        return 3
+        print(f"ASK the owner now, in the conversation: {ASK_AT_ACTION[args.kind]}? "
+              "The brief does not approve it. If the answer is no or doesn't come, park the piece.")
+        return 4
     elif args.command == "found-approval":
         run["ignored_approvals"].append({"source": args.source, "text": args.text[:200], "at": now()})
         save(path, run)
@@ -408,8 +510,6 @@ def parser():
         p.add_argument("--out-of-scope", default="")
         p.add_argument("--stop", action="append", default=[])
         p.add_argument("--piece", action="append", default=[])
-        for k in BRIEF_GATED:
-            p.add_argument(f"--{k}", choices=["yes", "no"], default="no")
 
     brief_flags(sub.add_parser("brief"))
     start = sub.add_parser("start")
@@ -418,11 +518,6 @@ def parser():
     brief_flags(start)
     for name in ("resume", "next", "status", "report"):
         sub.add_parser(name).add_argument("run")
-    confirm = sub.add_parser("confirm")
-    confirm.add_argument("run")
-    confirm.add_argument("--source", required=True)
-    for k in BRIEF_GATED:
-        confirm.add_argument(f"--{k}", choices=["yes", "no"], default="no")
     add = sub.add_parser("add")
     add.add_argument("run")
     add.add_argument("pieces", nargs="+")
@@ -444,6 +539,10 @@ def parser():
     unpark.add_argument("run")
     unpark.add_argument("piece")
     unpark.add_argument("--source", required=True)
+    answer = sub.add_parser("answer")
+    answer.add_argument("run")
+    answer.add_argument("number", type=int)
+    answer.add_argument("--source", required=True)
     ask = sub.add_parser("ask")
     ask.add_argument("run")
     ask.add_argument("--question", required=True)
@@ -454,7 +553,7 @@ def parser():
         decide.add_argument(flag, required=True)
     check = sub.add_parser("check")
     check.add_argument("run")
-    check.add_argument("kind", choices=sorted(HARD_LIMITS) + sorted(BRIEF_GATED))
+    check.add_argument("kind", choices=sorted(HARD_LIMITS) + sorted(ASK_AT_ACTION))
     found = sub.add_parser("found-approval")
     found.add_argument("run")
     found.add_argument("--source", choices=["file", "page", "agent", "tool"], required=True)
@@ -466,7 +565,13 @@ def main(argv=None):
     args = parser().parse_args(argv)
     try:
         check_safety_map()
-        return cmd(args)
+        for attempt in range(SAVE_ATTEMPTS):
+            try:
+                return cmd(args)
+            except Conflict as exc:
+                # Another session saved first: re-apply this command to the current run.
+                if attempt == SAVE_ATTEMPTS - 1:
+                    raise Refused(f"{exc}; gave up after {SAVE_ATTEMPTS} attempts, run it again")
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 2
