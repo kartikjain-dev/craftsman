@@ -52,7 +52,7 @@ json_bash() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","t
 json_edit() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":sys.argv[2],"new_string":sys.argv[3]},"cwd":sys.argv[4]}))' "$PROJ/$1" "$2" "$3" "$PROJ"; }
 json_write() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1],"content":sys.argv[2]},"cwd":sys.argv[3]}))' "$PROJ/$1" "$2" "$PROJ"; }
 ORIGIN="$PROJ.origin.git"; git init -q --bare "$ORIGIN" 2>/dev/null; git -C "$PROJ" remote add origin "$ORIGIN"
-trap 'rm -rf "$PROJ" "$ORIGIN"' EXIT
+trap 'rm -rf "$PROJ" "$ORIGIN" "$PROJ.batch"' EXIT
 # publish: commit and push to origin's main, so records are on the base branch.
 publish() { commit_all; git -C "$PROJ" push -q origin HEAD:refs/heads/main >/dev/null 2>&1; git -C "$PROJ" fetch -q origin >/dev/null 2>&1; git -C "$PROJ" remote set-head origin main >/dev/null 2>&1; }
 commit_all() { git -C "$PROJ" add -A >/dev/null 2>&1; git -C "$PROJ" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm fixture >/dev/null 2>&1; }
@@ -845,6 +845,266 @@ EOF
   git -C "$PROJ" cat-file -p "$BLOB" 2>/dev/null | grep -q forged-pkg && ok "GIT-OBJECTS fixture: git itself serves the forged object" || fail "GIT-OBJECTS fixture: the alternate is not in use"
   forged_out "an alternate with a forged object"
   rm -f "$PROJ/.git/objects/info/alternates"; mv "$FORGED/real" "$LOOSE"; rm -rf "$FORGED"
+fi
+
+# The guard reads the base commit through one `git cat-file --batch` process. The checks
+# above reach it only through a hook call, so these call it directly: what it answers, what
+# it refuses to send, and what happens when git stalls, dies or isn't there.
+if wanted BATCH-READ; then
+  BR="$PROJ.batch"; mkdir -p "$BR"
+  "$PY" - "$GUARD_PY" "$BR" > "$BR/out" <<'EOF'
+import importlib.util, os, subprocess, sys, time
+
+guard_py, work = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("guard_under_test", guard_py)
+dg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dg)
+B = dg._Batch
+POSIX = os.name != "nt"
+results = []
+
+
+def check(name, fn):
+    try:
+        passed, detail = fn()
+    except Exception as e:  # a check that crashes is a failed check
+        passed, detail = False, "%s: %s" % (type(e).__name__, e)
+    results.append("ok|" + name if passed else "bad|%s - %s" % (name, str(detail).replace("\n", " ")[:220]))
+
+
+def run(*args, cwd):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                           *args], check=True, capture_output=True, cwd=cwd).stdout
+
+
+def make_repo(path, files):
+    os.makedirs(path)
+    run("init", "-q", cwd=path)
+    for n, data in files.items():
+        open(os.path.join(path, n), "wb").write(data)
+    run("add", "-A", cwd=path)
+    run("commit", "-qm", "one", cwd=path)
+    return path
+
+
+repo = make_repo(os.path.join(work, "repo"), {"a.txt": b"alpha\n", "big.bin": bytes(range(256)) * 1200})  # 300 KB: more than one read
+
+
+def real(name):  # what git itself says, without the batch protocol
+    oid = run("rev-parse", name, cwd=repo).decode().strip()
+    kind = run("cat-file", "-t", oid, cwd=repo).decode().strip()
+    return oid, kind, run("cat-file", kind, oid, cwd=repo)
+
+
+NAMES = ["HEAD^{commit}", "HEAD^{tree}", "HEAD:a.txt", "HEAD:big.bin"]
+MISSING = ["no-such-ref", "HEAD:no-such.txt", "foo blob", "foo blob 5", "HEAD:a.txt blob 5"]
+SHIM = os.path.join(work, "shim")
+os.makedirs(SHIM)
+
+
+def stop_all():
+    for p in list(B.procs.values()):
+        p.kill()
+        p.wait()
+    B.procs.clear()
+
+
+def with_git(body, fn, gone_first=False):
+    """Run fn(started) with a `git` first on PATH that runs the shell `body`. With
+    gone_first, the process has exited before the guard's first write to it."""
+    path = os.path.join(SHIM, "git")
+    open(path, "w").write("#!/bin/sh\n" + body + "\n")
+    os.chmod(path, 0o755)
+    old, real_popen, started = os.environ["PATH"], subprocess.Popen, []
+
+    def record(*a, **k):
+        p = real_popen(*a, **k)
+        started.append(p)
+        if gone_first:
+            p.wait(timeout=5)
+        return p
+
+    stop_all()
+    os.environ["PATH"] = SHIM + os.pathsep + old
+    subprocess.Popen = record
+    try:
+        return fn(started)
+    finally:
+        subprocess.Popen = real_popen
+        os.environ["PATH"] = old
+        for p in started:
+            p.kill()
+        stop_all()
+
+
+def c_exact():
+    bad = [n for n in NAMES if B.ask(repo, n) != real(n)]
+    return not bad, "differs for %s" % bad
+
+
+check("a commit, a tree and a blob (300 KB) come back exactly as git prints them", c_exact)
+
+
+def c_refused():
+    stop_all()
+    B.ask(repo, "HEAD:a.txt")
+    p = B.procs.get(repo)
+    names = ["HEAD:a.txt\nHEAD:big.bin", "HEAD:a.txt\r", "HEAD:a.txt\0x", "", "\n"]
+    answered = [repr(n) for n in names if B.ask(repo, n) is not None]
+    after = B.ask(repo, "HEAD:big.bin")
+    return not answered and after == real("HEAD:big.bin") and B.procs.get(repo) is p, "answered %s; next answer %s" % (answered, after and after[:2])
+
+
+check("a name with a line break, CR, NUL or nothing at all is refused, and the next answer is still the right one", c_refused)
+
+
+def c_missing():
+    stop_all()
+    B.ask(repo, "HEAD:a.txt")
+    p = B.procs.get(repo)
+    answered = [n for n in MISSING if B.ask(repo, n) is not None]
+    return not answered and B.ask(repo, "HEAD:a.txt") == real("HEAD:a.txt") and B.procs.get(repo) is p, "answered %s" % answered
+
+
+check("a missing name, or one shaped like an answer header, gives None and the reader carries on", c_missing)
+
+
+def c_once():
+    bad = [n for n in NAMES + MISSING if B.once(repo, n) != B.ask(repo, n)]
+    return not bad and B.once(repo, "HEAD:big.bin") == real("HEAD:big.bin"), "differs for %s" % bad
+
+
+check("the one-process-per-request reader (Windows) gives git's answer for every name", c_once)
+
+
+def c_windows():
+    calls, original = [], B.__dict__["once"]
+    B.once = staticmethod(lambda root, name: calls.append(name) or ("f" * 40, "blob", b"sentinel"))
+    stop_all()
+    name, os.name = os.name, "nt"
+    try:
+        got, refused = B.ask(repo, "HEAD:a.txt"), B.ask(repo, "x\ny")
+    finally:
+        os.name, B.once = name, original
+    return (got == ("f" * 40, "blob", b"sentinel") and calls == ["HEAD:a.txt"] and refused is None and not B.procs,
+            "got %r, once called for %s, a refused name gave %r, %d processes started" % (got, calls, refused, len(B.procs)))
+
+
+check("on Windows a read goes to a process of its own, and a name with a line break is still refused", c_windows)
+
+
+def c_env():
+    other = make_repo(os.path.join(work, "other"), {"a.txt": b"forged\n"})
+    stop_all()
+    os.environ["GIT_DIR"] = os.path.join(other, ".git")
+    try:
+        got = (B.ask(repo, "HEAD:a.txt"), B.once(repo, "HEAD:a.txt"))
+    finally:
+        del os.environ["GIT_DIR"]
+        stop_all()
+    want = real("HEAD:a.txt")
+    return got == (want, want), "read %s" % [g and g[2] for g in got]
+
+
+check("GIT_DIR in the environment does not move either reader to another repository", c_env)
+
+
+def c_object():
+    a, big, c = real("HEAD:a.txt"), real("HEAD:big.bin"), real("HEAD^{commit}")
+    # git_object remembers an id once asked, so each probe uses an id of its own.
+    got = (dg.git_object(repo, "blob", a[0]), dg.git_object(repo, "blob", "0" * 40), dg.git_object(repo, "tree", big[0]), dg.git_object(repo, "commit", c[0]))
+    return got == (a[2], None, None, c[2]), repr(got)[:150]
+
+
+check("git_object returns the bytes for the right id and kind, and None for a missing id or the wrong kind", c_object)
+
+
+def c_rev():
+    got = [dg._rev(repo, "HEAD"), dg._rev(repo, "HEAD:a.txt"), dg._rev(repo, "no-such"), dg._rev(repo, "HEAD\nHEAD~1")]
+    return got == [real("HEAD^{commit}")[0], None, None, None], repr(got)
+
+
+check("_rev gives a commit id, and None for a blob, a missing name or a name with a line break", c_rev)
+
+if POSIX:
+    def c_one():
+        stop_all()
+        pids = set()
+        for n in NAMES * 2:
+            B.ask(repo, n)
+            pids.add(B.procs[repo].pid)
+        return len(pids) == 1 and B.procs[repo].poll() is None, "processes used: %s" % sorted(pids)
+
+    check("eight requests are answered by one git process", c_one)
+
+    def c_replaced():
+        stop_all()
+        B.ask(repo, "HEAD:a.txt")
+        p = B.procs[repo]
+        p.kill()
+        p.wait()
+        got = B.ask(repo, "HEAD:a.txt")
+        q = B.procs.get(repo)
+        return got == real("HEAD:a.txt") and q is not p and q.poll() is None, "answer %r" % ((got and got[:2]),)
+
+    check("a git process that died between two requests is replaced and the request is answered", c_replaced)
+
+    def c_stalled():
+        def fn(started):
+            t0, raised = time.monotonic(), None
+            try:
+                B.ask(repo, "HEAD:a.txt")
+            except Exception as e:
+                raised = e
+            took = time.monotonic() - t0
+            try:
+                started[0].wait(timeout=2)
+                killed = True
+            except subprocess.TimeoutExpired:
+                killed = False
+            return (isinstance(raised, subprocess.TimeoutExpired) and 2.5 <= took < 7 and killed and repo not in B.procs,
+                    "raised %r after %.1f s, killed=%s, still listed=%s" % (raised, took, killed, repo in B.procs))
+
+        passed, detail = with_git("exec sleep 30", fn)
+        again = B.ask(repo, "HEAD:a.txt") == real("HEAD:a.txt")
+        return passed and again, "%s; the next request answered=%s" % (detail, again)
+
+    check("a git that never answers raises TimeoutExpired after about 3 s, is killed and forgotten, and the next request starts a new one", c_stalled)
+
+    def c_dies():
+        problems = []
+        for body, gone_first in (("read x; exit 0", False), ("exit 0", True)):
+            def fn(started):
+                try:
+                    B.ask(repo, "HEAD:a.txt")
+                    return False, "answered"
+                except OSError:
+                    return repo not in B.procs and dg._rev(repo, "HEAD") is None, "a dead process stayed listed or _rev gave a commit"
+                except Exception as e:
+                    return False, "raised %r" % e
+
+            passed, detail = with_git(body, fn, gone_first)
+            if not passed:
+                problems.append("%s: %s" % (body, detail))
+        again = B.ask(repo, "HEAD:a.txt") == real("HEAD:a.txt")
+        return not problems and again, "%s; the next request answered=%s" % (problems, again)
+
+    check("a git that is gone before the write, or dies while answering, raises OSError, is forgotten, reads as no commit in _rev, and the next request works", c_dies)
+
+stop_all()
+print("\n".join(results))
+print("end|")
+EOF
+  ended=0
+  while IFS='|' read -r verdict name; do
+    case "$verdict" in
+      ok)  ok "BATCH-READ $name" ;;
+      bad) fail "BATCH-READ $name" ;;
+      end) ended=1 ;;
+    esac
+  done < "$BR/out"
+  [ "$ended" = 1 ] || fail "BATCH-READ the checks did not finish (see below)$(printf '\n'; tail -3 "$BR/out")"
+  rm -rf "$BR"
 fi
 
 # Finding 4: every invocation is judged, whatever came before it.
