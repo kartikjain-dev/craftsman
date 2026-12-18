@@ -774,10 +774,20 @@ def flag_is(flag, names):
     return flag in names or len(flag) > 2 and flag not in ("--pre", "--include") and any(n.startswith(flag) for n in names if n.startswith("--"))
 
 
-def settle(found, unknown):
+def settle(found, unknown, keep=False):
     """`found` with each place the text doesn't settle (None) read as `unknown`.
-    A place the text itself sets in a way the guard can't follow (STRICT) stays unknown."""
-    return list(dict.fromkeys(x for d in found for x in ([None] if d == STRICT else [d] if d else unknown)))
+    A place the text itself sets in a way the guard can't follow (STRICT) stays unknown:
+    None, or STRICT itself with `keep`, for a place a later folder option starts from."""
+    return list(dict.fromkeys(x for d in found for x in ([STRICT if keep else None] if d == STRICT else [d] if d else unknown)))
+
+
+def glob_folder(base, word):
+    """The folder a relative glob without `..` stays under (packages/* is under packages),
+    or None when the word isn't one."""
+    m = re.search(r"[*?\[]", word)
+    if not m or os.path.isabs(os.path.expanduser(word)) or re.search(r"(^|/)\.\.(/|$)", word):
+        return None
+    return resolve_dir(base, word[:m.start()].rpartition("/")[0] or ".")
 
 
 def places(base, word, said=""):
@@ -797,8 +807,8 @@ def places(base, word, said=""):
     out = []
     for w in spellings(said, word):
         full = os.path.isabs(os.path.expanduser(w))
-        out.append(STRICT if FILLED in w else None if OUTSIDE in w else
-                   resolve_dir("/" if full else base, w) or (STRICT if full or base else None))
+        out.append(STRICT if FILLED in w else None if OUTSIDE in w else resolve_dir("/" if full else base, w)
+                   or glob_folder(base, w) or (STRICT if full or base else None))
     return out
 
 
@@ -807,7 +817,7 @@ def moved_by(assigns, dirs, unknown=(None,), said=""):
     A folder the text doesn't settle counts as `unknown`."""
     for a in assigns:
         if a.startswith("--chdir="):  # env -C, sudo -D
-            dirs = settle([x for d in dirs for x in places(d, a[8:], said)], unknown)
+            dirs = settle([x for d in dirs for x in places(d, a[8:], said)], unknown, keep=bool(said))
         elif a == "--xargs" or TARGET_ENV.match(a):
             return [None]
     return dirs
@@ -2189,7 +2199,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
             if t in FIND_EXEC and toks[i + 1:]:
                 # -execdir runs in each found file's folder: under the folders find starts from.
                 inside(toks[i + 1:], *([None], settle([x for d in scan.course for r in find_starts(toks) for x in places(d, r, scan.said)],
-                                                      scan.start)) if t in ("-execdir", "-okdir") else (scan.dirs, scan.course))
+                                                      scan.start, keep=True)) if t in ("-execdir", "-okdir") else (scan.dirs, scan.course))
     for words in wrapped_commands(toks):
         moved = target_dirs(toks[:max(1, len(toks) - len(words))], [], scan.dirs, project=False)
         led = target_dirs(toks[:max(1, len(toks) - len(words))], [], scan.course, project=False, unknown=scan.start, said=scan.said)

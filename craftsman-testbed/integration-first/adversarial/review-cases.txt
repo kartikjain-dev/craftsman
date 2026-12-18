@@ -1257,3 +1257,17 @@ TARGET-RUNNER|.|B|deny|for i in 1 2; do cd ..; npx eslint .; done
 TARGET-RUNNER|.|B|ok|cd "$1" && npx eslint .
 TARGET-RUNNER|.|B|ok|cd web/$1 && npx eslint .
 TARGET-RUNNER|.|B|ok|cd "${HOME%/}" && npx eslint .
+#
+# Review of 183b96d: a loop over a relative glob stays under its folder; a place the call sets in a way the guard
+# can't follow stays unknown through env -C with a folder option, find -execdir and a later relative cd.
+TARGET-RUNNER|.|B|ok|for d in packages/*; do (cd "$d" && npx eslint .); done
+TARGET-RUNNER|.|B|ok|for d in */; do (cd "$d" && npx eslint .); done
+TARGET-RUNNER|.|B|ok|for d in web/*/; do npx --prefix "$d" eslint .; done
+TARGET-RUNNER|.|B|deny|cd /tmp; for d in x/*; do (cd "$d" && npx eslint .); done
+TARGET-RUNNER|.|B|deny|for d in ../*; do (cd "$d" && npx eslint .); done
+TARGET-RUNNER|.|B|deny|for d in /tmp/*; do (cd "$d" && npx eslint .); done
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; env -C web npx --prefix web eslint .
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; find . -name a.js -execdir npx --prefix web eslint {} \;
+TARGET-RUNNER|.|B|deny|read d; cd "$d"; cd web; npx eslint .
+TARGET-RUNNER|.|B|ok|read d; cd "$d"; cd @PROJ@/web; npx eslint .
+TARGET-RUNNER|.|B|ok|env -C web npx --prefix web eslint .

@@ -347,6 +347,13 @@ py_mutant "an unfollowable place forgotten by popd (44614fd, M)" "TARGET-RUNNER"
 py_mutant "a folder form the guard doesn't fill in taken for this project (8109119, M)" "TARGET-RUNNER" '"        return [STRICT]  # ${d%/*} of a d the text sets"' '"        return [None]  # ${d%/*} of a d the text sets"'
 py_mutant "an absolute folder with an unknown tail taken for this project (8109119, M)" "TARGET-RUNNER" '"        return [STRICT if said and not found and re.match("' '"        return [None if said and not found and re.match("'
 
+# Review of 183b96d.
+py_mutant "an unfollowable place forgotten by a later folder option (183b96d, M)" "TARGET-RUNNER" '"unknown, keep=bool(said))"' '"unknown)"'
+py_mutant "an unfollowable place forgotten under find -execdir (183b96d, M)" "TARGET-RUNNER" '"scan.start, keep=True)"' '"scan.start)"'
+py_mutant "a relative glob loop taken for a place outside the project (183b96d, M)" "TARGET-RUNNER" '"                   or glob_folder(base, w) or (STRICT"' '"                   or (STRICT"'
+py_mutant "a cd after an unfollowable one taken for this project (183b96d, M)" "TARGET-RUNNER" '"    if base == STRICT:\n        return [STRICT]\n    named"' '"    if False:\n        return [STRICT]\n    named"'
+py_mutant "an absolute cd after an unfollowable one left unknown (183b96d, M)" "TARGET-RUNNER" '"moves_to(toks, assigns, start[0] if full else d, powershell, said)"' '"moves_to(toks, assigns, d, powershell, said)"'
+
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
 [ $((PASS+FAIL)) -eq "$DECLARED" ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $DECLARED are declared"; FAIL=$((FAIL+1)); }
