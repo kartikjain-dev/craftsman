@@ -96,6 +96,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - The testbed checks take one of two per-machine slots (`CRAFTSMAN_CHECK_SLOTS`, default 2, `0` for no
   limit) before they run, so parallel sessions stop slowing each other down. Not applied on GitHub Actions.
 - Each testbed result line shows the seconds since the previous one.
+- The negative controls run in parallel (`CRAFTSMAN_MUTANT_JOBS`), and `CRAFTSMAN_MUTANT_ONLY` runs one
+  family as a partial run that prints `SKIP:` and never counts as a pass.
 - Prompts tuned for Claude 5-generation models. The reviewer reports every finding with a
   high/medium/low confidence, lists low ones as possible issues and ends with a `BLOCKING:` count.
   The orchestrator's review gate reads the findings and that count rather than the handoff

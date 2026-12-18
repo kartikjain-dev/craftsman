@@ -42,10 +42,10 @@ EOF
 }
 # expect_caught <name> <dir> <family substring> — the family's checks must fail
 expect_caught() {
-  local out fails
+  local out fails t0=$SECONDS
   out="$(CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$3" CRAFTSMAN_GUARD_UNDER_TEST="$2/hooks/pretooluse-dependency-guard" CRAFTSMAN_GUARD_PY_UNDER_TEST="$2/scripts/dependency_guard.py" bash "$HERE/check-hooks.sh" 2>&1)"
   fails="$(printf '%s\n' "$out" | grep -cE '^FAIL:.*('"$3"')')"
-  if [ "$fails" -gt 0 ]; then ok "$1 is caught by a '$3' check"; else fail "$1 is NOT caught by any '$3' check"; fi
+  if [ "$fails" -gt 0 ]; then ok "$1 is caught by a '$3' check ($((SECONDS - t0))s)"; else fail "$1 is NOT caught by any '$3' check ($((SECONDS - t0))s)"; fi
 }
 
 d="$WORK/noop"; mkdir -p "$d/hooks" "$d/scripts"; cp "$PLUGIN/scripts/dependency_guard.py" "$d/scripts/"
@@ -54,11 +54,34 @@ expect_caught "no-op guard (always silent)" "$d" "guard"
 
 # py_mutant / hook_mutant <name> <family> <old> <new> — break one snippet of the
 # Python guard / the hook script and require the checks tagged <family> to fail.
-MUTANTS=0
-run_mutant() {
-  local d err; MUTANTS=$((MUTANTS+1)); d="$WORK/m$MUTANTS"
+#
+# CRAFTSMAN_MUTANT_JOBS=N   mutants run at once (default: a quarter of the CPUs, at least 1;
+#                           1 = one at a time). Each writes its own result file; the
+#                           results are printed in order at the end.
+# CRAFTSMAN_MUTANT_ONLY=RE  run only the mutants whose family matches RE. That is a
+#                           partial run: it prints a SKIP line, so run-checks.sh never
+#                           counts it as a pass. The full set runs at merge.
+MUTANTS=0; SELECTED=0; SERIAL=""
+JOBS="${CRAFTSMAN_MUTANT_JOBS:-$(( $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4) / 4 ))}"
+case "$JOBS" in ""|*[!0-9]*) JOBS=1 ;; esac
+[ "$JOBS" -ge 1 ] || JOBS=1
+ONLY="${CRAFTSMAN_MUTANT_ONLY:-}"
+mutant_one() {
+  local d err; d="$WORK/m$MUTANTS"
   if err="$(mutant "$d" "$1" "$4" "$5" 2>&1)"; then expect_caught "$2" "$d" "$3"; else fail "$2: the mutant was not built — $(printf '%s' "$err" | tail -1)"; fi
   rm -rf "$d"
+}
+run_mutant() {
+  MUTANTS=$((MUTANTS+1))
+  if [ -n "$ONLY" ] && [ -z "$SERIAL" ] && ! [[ "$3" =~ $ONLY ]]; then return 0; fi
+  [ -n "$SERIAL" ] || SELECTED=$((SELECTED+1))
+  if [ "$JOBS" -gt 1 ] && [ -z "$SERIAL" ]; then
+    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.2; done
+    # The subshell's PASS/FAIL counts are lost; they are counted from its file below.
+    ( mutant_one "$@" ) > "$WORK/r$MUTANTS" 2>&1 &
+  else
+    mutant_one "$@"
+  fi
 }
 py_mutant() { run_mutant guard "$@"; }
 hook_mutant() { run_mutant hook "$@"; }
@@ -66,7 +89,7 @@ hook_mutant() { run_mutant hook "$@"; }
 # The harness itself: a mutant that can't be built must count as a failure.
 self_check() { # <name> <guard|hook> <old> <new>
   local before=$FAIL passed=$PASS
-  run_mutant "$2" "$1" "guard" "$3" "$4" >/dev/null
+  SERIAL=1; run_mutant "$2" "$1" "guard" "$3" "$4" >/dev/null; SERIAL=""
   if [ "$FAIL" -eq $((before+1)) ]; then FAIL=$before; echo "OK: harness rejects $1"
   else echo "FAIL: harness accepts $1"; FAIL=$((before+1)); fi
   PASS=$passed  # only the controls below count
@@ -358,9 +381,22 @@ py_mutant "a dot glob that may match .. taken to stay in its folder (33193af, M)
 # No mutant for the climb refusal: without it, cd .. after a glob folder is judged one level too high, which
 # matters only when that level is another repository's (a nested repo whose parent has node_modules/.bin), and
 # review cases have no nested-repo fixture. The refusal stays; review-cases only show the verdict.
+# Mutants started in the background: wait, then print and count their results in order.
+wait
+for ((n = 1; n <= MUTANTS; n++)); do
+  [ -f "$WORK/r$n" ] || continue
+  cat "$WORK/r$n"
+  PASS=$((PASS + $(grep -c '^PASS:' "$WORK/r$n"))); FAIL=$((FAIL + $(grep -c '^FAIL:' "$WORK/r$n")))
+done
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
+if [ -n "$ONLY" ]; then
+  [ $((PASS+FAIL)) -eq $((SELECTED+1)) ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $((SELECTED+1)) were selected"; FAIL=$((FAIL+1)); }
+  echo "SKIP: negative controls — partial run of $((SELECTED+1)) of $DECLARED (CRAFTSMAN_MUTANT_ONLY=$ONLY); the full set runs at merge"
+  [ "$FAIL" -eq 0 ]
+  exit
+fi
 [ $((PASS+FAIL)) -eq "$DECLARED" ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $DECLARED are declared"; FAIL=$((FAIL+1)); }
 
 echo ""
