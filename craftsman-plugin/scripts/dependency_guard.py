@@ -237,6 +237,7 @@ MAX_DEPTH = 8
 MAX_DIRS = 64
 FILLED = "\ue001"  # stands for text that find, xargs or the shell fills in
 OUTSIDE = "\ue002"  # stands for a variable that this call doesn't set
+STRICT = "\ue003"  # a folder this call sets in a way the guard can't follow: never read as the start
 GLOB = re.compile(r"(?:%s|\{[^{}]*(?:,|\.\.)[^{}]*\}|\$\(.*\)|\$\(.*|`.*`|`.*|\$\{[^}]*\}|\$\w+|\$.|[*?]|\[[^\]]*\])+" % FILLED, re.S)
 VARIABLE = re.compile(r"\$(?:\{=?(\w+)(?::?-([\w./ -]*))?\}|(\w+))")
 SETS = re.compile(r"^\W*(?:\w+\s+(?:-\w+\s+)*)?(\w+)\+?=(.*)|^\W*printf\s+-v\s+(\w+)(.*)", re.S)
@@ -519,7 +520,7 @@ def shell_parts(cmd, powershell=False, state=None):
             cur.append(" %s%s " % (OP, m.group(0)))
             i = m.end()
             continue
-        if c in "|(" and in_pattern():  # part of a case pattern: a|b) or (a)
+        if c in "|(" and (in_pattern() or c == "(" and re.match(r"^case\s+\S+\s+in$", "".join(cur).strip())):  # a|b) or (a)
             cur.append(c if c == "|" else "")
             i += 1
             continue
@@ -774,16 +775,34 @@ def flag_is(flag, names):
 
 
 def settle(found, unknown):
-    """`found` with each place the text doesn't settle (None) read as `unknown`."""
-    return list(dict.fromkeys(x for d in found for x in ([d] if d else unknown)))
+    """`found` with each place the text doesn't settle (None) read as `unknown`.
+    A place the text itself sets in a way the guard can't follow (STRICT) stays unknown."""
+    return list(dict.fromkeys(x for d in found for x in ([None] if d == STRICT else [d] if d else unknown)))
 
 
-def moved_by(assigns, dirs, unknown=(None,)):
+def places(base, word, said=""):
+    """The folders `word` names from `base`, its variables filled in from the call's own
+    text (`said`). One only the environment sets is a place the text doesn't settle (None);
+    one the text sets in a way the guard can't follow is STRICT."""
+    if base == STRICT:
+        return [STRICT]
+    named = [m.group(1) or m.group(3) for m in VARIABLE.finditer(word or "")]
+    if not said or not named or re.search(r"\$\(|`", word) or not all(re.match(r"^[A-Za-z_]\w*$", n) for n in named):
+        return [resolve_dir(base, word)]  # $0, $1 and command output come from outside the text
+    out = []
+    for w in spellings(said, word):
+        full = os.path.isabs(os.path.expanduser(w))
+        out.append(STRICT if FILLED in w else None if OUTSIDE in w else
+                   resolve_dir("/" if full else base, w) or (STRICT if full or base else None))
+    return out
+
+
+def moved_by(assigns, dirs, unknown=(None,), said=""):
     """Where a command behind these prefixes and variables may run or install.
     A folder the text doesn't settle counts as `unknown`."""
     for a in assigns:
         if a.startswith("--chdir="):  # env -C, sudo -D
-            dirs = settle([resolve_dir(d, a[8:]) for d in dirs], unknown)
+            dirs = settle([x for d in dirs for x in places(d, a[8:], said)], unknown)
         elif a == "--xargs" or TARGET_ENV.match(a):
             return [None]
     return dirs
@@ -802,11 +821,11 @@ def find_starts(toks):
     return starts or ["."]
 
 
-def target_dirs(toks, assigns, dirs, runner=False, project=True, unknown=(None,)):
+def target_dirs(toks, assigns, dirs, runner=False, project=True, unknown=(None,), said=""):
     """The directories a package manager call installs into; with project=False,
     the ones it runs another command in. A folder option the text doesn't settle
     counts as `unknown`: a package runner passes the starting folder, as for cd."""
-    dirs = moved_by(assigns, dirs, unknown)
+    dirs = moved_by(assigns, dirs, unknown, said)
     tool, named = toks[0], []
     for i, t in enumerate(toks[1:], 1):
         if t == "--":
@@ -832,7 +851,7 @@ def target_dirs(toks, assigns, dirs, runner=False, project=True, unknown=(None,)
             if not (flag.startswith(("-p", "--p")) and re.match(r"^(python)?\d+(\.\d+)*$", val)):  # a version, not a place
                 return [None]
     if named:
-        found = settle([resolve_dir(d, v) for d in dirs for v in dict.fromkeys(named)], unknown)
+        found = settle([x for d in dirs for v in dict.fromkeys(named) for x in places(d, v, said)], unknown)
         return found if len(found) <= MAX_DIRS else [None]
     return [project_dir(d, tool) for d in dirs] if project else dirs
 
@@ -860,13 +879,14 @@ def sets_git_config(toks, assigns, network):
     return False
 
 
-def moves_to(toks, assigns, base, powershell):
-    """The directory a cd-like command leaves the shell in."""
+def moves_to(toks, assigns, base, powershell, said=None):
+    """The directory a cd-like command leaves the shell in; with `said`, every
+    folder it may be, as places() gives them."""
     args = [t for t in toks[1:] if not t.startswith("-") or t == "-"]
     if toks[0] in ("popd", "pop-location") or len(args) > 1 or any(a.startswith("CDPATH=") for a in assigns) \
             or not args and (powershell or toks[0] != "cd"):
-        return None
-    return resolve_dir(base, args[0] if args else "~")
+        return None if said is None else [None]
+    return resolve_dir(base, args[0] if args else "~") if said is None else places(base, args[0] if args else "~", said)
 
 
 PIP_SHORT = {"-r", "-c", "-e", "-t", "-i", "-f", "-d", "-w", "-C", "-b", "-p"}
@@ -1031,7 +1051,7 @@ def scripts_disabled(prefix, rest, assigns):
     return False  # poetry, pipenv, pdm, pipx, bundle: no flag turns build scripts off
 
 
-def courses_along(pipes, state, entry, start, powershell=False):
+def courses_along(pipes, state, entry, start, powershell=False, said=""):
     """For each command of each pipeline (as packages_from_bash builds them), the
     folder a package runner is judged in: where the cds before it lead when each
     works. A cd ends with its ( ) group, and in a pipeline of several parts with
@@ -1041,12 +1061,12 @@ def courses_along(pipes, state, entry, start, powershell=False):
         row = []
         for (text, _, toks, assigns, _), g in zip(parsed, where):
             course = next(courses[g[:n]] for n in range(len(g), -1, -1) if g[:n] in courses)
-            row.append(start if course == [None] else course)
+            row.append(start if course == [None] else [None if d == STRICT else d for d in course])
             moves = toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text))
             if moves and (len(parsed) == 1 or len(g) > len(group)):
                 full = any(os.path.isabs(os.path.expanduser(t)) for t in toks[1:])  # settles the place wherever it was
-                courses[g] = [moves_to(toks, assigns, start[0] if full else d, powershell)
-                              if toks[0] in CD_CMDS else None for d in course]
+                courses[g] = list(dict.fromkeys(x for d in course for x in (
+                    moves_to(toks, assigns, start[0] if full else d, powershell, said) if toks[0] in CD_CMDS else [None])))
         rows.append(row)
     return rows
 
@@ -1058,6 +1078,7 @@ class Scan:
     def __init__(self, cwd=None):
         self.dirs = [os.path.realpath(cwd or os.getcwd())]  # where the command being read may run; None: unknown
         self.start = self.course = self.dirs  # where it runs when every cd works
+        self.said = ""  # the whole text of the call, for the values its variables can hold
         self.pkgs = []     # (eco, name, spec, flags, dirs), one per invocation
         self.floors = []   # (decision "ask"|"deny", message)
         self.runners = []  # (eco, name, spec, how, dirs) how: "bin" | "pkg"
@@ -1920,11 +1941,15 @@ def may_run(head, everything):
     # Git runs a hook when the text can have the name of one and the call puts files in a hooks folder.
     def a_hook(shape):
         return any(may_meet(shape, (hook,)) for hook in GIT_HOOKS)
-    anywhere = any(re.search(r"core\.hookspath(?![ =\"']*/dev/null)|--git-path\s+hooks", text, re.I) for text, _, _ in commands)
+    anywhere = any(re.search(r"core\.hookspath(?![ =\"']*/dev/null)|--git-path\s+hooks", line, re.I)
+                   for text, toks, _ in commands for line in (text, " ".join(toks)))  # core.hooks'P'ath
     # A file written by its full name outside a hooks folder, which no copy, move or link names,
     # stays where it is: git -F /tmp/commit-msg reads it as a message, never runs it.
     copiers = [toks[1:] for _, toks, _ in commands if toks and toks[0] in COPIES]
-    wild = anywhere or any(re.search(r"[$`*?\[{]", t) for words in copiers for t in words)
+    # A relative word after a cd, or one that climbs with .., may be the folder that holds it.
+    moved = any(toks and toks[0] in CD_CMDS for _, toks, _ in commands)
+    wild = anywhere or any(re.search(r"[$`*?\[{]", t) or not re.match(r"^[/~-]", t) and (
+        moved or re.search(r"(^|[\\/])\.\.([\\/]|$)", t)) for words in copiers for t in words)
     staying = set() if wild else {b for b in literal if any(base(f) == b for f in targets) and all(
         re.match(r"^[/~]", f) and not HOOKS_DIR.search(re.split(r"[^\\/]*$", f)[0]) for f in targets if base(f) == b)
         and not any(names_file(b, words) or any(_under(f, w) for w in words for f in targets if base(f) == b)
@@ -1981,6 +2006,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         scan.floor("deny", "nested too deeply to check: shells, eval or substitutions more than %d levels deep" % MAX_DEPTH)
         return scan
     cmd = cmd.replace(OP, "")
+    scan.said = scan.said or ("" if powershell else cmd)
     if powershell:
         cmd, bodies = split_here_strings(cmd)
         for body in bodies:
@@ -1997,7 +2023,17 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         cmd, docs = split_heredocs(cmd)
         moves = re.search(r"\b(cd|chdir|pushd|popd)\b", cmd) or TARGET_SET.search(cmd)
         everything = list(all_pipes(cmd)) if docs else []
-        for head, quoted, body in docs:
+        # A body runs where the command that reads it stands: the one with its << on it, after
+        # every cd before it in the whole text. The nth body belongs to the nth <<; when the
+        # counts disagree (a heredoc inside a substitution), it may be read in any of them.
+        spots = []
+        if docs:
+            st = {}
+            parts = [[(t, b) + simple(t) for t, b in pipe] for pipe in shell_parts(cmd, powershell, st)]
+            spots = [c for p, row in zip(parts, courses_along(parts, st, scan.course, scan.start, powershell, scan.said))
+                     for (t, *_), c in zip(p, row) for _ in re.findall(re.escape(OP) + r"<<(?!<)", t)]
+        any_spot = list(dict.fromkeys(d for c in spots for d in c)) or scan.course
+        for k, (head, quoted, body) in enumerate(docs):
             if quoted is None:
                 scan.floor("ask", "unparsed heredoc: shells disagree on where it ends, so the guard can't tell which "
                                   "lines are commands")
@@ -2005,12 +2041,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             if may_run(head, everything):
                 here, course = scan.dirs, scan.course
                 scan.dirs = list(here) + [None] if moves or any(moved_by(a, here) != here for _, a in cmds) else here
-                st = {}
-                parts = [[(t, b) + simple(t) for t, b in pipe] for pipe in shell_parts(head, powershell, st)]
-                # The body runs where the command that reads it stands: the one with the << on it.
-                spots = [c for p, row in zip(parts, courses_along(parts, st, course, scan.start, powershell))
-                         for (t, *_), c in zip(p, row) if OP + "<<" in t]
-                scan.course = spots[0] if spots else course
+                scan.course = spots[k] if len(spots) == len(docs) else any_spot
                 packages_from_bash(without_recipe_marks(body), scan, depth + 1)
                 scan.dirs, scan.course = here, course
             elif not quoted:  # data, but its substitutions run
@@ -2024,7 +2055,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     pipes = [[(text, nested) + simple(text) for text, nested in pipe] for pipe in shell_parts(cmd, powershell, state)]
     entry_dirs = possible = here = scan.dirs
     entry_course = scan.course
-    rows = courses_along(pipes, state, scan.course, scan.start, powershell)
+    rows = courses_along(pipes, state, scan.course, scan.start, powershell, scan.said)
     words = [(text, toks) for parsed in pipes for text, _, toks, _, _ in parsed if toks]
     if any(toks[0] in CD_CMDS for _, toks in words) and (
             "CDPATH" in cmd or FUNCTION.search(cmd) or any(LOOP_FIRST.match(text) for text, _ in words)) or \
@@ -2128,7 +2159,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     if re.match(r"git-[a-z]", toks[0]):  # .../git-core/git-update-ref
         toks = ["git", toks[0][4:]] + toks[1:]
     here, scan.dirs = scan.dirs, moved_by(assigns, scan.dirs)
-    course, scan.course = scan.course, moved_by(assigns, scan.course, scan.start)
+    course, scan.course = scan.course, moved_by(assigns, scan.course, scan.start, scan.said)
     passed_on = [a for a in assigns if not a.startswith("--chdir=")]
 
     def inside(words, dirs, course):
@@ -2167,11 +2198,11 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
         for i, t in enumerate(toks):
             if t in FIND_EXEC and toks[i + 1:]:
                 # -execdir runs in each found file's folder: under the folders find starts from.
-                inside(toks[i + 1:], *([None], settle([resolve_dir(d, r) for d in scan.course for r in find_starts(toks)],
+                inside(toks[i + 1:], *([None], settle([x for d in scan.course for r in find_starts(toks) for x in places(d, r, scan.said)],
                                                       scan.start)) if t in ("-execdir", "-okdir") else (scan.dirs, scan.course))
     for words in wrapped_commands(toks):
         moved = target_dirs(toks[:max(1, len(toks) - len(words))], [], scan.dirs, project=False)
-        led = target_dirs(toks[:max(1, len(toks) - len(words))], [], scan.course, project=False, unknown=scan.start)
+        led = target_dirs(toks[:max(1, len(toks) - len(words))], [], scan.course, project=False, unknown=scan.start, said=scan.said)
         inside(words, moved, led)
         if words and re.search(r"\s", words[0]):  # pnpm exec -c 'npm ci'
             outer, scan.dirs, scan.course = (scan.dirs, scan.course), moved, led
@@ -2346,7 +2377,7 @@ def parse_runner(toks, runner, scan, depth, assigns):
             scan.runners.append((eco, "", "whatever xargs passes to `%s`" % " ".join(prefix), "pkg", [None]))
         elif given:  # what follows the command can't choose another directory
             assigns = [a for a in assigns if a != "--xargs"]
-    dirs = target_dirs(toks, assigns, scan.course, runner=True, unknown=scan.start)
+    dirs = target_dirs(toks, assigns, scan.course, runner=True, unknown=scan.start, said=scan.said)
     if prefix == ["uv", "run"] and any(re.match(r"^https?://", t, re.I) for t in given):
         scan.floor("deny", "remote or decoded execution: `uv run` downloads and runs a script from a URL")
     if eco == "go":

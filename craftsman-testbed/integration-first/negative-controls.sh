@@ -336,6 +336,15 @@ py_mutant "a file kept in place although a copy may take it anywhere (M2)" "HERE
 py_mutant "a file kept in place although its whole folder is copied (M2)" "HEREDOC-RUN" '"or any(_under(f, w) for w in words"' '"or any(False for w in words"'
 py_mutant "a file kept in place although a copy names it (M2)" "HEREDOC-RUN" '"        and not any(names_file(b, words) or"' '"        and not any(False or"'
 
+# Review of f212893.
+py_mutant "every heredoc on a line read where the first << stands (f212893, H2)" "TARGET-RUNNER" '"                scan.course = spots[k] if len(spots) == len(docs) else any_spot"' '"                scan.course = spots[0] if spots else any_spot"'
+py_mutant "a heredoc body judged without the cds on earlier lines (f212893, H1)" "TARGET-RUNNER" '"for _ in re.findall(re.escape(OP) + r\"<<(?!<)\", t)]"' '"for _ in re.findall(re.escape(OP) + r\"<<(?!<)\", t)][:0]"'
+py_mutant "a folder variable the call sets taken for one the environment sets (f212893)" "TARGET-RUNNER" '"    if not said or not named or"' '"    if True or not named or"'
+py_mutant "a folder the call sets in a way the guard can't follow taken for the start (f212893)" "TARGET-RUNNER" '"        out.append(STRICT if FILLED in w else"' '"        out.append(None if FILLED in w else"'
+py_mutant "a relative copy after a cd taken to leave the file in place (f212893, M)" "HEREDOC-RUN" '"        moved or re.search("' '"        False or re.search("'
+py_mutant "a quoted core.hooksPath ignored (f212893, M)" "HEREDOC-RUN" '"for text, toks, _ in commands for line in (text, \" \".join(toks)))"' '"for text, toks, _ in commands for line in (text,))"'
+py_mutant "a case pattern after ;; read as a command (f212893, L)" "TARGET-RUNNER" '"            flush_pipe()\n            pattern = True"' '"            flush_pipe()\n            pattern = False"'
+
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
 [ $((PASS+FAIL)) -eq "$DECLARED" ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $DECLARED are declared"; FAIL=$((FAIL+1)); }
