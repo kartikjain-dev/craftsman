@@ -8,6 +8,7 @@
 set -uo pipefail
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/../check-slot.sh"; craftsman_take_check_slot
 PLUGIN="$(cd "$HERE/../../craftsman-plugin" && pwd)"
 PASS=0; FAIL=0
 ok()   { echo "PASS: $*"; PASS=$((PASS+1)); }
