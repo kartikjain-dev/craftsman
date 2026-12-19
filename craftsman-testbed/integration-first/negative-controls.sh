@@ -414,6 +414,18 @@ py_mutant "a hooks folder in another letter case not taken for one (US-189 follo
 py_mutant "a hooks folder with a trailing dot or space not taken for one (US-189 follow-up)" "HEREDOC-RUN" '"_)?)[. ]*(?:"' '"_)?)(?:"'
 py_mutant "husky's own _ folder not taken for a hooks folder (US-189 follow-up)" "HEREDOC-RUN" '"\\.husky(?:[\\\\/]+_)?)"' '"\\.husky)"'
 py_mutant "a ( group opened after a pipe taken to end the pipeline at its newline (US-189 follow-up)" "REMOTE-RUN" '"            group += (opened,)\n            i += 1\n            continue\n        if c == \")\":"' '"            group, piped = group + (opened,), False\n            i += 1\n            continue\n        if c == \")\":"'
+py_mutant "time -o's file is not counted as written (PROGRAM)" "PROGRAM" '"assigns.append(\"--writes=\" +"' '"assigns.append(\"--ignored=\" +"'
+py_mutant "a filter that starts a program keeps a pipe read-only (PROGRAM)" "PROGRAM" '"validates(toks)) and quiet(toks, assigns)"' '"validates(toks))"'
+py_mutant "awk system() counts as a plain filter (PROGRAM)" "PROGRAM" '"\\bsystem\\b|\\bgetline\\b|"' '"\\bgetline\\b|"'
+py_mutant "any sed script counts as print-only (PROGRAM)" "PROGRAM" '"all(SED_SAFE.match(part)"' '"all(True or SED_SAFE.match(part)"'
+py_mutant "any environment on a reader counts as quiet (PROGRAM)" "PROGRAM" '"return all(SAFE_ENV.match(a) for a in assigns) and"' '"return"'
+py_mutant "a program variable set earlier on the line is ignored (PROGRAM)" "PROGRAM" '"        toks and toks[0] in SETS_STATE or not toks and"' '"        False and"'
+py_mutant "a function definition on the line is ignored (PROGRAM)" "PROGRAM" '"tainted = FUNC_DEF.search(cmd) is not None or any("' '"tainted = any("'
+py_mutant "any sed option counts as quiet (PROGRAM)" "PROGRAM" '"                if not SED_OPTS.match(a):"' '"                if False:"'
+py_mutant "any awk option counts as quiet (PROGRAM)" "PROGRAM" '"                return True  # -f, -e, --source"' '"                pass  # -f, -e, --source"'
+py_mutant "a program-starting reader in a loop counts as reading (PROGRAM)" "PROGRAM" '"reads_only(toks, exact and text, assigns) and not runs_program(toks)) and"' '"reads_only(toks, exact and text, assigns)) and"'
+py_mutant "any less option counts as quiet (PROGRAM)" "PROGRAM" '"\"less\": re.compile(r\"^-[RSNFXrnimeEJKsw]+$\"),"' '"\"less\": re.compile(r\".\"),"'
+py_mutant "ag --pager counts as quiet (PROGRAM)" "PROGRAM" '"return any(re.match(r\"^--pa\", a) for a in args)"' '"return False"'
 # The climb refusal's negative controls are the NESTED-CLIMB mutants after the BATCH-READ ones: a nested
 # repository is where reading a `..` one level too high changes the verdict.
 # Mutants started in the background: wait, then print and count their results in order.

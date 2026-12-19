@@ -206,6 +206,89 @@ READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep
                   "test", "[", "[[", "realpath", "readlink", "dirname", "basename", "bat", "view", "nl",
                   "jq", "yq", "echo", "printf", "get-content", "gc", "type", "select-string", "sls", "test-path",
                   "get-item", "gi", "get-childitem", "gci", "dir", "get-filehash", "write-output", "write-host"}
+# The only environment a quiet reader or filter may be given: locale and display settings. Anything else
+# (LESSOPEN, PAGER, BAT_OPTS, LD_PRELOAD, RIPGREP_CONFIG_PATH ...) can name a program for it to start.
+SAFE_ENV = re.compile(r"^(LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES|GREP_COLOR\w*)=")
+# Commands that, run on their own, set something later commands on the line inherit.
+SETS_STATE = {"export", "declare", "typeset", "local", "readonly", "set", "setopt", "alias", "unalias", "source", ".",
+              "eval", "unset", "hash", "enable", "shopt", "function", "builtin", "trap", "zmodload", "autoload"}
+# A function definition, `name() ...` (zsh: also `() ...`): it can take a reader's name (`cat() { rm "$1"; }`).
+FUNC_DEF = re.compile(r"(?:^|[\s;&|({])[\w.:@+-]*\s*\(\s*\)")
+# Options a reader that could start a program may still take, all spelled out (getopt abbreviations,
+# such as ag --pag, are not on these lists).
+QUIET_READER_OPTS = {
+    "less": re.compile(r"^-[RSNFXrnimeEJKsw]+$"),
+    "more": re.compile(r"^-[dlfpcsu]+$"),
+    "view": re.compile(r"(?!)"),
+}
+# One sed address: a line number, $ or /regex/.
+_SED_ADDR = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/)"
+SED_SAFE = re.compile(r"^\s*(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?\s*)?!?\s*(?:[pdqn=]?|"
+                      r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d)).)*(?P=d)(?:\\.|(?!(?P=d)).)*(?P=d)[gpiI0-9]*)\s*$", re.S)
+SED_OPTS = re.compile(r"^(-[nErszu]+|--(quiet|silent|regexp-extended|separate|null-data|unbuffered))$")
+# What makes an awk program start a program or write a file: system(), getline, close/fflush, a pipe
+# (| or |&, not ||), a print redirect, or a gawk @ directive or indirect call.
+AWK_RUNS = re.compile(r"\bsystem\b|\bgetline\b|\bclose\b|\bfflush\b|@|(?<!\|)\|(?!\|)|\bprintf?\b[^;}]*>")
+
+
+def runs_program(toks, assigns=()):
+    """True unless a reader or filter, as written, can only read and print: rg --pre, ag --pager,
+    bat --pager, less/more/view options beyond a short list, awk beyond -F/-v and one program with
+    no system()/getline/pipe/redirect, sed beyond print/delete/substitute with listed options, and
+    sort --compress-program all count as starting a program (or writing)."""
+    cmd, args = toks[0].lower(), toks[1:]
+    if cmd == "rg":
+        return any(re.match(r"^--(pre|hostname-bin|pre-glob)(=|$)", a) for a in args)
+    if cmd == "ag":
+        return any(re.match(r"^--pa", a) for a in args)
+    if cmd == "bat":
+        return any(re.match(r"^--(pager|config-file)(=|$)", a) for a in args)
+    if cmd in QUIET_READER_OPTS:
+        return any((a.startswith("-") or a.startswith("+")) and a != "-" and not QUIET_READER_OPTS[cmd].match(a)
+                   for a in args)
+    if cmd in ("sort", "gsort"):
+        return any(re.match(r"^--co", a) for a in args)
+    if cmd in ("awk", "gawk", "mawk", "nawk"):
+        i, progs = 0, []
+        while i < len(args):
+            a = args[i]
+            if a in ("-F", "-v"):
+                i += 2
+                continue
+            if re.match(r"^-[Fv].", a):
+                i += 1
+                continue
+            if a.startswith("-") and a != "-":
+                return True  # -f, -e, --source, --include, -W exec ...: a program from elsewhere
+            progs.append(a)
+            break
+        return not progs or any(AWK_RUNS.search(p) for p in progs)
+    if cmd in ("sed", "gsed"):
+        scripts, i, given = [], 0, False
+        while i < len(args):
+            a = args[i]
+            if a in ("-e", "--expression"):
+                scripts.append(args[i + 1] if i + 1 < len(args) else "")
+                given, i = True, i + 2
+                continue
+            if a.startswith("--expression="):
+                scripts.append(a.partition("=")[2]); given = True
+            elif a.startswith("-") and a != "-":
+                if not SED_OPTS.match(a):
+                    return True  # -i, -f, -l N, --in..., --debug ...
+            elif not given:
+                scripts.append(a); given = True
+            i += 1
+        return not scripts or not all(SED_SAFE.match(part) for sc in scripts for part in re.split(r"[;\n]", sc))
+    return False
+
+
+def quiet(toks, assigns=()):
+    """A reader or filter that only reads and prints: no environment beyond locale and display
+    settings, nothing fed through xargs or moved by a prefix, and nothing that starts a program."""
+    return all(SAFE_ENV.match(a) for a in assigns) and not runs_program(toks, assigns)
+
+
 # Harmless after a read-only command in a pipeline; their own file writes
 # (tee, sed -i, sort -o) are judged separately.
 FILTERS = {"sort", "uniq", "cut", "tr", "awk", "sed", "column", "tee", "fold", "paste", "measure-object", "select-object",
@@ -668,6 +751,11 @@ def strip_prefix(toks):
                 toks = tokens_of(split.group(1) or (toks.pop(0) if toks else "")) + toks
                 continue
             name, value = short_value(flag, takes_value)
+            if word == "time" and re.match(r"^--o", flag):  # GNU time --output[=]FILE (any unique abbreviation)
+                name, value = "-o", flag.partition("=")[2] or (toks.pop(0) if toks and "=" not in flag else "")
+            if word == "time" and name == "-o":
+                assigns.append("--writes=" + (value or (toks.pop(0) if toks else "$unknown")))
+                continue
             if word == "start-process":  # PowerShell takes any unambiguous start of a name
                 name, value = next((f for f in takes_value if f.startswith(flag.lower())), ""), ""
             if toks and not value and (name or flag) in takes_value:
@@ -2097,8 +2185,15 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     # unsafe: a builtin, a function, a `+=` or an option the list does not name keeps the line a non-read.
     # `$'...'` reaches the parts already decoded as plain quotes, so a find written with one is never read.
     exact = not re.search(r"\$['\"]", cmd)
+    # A statement that sets something the rest of the line inherits (`LESSOPEN=...;`, `export PAGER=...`,
+    # an alias or function) can make a later reader start a program, so no part of the line is a quiet read.
+    tainted = FUNC_DEF.search(cmd) is not None or any(
+        toks and toks[0] in SETS_STATE or not toks and not all(SAFE_ENV.match(a) for a in assigns)
+        for parsed in pipes for _, _, toks, assigns, _ in parsed)
+
     def reads(parsed):
-        return all((not toks or toks[0] in ("for", "done") or reads_only(toks, exact and text, assigns)) and
+        return not tainted and all((not toks or toks[0] in ("for", "done") or
+                                    reads_only(toks, exact and text, assigns) and not runs_program(toks)) and
                    not assigns and not nested and not bash_write_targets(toks or [":"], redirs)
                    for text, nested, toks, assigns, redirs in parsed)
     private = all(name in LOOP_NAMES for parsed in pipes for _, _, toks, _, _ in parsed if toks and toks[0] == "for"
@@ -2118,15 +2213,16 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         kinds = []
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
         scan.dirs = here = here if after else possible
-        read_only_pipe = all(not toks or toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or
-                             validates(toks) for _, _, toks, _, _ in parsed)
+        read_only_pipe = all(not toks or (toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or
+                                          validates(toks)) and quiet(toks, assigns)
+                             for _, _, toks, assigns, _ in parsed) and not tainted
         # A find lists names for what follows it. It counts as reading only next to sinks that run nothing and
         # write nothing: no filter (awk system(), sed e/w), no git, no reader that can run a program (rg --pre,
         # view -c), nothing fed through xargs.
         if any(toks and toks[0] in FIND_CMDS for _, _, toks, _, _ in parsed):
             read_only_pipe = all(not toks or (reads_only(toks, exact and text, assigns) if toks[0] in FIND_CMDS else
                                               toks[0] in FIND_SINKS and not assigns and sorts_only(toks))
-                                 for text, _, toks, assigns, _ in parsed)
+                                 for text, _, toks, assigns, _ in parsed) and not tainted
         for n, (text, nested, toks, assigns, redirs) in enumerate(parsed):
             scan.course = row[n]  # a package runner is judged where the cds lead when each works
             kind = _kind_of(toks)
@@ -2358,6 +2454,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
             re.match(r"^--(rece|e)", x) for x in toks[max(0, i - 1):i + 1])]
     elif sub in ("checkout", "worktree"):
         named = [t for i, t in enumerate(toks) if not (i and toks[i - 1] in ("-b", "-B", "--orphan"))]
+    redirs = tuple(redirs) + tuple((">", a[len("--writes="):]) for a in assigns if a.startswith("--writes="))
     named = named + [t for op, t in redirs if op != "<<<" and not op.startswith("<<")]
     in_name = r"(^|[^\w-])integration-policy" if toks[0] in ("git", "gh") else "integration-policy"  # not in a branch's name
 
