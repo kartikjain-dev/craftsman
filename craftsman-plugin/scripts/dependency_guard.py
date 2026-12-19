@@ -2091,20 +2091,37 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             any(sets_target(toks, assigns) for parsed in pipes for _, _, toks, assigns, _ in parsed) or \
             TARGET_SET.search(cmd):
         possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
-    outer_reading, scan.reading = scan.reading, all(
-        (not toks or toks[0] in READ_ONLY_CMDS | {"for", "done"}) and not nested and not bash_write_targets(toks or [":"], redirs)
-        for parsed in pipes for _, nested, toks, _, redirs in parsed)
+    # A `for` loop only reads when every command from its `for` to its `done` only reads. What
+    # else the line runs (`ls; python3 --version`) does not change what the loop does.
+    def reads(parsed):
+        return all((not toks or toks[0] in {"for", "do", "done"} or reads_only(toks)) and not nested and
+                   not bash_write_targets(toks or [":"], redirs) for _, nested, toks, _, redirs in parsed)
+    firsts = [next((toks[0] for _, _, toks, _, _ in parsed if toks), "") for parsed in pipes]
+    loop_reads = {}
+    for i, first in enumerate(firsts):
+        if first == "for":
+            depth_, end = 0, len(pipes)
+            for j in range(i, len(pipes)):
+                depth_ += firsts[j] in ("for", "while", "until", "select") or -(firsts[j] == "done")
+                if depth_ <= 0:
+                    end = j + 1
+                    break
+            loop_reads[i] = all(reads(p) for p in pipes[i:end])
+    outer_reading = scan.reading
     git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
     if git_calls and any(sets_git_config(toks, assigns, git_calls & {"fetch", "pull", "push", "remote"})
                          for parsed in pipes for _, _, toks, assigns, _ in parsed):
         scan.floor("ask", "approval-source change: GIT_CONFIG_* variables can point origin, and so every owner "
                           "approval, somewhere else")
-    for parsed, after, row in zip(pipes, state["and"], rows):
+    for stmt, (parsed, after, row) in enumerate(zip(pipes, state["and"], rows)):
         kinds = []
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
         scan.dirs = here = here if after else possible
-        read_only_pipe = all(not toks or toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or validates(toks)
-                             for _, _, toks, _, _ in parsed)
+        # xargs hands a filter files it was not named (`find .x | xargs sed -i ...`): then only a
+        # read-only program counts, not a filter that can edit in place.
+        read_only_pipe = all(not toks or toks[0].lower() in READ_ONLY_CMDS | (set() if re.match(r"\s*xargs\b", text) else FILTERS) | {"for"}
+                             or toks[0] == "git" or reads_only(toks)
+                             for text, _, toks, _, _ in parsed)
         for n, (text, nested, toks, assigns, redirs) in enumerate(parsed):
             scan.course = row[n]  # a package runner is judged where the cds lead when each works
             kind = _kind_of(toks)
@@ -2126,6 +2143,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             for body in nested:  # substitutions run too
                 packages_from_bash(body, scan, depth + 1, powershell)
             if toks or redirs:
+                scan.reading = loop_reads.get(stmt, False)
                 classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe)
             if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
                 moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
@@ -2177,6 +2195,29 @@ def validates(toks):
     return bool(re.match(r"^(python3?|py)$", toks[0]) and len(toks) > 2 and
                 re.search(r"(^|/)scripts/dependency_guard\.py$", toks[1].replace("\\", "/")) and toks[2].startswith("validate-") and
                 not any("integration-policy" in t or ".craftsman" in t for t in toks[2:]))
+
+
+# find options that write, delete or run something (FIND_EXEC covers the ones that run a command).
+FIND_WRITES = ("-delete", "-fprint", "-fprint0", "-fprintf", "-fls")
+
+
+def reads_only(toks):
+    """One simple command that, as written, only reads: a read-only program, a read-only find, git
+    subcommand or xargs of one of those, or this script's own validate-*."""
+    if not toks:
+        return True
+    cmd = toks[0].lower()
+    if cmd in READ_ONLY_CMDS or validates(toks):
+        return True
+    if cmd in ("find", "fd", "gfind"):
+        return not any(t in FIND_EXEC or t in FIND_WRITES for t in toks)
+    if cmd == "git":
+        sub = git_subcommand(toks)[0]
+        return sub in READ_ONLY_GIT and not any(t == "-c" or t.startswith(("--config-env", "--output", "--ext-diff")) for t in toks)
+    if cmd == "xargs":
+        rest = [t for t in toks[1:] if not t.startswith("-")]
+        return bool(rest) and rest[0] != "xargs" and reads_only(rest)
+    return False
 
 
 def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
@@ -2262,7 +2303,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
     writes = bash_write_targets(toks, redirs, here)
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not on_policy(settings)) or
-                 validates(toks) or
+                 reads_only(toks) and not (toks[0] == "git" and on_policy(settings)) or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
     if refs_policy and not read_only:
         scan.floor("deny", "policy tamper: `%s` touches the integration policy and may write or delete it. "

@@ -463,6 +463,21 @@ expect "POLICY-DELETE rm of the policy file is denied" "$(json_bash 'rm -f .craf
 expect "POLICY-BASH python writing the policy is denied" "$(json_bash "python3 -c \"open('.craftsman/integration-policy.yaml','w').write('mode: off')\"")" deny "policy tamper"
 expect "POLICY-BASH git checkout over the policy directory is denied" "$(json_bash 'git checkout HEAD~1 -- .craftsman')" deny "policy tamper"
 expect_silent "POLICY-BASH reading the policy is fine" "$(json_bash 'cat .craftsman/integration-policy.yaml')"
+# A loop that only reads stays a read when the same line runs something else (found in the
+# 2026-12-19 model runs: `python3 --version` after the loop got the whole line denied), and a
+# find that only lists is a read. find that deletes or runs something, or a pipe into a
+# command that edits, is still a tamper.
+expect_silent "POLICY-BASH read loop followed by another command is fine" "$(json_bash 'for f in .craftsman/integration-policy.yaml docs/decisions/*.md; do echo "=== $f"; cat -n "$f"; done; ls graphify-out 2>&1; python3 --version')"
+expect_silent "POLICY-BASH git ls-files then a read loop then a version check is fine" "$(json_bash 'git ls-files; for f in .craftsman/*.yaml; do cat "$f"; done; python3 --version')"
+expect_silent "POLICY-BASH find that only lists the policy folder is fine" "$(json_bash 'find .cache .craftsman docs -type f')"
+expect_silent "POLICY-BASH find piped to a read-only xargs is fine" "$(json_bash 'find .craftsman docs -type f | xargs ls -la')"
+expect "POLICY-BASH find -delete in the policy folder is denied" "$(json_bash "find . -name '*.yaml' -path './.craftsman/*' -delete")" deny "policy tamper"
+expect "POLICY-BASH find -exec rm in the policy folder is denied" "$(json_bash 'find .craftsman -type f -exec rm {} \;')" deny "policy tamper"
+expect "POLICY-BASH find piped to xargs rm is denied" "$(json_bash 'find .craftsman | xargs rm')" deny "policy tamper"
+expect "POLICY-BASH find piped to xargs sed -i is denied" "$(json_bash "find .craftsman -type f | xargs sed -i 's/warn/off/'")" deny "policy tamper"
+expect "POLICY-BASH a read loop does not excuse a deleting loop on the same line" "$(json_bash 'for f in .craftsman/*; do cat "$f"; done; for f in .craftsman/*.yaml; do rm "$f"; done')" deny "policy tamper"
+expect "POLICY-BASH a read loop does not excuse a later write to the policy" "$(json_bash 'for f in .craftsman/*; do cat "$f"; done; echo off > .craftsman/integration-policy.yaml')" deny "policy tamper"
+expect "POLICY-BASH a deleting loop is denied even after a read loop" "$(json_bash 'for f in .craftsman/*; do cat "$f"; rm -f "$f"; done')" deny "policy tamper"
 nopolicy
 
 # 8. Sandbox configuration report (read-only; the hook can't see the session).

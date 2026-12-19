@@ -3,8 +3,9 @@
 # Each spec line: id|path|variant|policy|offline(0/1)|permission-mode|prompt  (# starts a comment)
 # Runs up to [parallel] sessions at once (default 4). Once any run gets a
 # rejected rate-limit event (usage limit), no new run starts: the rest are
-# printed as skipped. Uses a plain job loop, not xargs -I (macOS xargs does not
-# substitute into lines longer than 255 bytes).
+# printed as skipped. run_one takes no stdin: a backgrounded job inherits the spec file,
+# and `claude -p` appends piped stdin to its prompt (found 2026-12-19). Uses a plain job
+# loop, not xargs -I (macOS xargs does not substitute into lines longer than 255 bytes).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 P="${2:-4}"
@@ -18,7 +19,7 @@ run_one() {
   local extra=()
   [ "$offline" = 1 ] && extra+=(--offline)
   python3 "$HERE/run.py" --id "$id" --path "$path" --variant "$variant" --policy "$policy" \
-    --permission-mode "${pmode:-acceptEdits}" ${extra[@]+"${extra[@]}"} --prompt "$prompt" 2>&1 | tail -1
+    --permission-mode "${pmode:-acceptEdits}" ${extra[@]+"${extra[@]}"} --prompt "$prompt" 2>&1 </dev/null | tail -1
   if grep -q '"rate_limit_info":{"status":"rejected"' "/tmp/us189-runs/$id.jsonl" 2>/dev/null; then
     touch "$STOP"
   fi

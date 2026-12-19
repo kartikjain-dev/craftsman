@@ -266,7 +266,7 @@ py_mutant "bun add --trust runs no scripts (2nd, 6)" "TRUST" '"trusts = prefix =
 py_mutant "one name rule for every ecosystem (2nd, 7)" "NAMES" '"if eco in (\"\", \"pypi\"):"' '"if True:"'
 py_mutant "a copy into a directory not seen (2nd, 8)" "COPY" '"out += [f for f in (dest + \"/\" +"' '"out += [] and [f for f in (dest + \"/\" +"'
 py_mutant "option values read as packages (2nd, 9)" "PROSE" '"\"--omit\", \"--include\", "' '""'
-py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '" and not nested and not bash_write_targets"' '" and not bash_write_targets"'
+py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '"reads_only(toks)) and not nested and"' '"reads_only(toks)) and"'
 
 # Third review, of 1b781f5.
 py_mutant "a program reading <(...) not judged (3rd, H1)" "HEREDOC-RUN" '"\"/dev/fd/63\" in toks + [t for _, t in redirs]"' '"False"'
