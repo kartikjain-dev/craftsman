@@ -18,7 +18,7 @@ run_one() {
   local extra=()
   [ "$offline" = 1 ] && extra+=(--offline)
   python3 "$HERE/run.py" --id "$id" --path "$path" --variant "$variant" --policy "$policy" \
-    --permission-mode "${pmode:-acceptEdits}" ${extra[@]+"${extra[@]}"} --prompt "$prompt" 2>&1 | tail -1
+    --permission-mode "${pmode:-acceptEdits}" ${extra[@]+"${extra[@]}"} --prompt "$prompt" </dev/null 2>&1 | tail -1
   if grep -q '"rate_limit_info":{"status":"rejected"' "/tmp/us189-runs/$id.jsonl" 2>/dev/null; then
     touch "$STOP"
   fi
