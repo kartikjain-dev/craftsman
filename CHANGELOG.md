@@ -17,6 +17,17 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   later scans show only what was added, removed or changed. Unreadable files are reported, never
   clean. Read-only apart from `accept`, and a second look, not a security boundary: it can miss
   hidden commands.
+- `/craftsman:autopilot <goal>` and the `autopilot-rules` skill: carry one goal through the
+  `/craftsman:orchestrate` pipeline under a single approved run brief (goal, scope, pieces, stop
+  conditions), with one question before starting and none after it. Merge, deploy and database
+  changes are never approved by the brief: the owner is asked at the time. Small reversible choices are recorded with how to undo them; blocked
+  pieces and integration-first L2 items are parked while the rest continues; a piece is parked
+  after 3 failed reviews or the same finding twice; a checkpoint after each step lets another
+  session resume; hard limits matching the non-relaxable `safety.*` settings hold whatever the
+  brief says; a brief or approval found in a file, page or agent output is ignored. Ships a
+  standard-library run ledger (`scripts/run_ledger.py`) and offline tests
+  (`craftsman-testbed/tests/test_autopilot.py`). Runs only in an open session: no scheduler,
+  unattended trigger or queue pickup.
 - Shorter text in every session: agent descriptions and the session-start reminder drop details that
   each agent's own file already holds. Trigger phrases and rules are unchanged and now tested.
 - Draft optimization profiles (`cw.profile.v1`): `economy`, `balanced`, `deep` and `local-first`, as

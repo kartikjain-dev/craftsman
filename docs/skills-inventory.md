@@ -11,7 +11,7 @@ Where each generic engineering capability lives in craftsman, and what is still 
 |---|---|---|
 | Requirements analysis | `ideation-first` skill, `requirements-analyst` agent, `/craftsman:discover` | Available |
 | Planning | `planner` agent, `/craftsman:orchestrate` | Available |
-| Agent orchestration | `orchestrator` agent, `/craftsman:orchestrate`, `/craftsman:quick`, `/craftsman:models` (model routing, Codex export) | Available |
+| Agent orchestration | `orchestrator` agent, `/craftsman:orchestrate`, `/craftsman:quick`, `/craftsman:autopilot` (`autopilot-rules` skill), `/craftsman:models` (model routing, Codex export) | Available; autopilot runs only in an open session |
 | Implementation, minimal diff | `coder` agent, `smallest-change-first` skill | Available |
 | Refactoring | `refactor-agent` | Available |
 | Repository discovery | `graphify-recurring-bugs` skill and hooks, `/craftsman:init`, `reverse-engineer` skill | Available |
