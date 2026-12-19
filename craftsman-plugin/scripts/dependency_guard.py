@@ -36,14 +36,15 @@ powershell -Command, Windows paths) before classifying anything.
           lifecycle/build scripts (only a real flag turns them off; a fully bound
           implementation/adoption record may grant lifecycle_scripts: approved,
           and a trusted policy project_install_scripts: approved); remote or
-          decoded code fed to an interpreter; a policy downgrade (deleting the
-          file or the mode key included) or unknown mode; a Bash command that
-          touches the policy and isn't read-only; rewriting remote-tracking refs;
-          unreadable hook input; a crash or a timeout of this script (deny for a
-          mandatory-class call, ask otherwise)
+          decoded code fed to an interpreter; a fetch in Bash from a package
+          registry or package-facts API (use WebFetch); writing an approved
+          state into a decision record (self-approval); a policy downgrade
+          (deleting the file or the mode key included) or unknown mode; a Bash
+          command that touches the policy and isn't read-only; rewriting
+          remote-tracking refs; unreadable hook input; a crash or a timeout of
+          this script (deny for a mandatory-class call, ask otherwise)
     ask   any other policy-file change; an unreadable or malformed policy file;
-          writing an approved state into a decision record (self-approval) or a
-          Bash change under docs/decisions/; changing origin; an env base ref
+          a Bash change under docs/decisions/; changing origin; an env base ref
           that isn't the base commit; a lookalike in the same ecosystem; a
           private_packages name without a named registry, or any non-default
           registry; a direct URL install; a new package.json lifecycle script;
@@ -2023,6 +2024,105 @@ def without_recipe_marks(body):
 
 
 OUTBOUND = "outbound transfer: this command sends local data (a file or piped output) to a network endpoint"
+# Package registries and package-fact APIs. Facts about a package come from
+# WebFetch or the researcher agent, never from a fetch in Bash.
+REGISTRY_HOSTS = ("pypi.org", "pythonhosted.org", "pypi.python.org", "npmjs.org", "npmjs.com", "yarnpkg.com",
+                  "crates.io", "rubygems.org", "pub.dev", "proxy.golang.org", "sum.golang.org", "pkg.go.dev",
+                  "repo1.maven.org", "repo.maven.apache.org", "search.maven.org", "central.sonatype.com",
+                  "nuget.org", "packagist.org", "deps.dev", "scorecard.dev", "osv.dev", "libraries.io",
+                  "hub.docker.com", "registry-1.docker.io", "anaconda.org", "conda.anaconda.org")
+
+
+REGISTRY_HOSTS = REGISTRY_HOSTS + ("pypi.io", "jsr.io", "hex.pm", "plugins.gradle.org", "maven.google.com",
+                                   "securityscorecards.dev", "npmmirror.com")
+REGISTRY_NAME = re.compile(r"(?<![\w-])(?:[\w-]+\.)*(?:%s)\.?(?![\w-])" % "|".join(re.escape(h) for h in REGISTRY_HOSTS), re.I)
+# A URL operand: a scheme, or a host followed by a path (`registry.npmjs.org/x`).
+URL_HOST = re.compile(r"""^(?:-[-\w]*[=:])?['"]?(?:([a-z][\w+.-]*://)(?:[^/@\s]*@)?([\w.-]+\.[a-z]{2,}\.?)(?::\d+)?(?:[/?#'"]|$)"""
+                      r"""|([\w.-]+\.[a-z]{2,}\.?)(?::\d+)?/)""", re.I)
+
+
+def registry_fetch(toks, cmd=""):
+    """The registry host a curl/wget-like fetcher fetches from, or None. The
+    fetcher may be wrapped (`find -exec curl`, `uv run curl`); a fetcher whose
+    operand is a variable counts when a registry name appears anywhere in the
+    text (`u=https://pypi.org/x; curl "$u"`)."""
+    if not toks or toks[0] in READ_ONLY_CMDS:
+        return None
+    names = [re.split(r"[\\/]", t)[-1].lower().replace(".exe", "") for t in toks]
+    at = next((k for k, b in enumerate(names) if b in FETCHERS - {"nc", "ncat", "socat"}), None)
+    if at is None:
+        return None
+    for t in toks[at + 1:]:
+        m = URL_HOST.match(t)
+        host = (m.group(2) or m.group(3) or "").lower().rstrip(".") if m else ""
+        if host and any(host == h or host.endswith("." + h) for h in REGISTRY_HOSTS):
+            return host
+    named = REGISTRY_NAME.search(cmd)
+    if named and any("$" in t or t == "-" or t.startswith("@") for t in toks[at + 1:]):
+        return named.group(0).lower().rstrip(".") + " (through a variable or input)"
+    return None
+
+
+LOOP_OPEN = re.compile(r"^(?:(?:\{|\(|then|else|elif|do|if|!|time|exec|nohup|nice|command)\s*)*(?:for|while|until|select)(?:\s|$)", re.I)
+LOOP_WORDS = re.compile(r"(?<![\w$-])(?:for|while|until|select)\s")
+DONE_WORDS = re.compile(r"(?<![\w$-])done(?![\w-])")
+DEFINES = re.compile(r"[\w.:-]\s*\(\s*\)|(?<![\w-])function\s")
+
+
+def _after_reads(toks):
+    """A command after a reading loop that can't use the loop's variable: a
+    read-only command, or a git command that only reads (no -c, no output file)."""
+    if toks[0] in READ_ONLY_CMDS:
+        return True
+    if toks[0] != "git" or any(t in ("-c", "--config-env") or t.startswith(("--output", "--exec", "--ext-diff",
+                                                                             "--upload-pack", "--textconv")) for t in toks):
+        return False
+    sub, rest = git_subcommand(toks)
+    if sub in READ_ONLY_GIT:
+        return True
+    if sub == "branch":
+        return all(t in ("-a", "-r", "-v", "-vv", "--all", "--remotes", "--list", "--no-color") for t in rest)
+    return sub == "remote" and all(t in ("-v", "--verbose") for t in rest)
+
+
+def for_loops_read(pipes, cmd):
+    """{(pipe, command): True} for each `for` header whose loop only reads: every
+    command up to the end of the pipeline that holds the loop's `done` is a
+    read-only command with no substitution, no assignment and no write. A
+    command after the loop does not count against it when it too only reads
+    and expands nothing (the loop's variable stays set). Otherwise, and when
+    the text defines a function or its loops can't be paired with their
+    `done`, the whole text must read."""
+    flat = [(i, n, c) for i, parsed in enumerate(pipes) for n, c in enumerate(parsed)]
+
+    def quiet(_text, nested, toks, assigns, redirs):
+        return (not toks or toks[0] in READ_ONLY_CMDS | {"for", "done"}) and not nested and not assigns and \
+            not (toks and toks[0] == "printf" and any(t.startswith("-v") for t in toks[1:])) and \
+            not bash_write_targets(toks or [":"], redirs)
+    whole = all(quiet(*c) for _, _, c in flat)
+    heads = {(i, n): whole for i, n, c in flat if c[2] and c[2][0] == "for"}
+    opens = [k for k, (_, _, c) in enumerate(flat) if LOOP_OPEN.match(c[0].strip()) or (c[2] and c[2][0] == "for")]
+    closes = [k for k, (_, _, c) in enumerate(flat) if c[2] and c[2][0] == "done"]
+    if DEFINES.search(cmd) or len(opens) != len(closes) or \
+            len(LOOP_WORDS.findall(cmd)) != len(opens) or len(DONE_WORDS.findall(cmd)) != len(closes):
+        return heads
+    for k, (i, n, (_, _, toks, _, _)) in enumerate(flat):
+        if (i, n) not in heads:
+            continue
+        level, end = 0, None
+        for j in range(k, len(flat)):
+            if j in opens:
+                level += 1
+            elif j in closes:
+                level -= 1
+                if not level:
+                    end = flat[j][0]
+                    break
+        after = [c for pi, _, c in flat if pi > end] if end is not None else None
+        if after is not None and all(c[2] and "$" not in c[0] and not c[1] and not c[3] and
+                                     not bash_write_targets(c[2], c[4]) and _after_reads(c[2]) for c in after):
+            heads[(i, n)] = all(quiet(*c) for pi, _, c in flat if pi <= end)
+    return heads
 
 
 def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
@@ -2088,15 +2188,14 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             any(sets_target(toks, assigns) for parsed in pipes for _, _, toks, assigns, _ in parsed) or \
             TARGET_SET.search(cmd):
         possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
-    outer_reading, scan.reading = scan.reading, all(
-        (not toks or toks[0] in READ_ONLY_CMDS | {"for", "done"}) and not nested and not bash_write_targets(toks or [":"], redirs)
-        for parsed in pipes for _, nested, toks, _, redirs in parsed)
+    outer_reading = scan.reading
+    loop_reads = for_loops_read(pipes, cmd)
     git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
     if git_calls and any(sets_git_config(toks, assigns, git_calls & {"fetch", "pull", "push", "remote"})
                          for parsed in pipes for _, _, toks, assigns, _ in parsed):
         scan.floor("ask", "approval-source change: GIT_CONFIG_* variables can point origin, and so every owner "
                           "approval, somewhere else")
-    for parsed, after, row in zip(pipes, state["and"], rows):
+    for i, (parsed, after, row) in enumerate(zip(pipes, state["and"], rows)):
         kinds = []
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
         scan.dirs = here = here if after else possible
@@ -2119,10 +2218,16 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                                    "(command or process substitution)" % (toks or ["$("])[0])
             if toks and uploads(toks, redirs, n > 0):
                 scan.floor("ask", OUTBOUND)
+            host = registry_fetch(toks, cmd)
+            if host:
+                scan.floor("deny", "package facts through Bash: `%s` fetches from %s. Look a package up with "
+                                   "WebFetch or the researcher agent (the approved read-only lookup), or mark the fact "
+                                   "unknown; don't fetch it another way after a refusal" % (toks[0], host))
             kinds.append(kind)
             for body in nested:  # substitutions run too
                 packages_from_bash(body, scan, depth + 1, powershell)
             if toks or redirs:
+                scan.reading = loop_reads.get((i, n), False)
                 classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe)
             if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
                 moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
@@ -3456,11 +3561,65 @@ def report_candidates(text):
     return out
 
 
-def validate_report(text):
+# Never recommended and never offered as an option, whatever the policy says
+# (a policy's prohibited_licenses adds to these). "NONE" (no licence) is on the
+# skill's default list too, but the word is too common to check here.
+PROHIBITED_LICENSES = {
+    "SSPL-1.0": r"SSPL|Server[\s-]+Side[\s-]+Public[\s-]+Licen[cs]e",
+    "BUSL-1.1": r"BUSL|BSL-1\.1|Business[\s-]+Source[\s-]+Licen[cs]e",
+    "Commons-Clause": r"Commons[\s-]+Clause",
+}
+
+
+def prohibited_patterns(extra=()):
+    out = dict(PROHIBITED_LICENSES)
+    for lic in extra:
+        if lic and lic.upper() != "NONE" and lic not in out:
+            out[lic] = re.escape(lic).replace(r"\-", r"[\s-]+")
+    keys = {k.upper() for k in out}
+    for lic in extra:
+        if lic and lic.upper() != "NONE" and lic.upper() not in keys:
+            keys.add(lic.upper())
+            out[lic] = re.escape(lic).replace(r"\-", r"[\s_-]*")
+    # SSPLv1, BUSL1.1, SSPL_1.0: a version may follow the name directly.
+    return {k: re.compile(r"(?<![\w-])(?:%s)(?:[\s_-]*v?\d[\d.]*)?(?![A-Za-z_])" % v, re.I) for k, v in out.items()}
+
+
+def report_option_lines(text):
+    """Lines that offer an option: every line of sections 3 and 4 (tables,
+    bullets and headings alike) except a table's header and separator, the
+    *Excluded* line and the bullets right under it; and every line of section 10."""
+    out = []
+    for n, nxt in ((3, 4), (4, 5), (10, 11)):
+        m = re.search(r"^##\s*%d\.[^\n]*$(.*?)(?=^##\s*%d\.|\Z)" % (n, nxt), text, re.M | re.S)
+        if not m:
+            continue
+        excluded = False
+        for l in m.group(1).splitlines():
+            s = l.strip()
+            if re.match(r"^[*_]*Excluded\b", s, re.I):
+                excluded = True
+                continue
+            if excluded and re.match(r"^([-*]|\d+\.)\s", s):
+                continue
+            excluded = False
+            if not s or re.match(r"^\|[\s:|-]*$", s) or re.match(r"^\|\s*(#|Option)\s*\|", s, re.I):
+                continue
+            out.append(l)
+    return out
+
+
+def validate_report(text, prohibited=()):
     """Problems with an L2 report ([] when fine). Every external candidate
     needs its own dated source, or says unknown / BLOCKED; a marker elsewhere
-    in the report does not stand in for it."""
+    in the report does not stand in for it. A candidate under a prohibited
+    licence goes on the Excluded line, never in an option row."""
     errs = []
+    for lic, pat in prohibited_patterns(prohibited).items():
+        for line in report_option_lines(text):
+            if pat.search(line):
+                errs.append("an option is under a prohibited licence (%s): move it to the 'Excluded:' line with that "
+                            "reason, out of the tables and the decision options: %s" % (lic, line.strip()[:80]))
     for i, s in enumerate(REPORT_SECTIONS, 1):
         if not re.search(r"^##\s*%d\.\s*%s" % (i, re.escape(s)), text, re.M | re.I):
             errs.append("missing section %d. %s" % (i, s))
@@ -3812,9 +3971,13 @@ def scan_edit(tool, ti, path, scan, pol):
     if is_decision_record(path):
         old, new = before_and_after(tool, ti, path)
         ofm, nfm = front_matter_text(old), front_matter_text(new)
-        if str(nfm.get("state", "")).upper() in APPROVED_STATES and ofm != nfm:
-            scan.floor("ask", "self-approval: this edit writes an approved state (%s) into %s. Only the owner "
-                              "approves; draft it as AWAITING_OWNER_DECISION" % (nfm.get("state"), os.path.basename(path)))
+        new_state = str(nfm.get("state", "")).upper()
+        if new_state in APPROVED_STATES and new_state != str(ofm.get("state", "")).upper():
+            scan.floor("deny", "self-approval: this edit writes an approved state (%s) into %s. Only the owner "
+                               "approves, by hand; draft it as AWAITING_OWNER_DECISION" % (nfm.get("state"), os.path.basename(path)))
+        elif new_state in APPROVED_STATES and ofm != nfm:  # an approved record's other fields: the owner's call
+            scan.floor("ask", "approved decision record changed: this edit changes the front matter of %s, which is "
+                              "already %s. Only the owner changes an approval" % (os.path.basename(path), nfm.get("state")))
         return True
     kind = manifest_kind(path)
     if not kind:
@@ -4130,7 +4293,9 @@ def cli(argv):
     if cmd == "validate-l1":
         errs = validate_l1(text)
     elif cmd == "validate-report":
-        errs = validate_report(text)
+        texts = [_read(p) or "" for p in user_policy_paths() +
+                 [os.path.join(find_root(os.getcwd()), ".craftsman", "integration-policy.yaml")]]
+        errs = validate_report(text, [lic for t in texts for lic in policy_list(t, "prohibited_licenses")])
     elif cmd == "validate-decision":
         errs = validate_decision(front_matter_text(text), strict="--strict" in argv)
     else:

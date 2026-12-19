@@ -143,6 +143,18 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   package runner after it in that group, and a hooks folder spelled in another letter case or with
   trailing dots or spaces (`.GIT/Hooks/`), or husky's `.husky/_`, counts as a hooks folder. Both
   were let through before.
+- Findings from the live model runs of 2026-12-19 (US-272):
+  - A candidate under a prohibited licence (SSPL-1.0, BUSL-1.1, Commons-Clause, plus the policy's
+    list) goes on the report's *Excluded* line, even when the policy lists none. `validate-report`
+    fails a report that offers one as a table row, matrix row or decision option.
+  - The dependency guard treats a `for` loop that only reads the policy file as read-only, even
+    with commands after it, unless one of them expands a variable or the text defines a function.
+  - Writing an approved state into a decision record (self-approval) is now denied in every mode;
+    it was an ask.
+  - A fetch in Bash (`curl`, `wget`, `/usr/bin/curl` …) from a package registry or package-facts
+    API is denied in every mode: package facts come from WebFetch or `researcher`.
+  - `model-runs/batch.sh` gives each run an empty stdin, so the spec file no longer leaks into
+    every `claude -p` prompt.
 - The dependency guard no longer lets protected calls through when it can't run or doesn't
   recognise the spelling. It now covers the PowerShell tool, blocks when the hook can't start, fails
   or times out (`onFailure: "block"`, Claude Code 2.1.295 or later), and `run-hook.cmd` blocks
