@@ -2091,20 +2091,21 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             any(sets_target(toks, assigns) for parsed in pipes for _, _, toks, assigns, _ in parsed) or \
             TARGET_SET.search(cmd):
         possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
-    # A `for` loop only reads when every command on the line reads, or cannot reach the loop's values: the
-    # header's names only travel through a `$` expansion, an exported or shell-state variable, a function or the
-    # loop's piped or redirected output. So a command that is not a read may share the line (`python3 --version`
-    # in the 2026-12-19 model runs) only if it is inert: plain words, alone in its pipe, nothing set for it,
-    # nothing written, no builtin that changes the shell, and every loop variable an unexported lowercase name.
+    # A `for` loop only reads when every command on the line reads, or is one of a few fixed harmless forms
+    # (`python3 --version`, found in the 2026-12-19 model runs, or `git ls-files`) and every loop variable has a
+    # conventional name (`f`, `file`, ...: not PATH, not zsh's `path`). An allow-list, not a list of what is
+    # unsafe: a builtin, a function, a `+=` or an option the list does not name keeps the line a non-read.
+    # `$'...'` reaches the parts already decoded as plain quotes, so a find written with one is never read.
+    exact = not re.search(r"\$['\"]", cmd)
     def reads(parsed):
-        return all((not toks or toks[0] in ("for", "done") or reads_only(toks, text, assigns)) and not assigns and
-                   not nested and not bash_write_targets(toks or [":"], redirs)
+        return all((not toks or toks[0] in ("for", "done") or reads_only(toks, exact and text, assigns)) and
+                   not assigns and not nested and not bash_write_targets(toks or [":"], redirs)
                    for text, nested, toks, assigns, redirs in parsed)
-    loop_vars = [toks[1] for parsed in pipes for _, _, toks, _, _ in parsed if len(toks) > 1 and toks[0] == "for"]
-    private = all(re.fullmatch(r"[a-z_][a-z0-9_]*", v) and v not in os.environ for v in loop_vars)
+    private = all(name in LOOP_NAMES for parsed in pipes for _, _, toks, _, _ in parsed if toks and toks[0] == "for"
+                  for name in (toks[1:toks.index("in")] if "in" in toks else toks[1:]) or ["("])
     def inert(parsed):
-        return private and len(parsed) == 1 and all(
-            toks and toks[0] not in SHELL_STATE and not assigns and not nested and
+        return private and all(
+            toks and harmless(toks) and not assigns and not nested and
             not bash_write_targets(toks, redirs) and INERT_TEXT.fullmatch(text.strip())
             for text, nested, toks, assigns, redirs in parsed)
     outer_reading, scan.reading = scan.reading, all(reads(p) or inert(p) for p in pipes)
@@ -2123,7 +2124,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         # write nothing: no filter (awk system(), sed e/w), no git, no reader that can run a program (rg --pre,
         # view -c), nothing fed through xargs.
         if any(toks and toks[0] in FIND_CMDS for _, _, toks, _, _ in parsed):
-            read_only_pipe = all(not toks or (reads_only(toks, text, assigns) if toks[0] in FIND_CMDS else
+            read_only_pipe = all(not toks or (reads_only(toks, exact and text, assigns) if toks[0] in FIND_CMDS else
                                               toks[0] in FIND_SINKS and not assigns and sorts_only(toks))
                                  for text, _, toks, assigns, _ in parsed)
         for n, (text, nested, toks, assigns, redirs) in enumerate(parsed):
@@ -2147,7 +2148,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             for body in nested:  # substitutions run too
                 packages_from_bash(body, scan, depth + 1, powershell)
             if toks or redirs:
-                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, text)
+                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, exact and text)
             if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
                 moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
                 new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
@@ -2213,17 +2214,22 @@ FIND_VALUE_OPTS = {"-type", "-xtype", "-name", "-iname", "-path", "-ipath", "-wh
                    "-inum", "-samefile", "-printf"}
 # What may follow a find in a pipe: programs that read stdin and print, and run nothing.
 FIND_SINKS = {"wc", "head", "tail", "grep", "egrep", "fgrep", "cut", "nl", "sort"}
-# Builtins that change what later commands are or see: they never count as inert.
-SHELL_STATE = CD_CMDS | {"set", "shopt", "export", "declare", "typeset", "local", "readonly", "source", ".", "eval",
-                         "exec", "builtin", "command", "trap", "alias", "unalias", "enable", "hash", "unset", "read",
-                         "readarray", "mapfile", "let", "getopts", "fc", "history", "compgen", "complete", "coproc",
-                         "function", "select", "ulimit", "umask", "printf"}
-# Plain words only: no expansion, quote, glob, brace, parenthesis, pipe or redirect (but 2>&1 and 2>/dev/null).
-INERT_TEXT = re.compile(r"[\w./:=,%+@-]+(?:\s+(?:[\w./:=,%+@-]+|[12]?>&[12]|[12]?>/dev/null))*")
-# A word as written: single-quoted, double-quoted or bare (a word mixing them is not read).
+# Loop variable names that are no shell's special variable: a loop over any other name is judged as on main.
+LOOP_NAMES = {"f", "file", "d", "dir", "doc", "entry", "item", "name", "x", "fn", "filename"}
+# Plain words only: no expansion, quote, glob, brace, parenthesis, pipe or redirect.
+INERT_TEXT = re.compile(r"[\w./:,%@-]+(?:\s+[\w./:,%@-]+)*")
+
+
+def harmless(toks):
+    """A command on the fixed list that may share a line with a loop over the policy: a version check, or
+    git ls-files / git status with nothing else."""
+    return len(toks) == 2 and toks[1] in ("--version", "-V", "version") or toks in (["git", "ls-files"],
+                                                                                     ["git", "status"])
+
+
 # What the shell may expand in a bare word: a variable, a command, a glob, a brace or an escape.
 FIND_EXPANDS = re.compile(r"[$`*?\[\]{}\\'\"~]")
-RAW_WORD = re.compile(r"'[^']*'|\"[^\"]*\"|[^\s'\"]+|\S+")
+RAW_WORD = re.compile(r"(?:'[^']*'|\"[^\"]*\"|[^\s'\"])+|\S")
 
 
 def _find_words(text):
@@ -2231,9 +2237,7 @@ def _find_words(text):
     outside single quotes, a backquote, or a glob, brace or backslash outside quotes."""
     words, seen = [], False
     for raw in RAW_WORD.findall(text or ""):
-        if raw[0] == "'" and raw[-1] == "'" and len(raw) > 1:
-            word = raw[1:-1]
-        elif raw[0] == '"' and raw[-1] == '"' and len(raw) > 1 and not re.search(r"[$`\\]", raw):
+        if re.fullmatch(r"'[^']*'|\"[^\"$`\\]*\"", raw):  # one quoted piece: -o'k' is not -o
             word = raw[1:-1]
         elif raw in ("\\(", "\\)", "\\!"):
             word = raw[1]
@@ -2249,8 +2253,8 @@ def _find_words(text):
 
 
 def sorts_only(toks):
-    """A sort with no output file (-o, --output) and no compress program: the other sinks have neither."""
-    return toks[0] != "sort" or not any(re.match(r"-[^-]*o|--(o|c)", t) for t in toks[1:])
+    """A sort with no output file (-o), temporary directory (-T) or compress program: the other sinks have none."""
+    return toks[0] != "sort" or not any(re.match(r"-[^-]*[oT]|--(o|c|t)", t) for t in toks[1:])
 
 
 def reads_only(toks, text=None, assigns=()):
