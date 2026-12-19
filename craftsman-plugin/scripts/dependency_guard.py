@@ -2105,7 +2105,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                   for name in (toks[1:toks.index("in")] if "in" in toks else toks[1:]) or ["("])
     def inert(parsed):
         return private and all(
-            toks and harmless(toks, text) and not assigns and not nested and
+            toks and harmless(text) and not assigns and not nested and
             not bash_write_targets(toks, redirs)
             for text, nested, toks, assigns, redirs in parsed)
     outer_reading, scan.reading = scan.reading, all(reads(p) or inert(p) for p in pipes)
@@ -2218,17 +2218,15 @@ FIND_SINKS = {"wc", "head", "tail", "grep", "egrep", "fgrep", "cut", "nl", "sort
 LOOP_NAMES = {"f", "file", "d", "dir", "doc", "entry", "item", "name", "x", "fn", "filename"}
 
 
-# Programs whose version check may share a line with a loop over the policy: a toolchain looked up on PATH.
-# Never a shell, a builtin (`.`, `source`, `eval`, `cd`) or a task runner (make, just, rake).
-VERSION_PROGRAMS = {"python", "python3", "node", "npm", "pnpm", "yarn", "deno", "bun", "git", "go", "java", "swift",
-                    "dart", "flutter", "ruby", "rustc", "cargo", "uv", "pip", "pip3", "gh", "jq"}
+# The commands that may share a line with a loop over the policy, matched on their text as written: a prefix
+# word with options (`command time -o "$f"`), a path, a launcher that reads project config (yarn) or anything
+# else is not one of them.
+INERT_FORM = re.compile(r"(?:(?:do|then|else|\{)\s+)*(?:(?:python3|node|git) --version|python3 -V|git ls-files)")
 
 
-def harmless(toks, text):
-    """A command on the fixed list that may share a line with a loop over the policy: `<toolchain> --version`
-    or `-V`, or `git ls-files`, named without a path (a `./python3` is a local file, not the toolchain)."""
-    return "/" not in text and (len(toks) == 2 and toks[0] in VERSION_PROGRAMS and toks[1] in ("--version", "-V")
-                                or toks == ["git", "ls-files"])
+def harmless(text):
+    """A command on the fixed list, written exactly so: a version check of python3, node or git, or git ls-files."""
+    return bool(INERT_FORM.fullmatch(text.strip()))
 
 
 # What the shell may expand in a bare word: a variable, a command, a glob, a brace or an escape.
