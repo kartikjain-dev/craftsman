@@ -35,6 +35,7 @@ Python 3.11+ (tomllib), so older Pythons report .codex/config.toml as unreadable
 
 import bisect
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -73,7 +74,8 @@ DOWNLOAD_RUN = [
 ]
 FETCHERS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"}
 INTERP_WORD = re.compile(rf"{INTERP}|iex|invoke-expression|source|\.", re.I)
-WRAPPERS = {"sudo", "doas", "env", "nohup", "exec", "command", "nice", "time", "busybox", "stdbuf", "timeout"}
+WRAPPERS = {"sudo", "doas", "env", "nohup", "exec", "command", "nice", "time", "busybox", "stdbuf", "timeout", "xargs"}
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"}
 FETCH_OUT_OPTS = {"-o", "-O", "--output", "--output-document"}
 # Claude Code settings that run a command, and Codex's notify.
 COMMAND_SETTINGS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
@@ -259,16 +261,16 @@ def _argvs(command):
 
 
 def _runner(argv):
-    """(program, its arguments) once assignments and wrappers (sudo, env, nohup, busybox ...) are skipped."""
+    """(program, its arguments) once assignments, shell keywords and wrappers (sudo, env, busybox ...) are skipped."""
     i = 0
     while i < len(argv):
         name = os.path.basename(argv[i]).lower().rsplit(".exe", 1)[0]
-        if re.match(r"^[A-Za-z_]\w*=", argv[i]):
+        if name in KEYWORDS or re.match(r"^[A-Za-z_]\w*=", argv[i]):
             i += 1
         elif name in WRAPPERS:
             i += 1
             while i < len(argv) and argv[i].startswith("-"):
-                i += 2 if argv[i] in ("-u", "-g", "-n", "-k", "-s") else 1
+                i += 2 if argv[i] in ("-u", "-g", "-n", "-k", "-s", "-I") else 1
             if name == "timeout" and i < len(argv):
                 i += 1  # its duration
         else:
@@ -276,45 +278,69 @@ def _runner(argv):
     return "", []
 
 
-def _interprets(argv):
-    """The command is an interpreter reading its program from stdin or a file (not -c/-m/-e code)."""
-    prog, args = _runner(argv)
-    return bool(INTERP_WORD.fullmatch(prog)) and not (args and args[0] in ("-c", "-m", "-e"))
+def _code_arg(args):
+    """The string an interpreter runs as code (-c, -lc, -ec ...), or None."""
+    for j, a in enumerate(args):
+        if re.fullmatch(r"-[A-Za-z]*c", a) and j + 1 < len(args):
+            return args[j + 1]
+        if not a.startswith("-"):
+            return None
+    return None
 
 
-def _fetch_runs(text):
+def _tokens(text):
+    """Shell tokens, line by line; a line shlex can't read (a stray quote, an apostrophe in a comment)
+    falls back to splitting on spaces, so one bad line never turns the check off for the others."""
+    out = []
+    for line in text.replace("\\\r\n", " ").replace("\\\n", " ").replace("\r", "").split("\n"):
+        try:
+            lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+            lex.whitespace_split, lex.commenters = True, ""
+            out += list(lex)
+        except ValueError:
+            out += re.findall(r"[;&|()<>]+|[^\s;&|()<>]+", line)
+        out.append(";")
+    return out
+
+
+def _fetch_runs(text, fetched=None, depth=0):
     """A download piped into an interpreter, or saved to a file that a later command runs. Read from the
-    shell's own tokens, so a quoted & ; or | doesn't end a command, in one pass over them."""
-    try:
-        lex = shlex.shlex(text.replace("\r", "").replace("\n", " ; "), posix=True, punctuation_chars=True)
-        lex.whitespace_split, lex.commenters = True, ""
-        tokens = list(lex)
-    except ValueError:
-        return False
-    fetched, argv, outs, redirect, piped_fetch = set(), [], [], None, False
-    for t in tokens + [";"]:
+    shell's own tokens, so a quoted & ; or | doesn't end a command, in one pass over them; code given
+    to -c is read the same way, sharing what was downloaded."""
+    fetched = set() if fetched is None else fetched
+    argv, outs, redirect, piped_fetch = [], [], None, False
+    for t in _tokens(text):
         if t and set(t) <= set(";&|()<>"):
             if "|" not in t and ("<" in t or ">" in t):
                 redirect = ">" if ">" in t else "<"
                 continue
             prog, args = _runner(argv)
-            if fetched and (prog in fetched or _interprets(argv) and args and
-                            os.path.basename(args[0]).lower() in fetched):
+            interp = bool(INTERP_WORD.fullmatch(prog))
+            code = _code_arg(args) if interp else None
+            if code is not None and depth < 4 and _fetch_runs(code, fetched, depth + 1):
                 return True
-            if piped_fetch and _interprets(argv):
+            lead = list(itertools.takewhile(lambda a: a.startswith("-"), args))
+            shell = bool(re.fullmatch(r"(?:ba|z|da|k|fi)?sh", prog))
+            runs_code = any(re.fullmatch(r"-[A-Za-z]*c" if shell else r"-[A-Za-z]*[cemp]", o) for o in lead)
+            script = args[len(lead)] if interp and not runs_code and len(args) > len(lead) else ""
+            if fetched and (prog in fetched or os.path.basename(script).lower() in fetched):
+                return True
+            if piped_fetch and interp and not (args and args[0] in ("-c", "-m", "-e")):
                 return True
             if prog in FETCHERS:
                 piped_fetch = True
                 for j, arg in enumerate(args):
                     opt, eq, val = arg.partition("=")
-                    if opt in FETCH_OUT_OPTS or not eq and re.fullmatch(r"-[A-Za-z]*[oO]", arg):
+                    if opt in FETCH_OUT_OPTS or opt.lower() == "-outfile" or \
+                            not eq and re.fullmatch(r"-[A-Za-z]*[oO]", arg):
                         v = val if eq else (args[j + 1] if j + 1 < len(args) else "")
                         if v and not v.startswith("-"):
                             fetched.add(os.path.basename(v.split("?")[0]).lower())
-                fetched |= {os.path.basename(o).lower() for o in outs}
+                fetched |= {os.path.basename(o).lower() for o in outs if o not in ("/dev/null", "-") and
+                            not o.isdigit()}
             if not ("|" in t and t != "||"):
                 piped_fetch = False  # a new statement: a pipe into an interpreter has to follow the fetch
-            fetched -= {"", "-", "/dev/null"}
+            fetched.discard("")
             argv, outs, redirect = [], [], None
         elif redirect:
             if redirect == ">":
@@ -423,6 +449,9 @@ def _command_marks(text, argv=None):
         text = text[:MAX_COMMAND]
     if any(p.search(text) for p in DOWNLOAD_RUN) or _fetch_runs(text):
         marks.add("downloads-and-runs")
+    if argv and any(len(a) > MAX_COMMAND for a in argv):
+        marks.add("too-long")
+        argv = [a[:MAX_COMMAND] for a in argv]
     if argv:
         argvs = [argv] + [a for s in argv if " " in s for a in _argvs(s)]
     else:

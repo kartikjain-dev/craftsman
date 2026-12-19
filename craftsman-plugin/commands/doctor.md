@@ -128,8 +128,9 @@ that run a command (`statusLine`, `apiKeyHelper`, `awsAuthRefresh`, `awsCredenti
 `otelHeadersHelper`, Codex `notify`), and enabled plugins and marketplaces. It marks a command that
 downloads and runs code (`downloads-and-runs`), a package or image without an exact version
 (`unpinned`), a permission that skips approval (`skips-approval`), and a command over 4096
-characters, of which only the start was checked (`too-long`). It is not a score. Run it from the project directory (`-I` keeps Python from loading anything the
-repository's settings put on its path):
+characters, of which only the start was checked (`too-long`). It is not a score. Run it from the
+project directory (`-I` keeps Python from loading anything the repository's settings put on its
+path):
 
 ```
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo_inventory.py" scan .
