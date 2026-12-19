@@ -1,7 +1,9 @@
 # Integration-first report (L2) — template
 
 Copy this structure. Keep every section, write "none" rather than dropping one. Tag facts
-`VERIFIED` / `VENDOR-CLAIM` / `ASSUMED`; give every link its access date.
+`VERIFIED` / `VENDOR-CLAIM` / `ASSUMED`; give every link its access date. A candidate under a
+prohibited licence (SKILL.md: NONE, SSPL-1.0, BUSL-1.1, Commons-Clause, plus the policy's list)
+goes on the *Excluded* line only: no candidate row, matrix row or decision option.
 
 ```markdown
 # L2 discovery: <need, a few words>
@@ -26,7 +28,6 @@ tools. Say plainly whether reuse alone covers the need.>
 
 Fewer than 3 credible external candidates? Say why: <reason>.
 Excluded: <name — reason (licence, archived, off-topic, denied source …)>
-
 ## 4. Comparison matrix
 | Option | Coverage | Gaps | Effort (S/M/L) | Ops burden | Maturity | Security | Licence | Data export | Lock-in | Cost EUR | Resources | Migration / rollback |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
