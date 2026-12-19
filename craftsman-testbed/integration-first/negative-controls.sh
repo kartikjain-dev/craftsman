@@ -347,7 +347,7 @@ py_mutant "a runner judged by every folder it might be in (17th, H3 and H4)" "TA
 py_mutant "a cd outlives its subshell for a runner (17th)" "TARGET-RUNNER" '"closed, group = True, group[:-1]"' '"closed = True"'
 py_mutant "a runner after a cd taken to be in the project (17th)" "TARGET-RUNNER" '"            row.append(start if course == [None] else course)"' '"            row.append(start)"'
 py_mutant "a name only a variable holds taken for a hook (17th, H1)" "HEREDOC-RUN" '"any(a_hook(s) for s in stored if any(s))"' '"any(map(a_hook, stored))"'
-py_mutant "a hooks folder written with a trailing dot ignored (17th, H2)" "HEREDOC-RUN" '"|\\.husky)(?:[\\\\/]+\\.?)*$\")"' '"|\\.husky)[\\\\/]*$\")"'
+py_mutant "a hooks folder written with a trailing dot ignored (17th, H2)" "HEREDOC-RUN" '")[. ]*(?:[\\\\/]+\\.?)*$\", re.I)"' '")[. ]*[\\\\/]*$\", re.I)"'
 
 # Follow-up to the final review of 80515ae (MEDIUM 1-3).
 py_mutant "a cd in one part of a longer pipeline ignored (M1)" "TARGET-RUNNER" '"if moves and (len(parsed) == 1 or len(g) > len(group)):"' '"if moves and len(parsed) == 1:"'
