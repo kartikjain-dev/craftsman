@@ -14,12 +14,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   servers, permission rules and modes, command-running settings (`statusLine`, `apiKeyHelper` and
   the other helpers, Codex `notify`) and enabled plugins and marketplaces a repository's Claude Code
   and Codex files bring, with file and line, and marks commands that download and run code (read
-  from the shell's tokens and, for a saved file run later, from the raw text too, in linear time), packages or images without an exact version, permissions
-  that skip approval, and commands over 4096 characters, of which only the start is checked.
-  `accept` saves the list outside the repository;
-  later scans show only what was added, removed or changed. Unreadable files are reported, never
-  clean. Read-only apart from `accept`, and a second look, not a security boundary: it can miss
-  hidden commands.
+  from the shell's tokens, and for a file saved and run later also from the raw text, without
+  re-scanning it per download), packages or images without an exact version, permissions that
+  skip approval, and commands over 4096 characters, of which only the start is checked. `accept`
+  saves the list outside the repository; later scans show only what was added, removed or
+  changed. Unreadable files are reported, never clean. Read-only apart from `accept`, and a second
+  look, not a security boundary: it can miss hidden commands.
 - `/craftsman:autopilot <goal>` and the `autopilot-rules` skill: carry one goal through the
   `/craftsman:orchestrate` pipeline under a single approved run brief (goal, scope, pieces, stop
   conditions), with one question before starting and none after it. Merge, deploy and database
