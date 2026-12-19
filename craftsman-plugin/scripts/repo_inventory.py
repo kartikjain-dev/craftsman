@@ -6,8 +6,8 @@
 
 Reads .claude/settings.json, .claude/settings.local.json, .mcp.json,
 .codex/config.toml and .codex/hooks.json under DIR (default: the current
-directory) and lists each hook, MCP server, permission rule and permission mode
-with its file and line. It marks three things:
+directory) and lists each hook, MCP server, permission rule and mode,
+command-running setting and enabled plugin with its file and line. It marks:
 
   downloads-and-runs  a command that fetches code and runs it (curl ... | sh)
   unpinned            a package or image without an exact version (npx, uvx,
@@ -15,6 +15,8 @@ with its file and line. It marks three things:
   skips-approval      a permission that skips approval (bypassPermissions,
                       dontAsk, "Bash(*)", "*", sandbox disabled, Codex
                       approval_policy "never", --dangerously-skip-permissions)
+  too-long            a command over 4096 characters (or a server with over 256
+                      arguments): only its start was checked
 
 The accepted list lives outside the repository, in $CRAFTSMAN_INVENTORY_DIR
 (default ~/.claude/craftsman-memory/repo-inventory), as <sha256 of the
@@ -77,6 +79,12 @@ INTERP_WORD = re.compile(rf"{INTERP}|iex|invoke-expression|source|\.", re.I)
 WRAPPERS = {"sudo", "doas", "env", "nohup", "exec", "command", "nice", "time", "busybox", "stdbuf", "timeout", "xargs"}
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"}
 FETCH_OUT_OPTS = {"-o", "-O", "--output", "--output-document"}
+# The original saved-then-run check, kept on the raw text so a form the token scan can't follow (eval "...",
+# ssh host '...', bash -o pipefail -c "...") is still caught. Its re-scan was quadratic; _saved_then_run is
+# the same rule in one pass over the words.
+FETCH_TO_FILE = re.compile(rf"\b{FETCH}.*?\s(?:-o|-O|--output|--output-document|-OutFile)[\s=]+(\S+)", re.I)
+RAW_WORD = re.compile(r"&&|\|\||[;\n]|[^\s;&|()<>'\"`]+")
+MAX_ARGS = 256  # server arguments read one by one for marks; more are cut and marked too-long
 # Claude Code settings that run a command, and Codex's notify.
 COMMAND_SETTINGS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
 EXACT = re.compile(r"v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
@@ -99,7 +107,7 @@ DOCKER_VALUE_OPTS = {"-e", "--env", "-v", "--volume", "-p", "--publish", "--name
 
 # --- reading -----------------------------------------------------------------
 
-MAX_BYTES = 2 * 1024 * 1024  # a settings file this big is not a settings file; it is also what the regexes below must scan
+MAX_BYTES = 2 * 1024 * 1024  # a settings file this big is not a settings file
 
 
 MAX_LIST_BYTES = 64 * MAX_BYTES  # the accepted list is indented text about as big as the repo files it came from, and then some
@@ -282,9 +290,7 @@ def _code_arg(args):
     """The string an interpreter runs as code (-c, -lc, -ec ...), or None."""
     for j, a in enumerate(args):
         if re.fullmatch(r"-[A-Za-z]*c", a) and j + 1 < len(args):
-            return args[j + 1]
-        if not a.startswith("-"):
-            return None
+            return args[j + 1]  # also after an option's value (bash -o pipefail -c "...")
     return None
 
 
@@ -301,6 +307,44 @@ def _tokens(text):
             out += re.findall(r"[;&|()<>]+|[^\s;&|()<>]+", line)
         out.append(";")
     return out
+
+
+def _base(path):
+    return re.split(r"[\\/]", path)[-1].lower()
+
+
+def _saved_then_run(text):
+    """A file a fetcher saved (-o/-O/--output/-OutFile), later run as the first word of a statement, or as the
+    script of an interpreter there. Quotes are not words, so this also reads inside eval "...", ssh '...' and
+    -c strings. Linear: one pass to collect the files, one pass over the words."""
+    saved = []
+    for m in FETCH_TO_FILE.finditer(text):
+        target = m.group(1).strip("\"'").rstrip(";&|)")
+        if target and target not in ("/dev/null", "-") and not target.startswith("-"):
+            saved.append((m.end(), _base(target)))
+    if not saved:
+        return False
+    active, k, start, interp, shell = set(), 0, True, False, False
+    for w in RAW_WORD.finditer(text):
+        while k < len(saved) and saved[k][0] <= w.start():
+            active.add(saved[k][1])
+            k += 1
+        word = w.group()
+        if word in ("&&", "||", ";", "\n"):
+            start, interp = True, False
+        elif start or interp:
+            if start and word.lower() in ("sudo", "doas"):
+                continue
+            if interp and word.startswith("-"):
+                if re.fullmatch(r"-[A-Za-z]*c", word) if shell else re.match(r"-[A-Za-z]*[cemp]", word):
+                    interp = False  # code, not a script, follows (python3 -m, node -e, sh -c "...")
+                continue
+            if _base(word) in active:
+                return True
+            interp = start and bool(INTERP_WORD.fullmatch(_base(word)))
+            shell = bool(re.fullmatch(r"(?:ba|z|da|k|fi)?sh", _base(word)))
+            start = False
+    return False
 
 
 def _fetch_runs(text, fetched=None, depth=0):
@@ -321,9 +365,12 @@ def _fetch_runs(text, fetched=None, depth=0):
                 return True
             lead = list(itertools.takewhile(lambda a: a.startswith("-"), args))
             shell = bool(re.fullmatch(r"(?:ba|z|da|k|fi)?sh", prog))
-            runs_code = any(re.fullmatch(r"-[A-Za-z]*c" if shell else r"-[A-Za-z]*[cemp]", o) for o in lead)
+            runs_code = any(re.fullmatch(r"-[A-Za-z]*c", o) if shell else re.match(r"-[A-Za-z]*[cemp]", o)
+                            for o in lead)
             script = args[len(lead)] if interp and not runs_code and len(args) > len(lead) else ""
-            if fetched and (prog in fetched or os.path.basename(script).lower() in fetched):
+            raw = _base(next((a for a in argv if not re.match(r"^[A-Za-z_]\w*=", a) and a.lower() not in KEYWORDS),
+                             ""))
+            if fetched and (prog in fetched or raw in fetched or _base(script) in fetched):
                 return True
             if piped_fetch and interp and not (args and args[0] in ("-c", "-m", "-e")):
                 return True
@@ -334,9 +381,9 @@ def _fetch_runs(text, fetched=None, depth=0):
                     if opt in FETCH_OUT_OPTS or opt.lower() == "-outfile" or \
                             not eq and re.fullmatch(r"-[A-Za-z]*[oO]", arg):
                         v = val if eq else (args[j + 1] if j + 1 < len(args) else "")
-                        if v and not v.startswith("-"):
-                            fetched.add(os.path.basename(v.split("?")[0]).lower())
-                fetched |= {os.path.basename(o).lower() for o in outs if o not in ("/dev/null", "-") and
+                        if v and not v.startswith("-") and v != "/dev/null":
+                            fetched.add(_base(v.split("?")[0]))
+                fetched |= {_base(o) for o in outs if o not in ("/dev/null", "-") and
                             not o.isdigit()}
             if not ("|" in t and t != "||"):
                 piped_fetch = False  # a new statement: a pipe into an interpreter has to follow the fetch
@@ -447,11 +494,11 @@ def _command_marks(text, argv=None):
     if len(text) > MAX_COMMAND:
         marks.add("too-long")
         text = text[:MAX_COMMAND]
-    if any(p.search(text) for p in DOWNLOAD_RUN) or _fetch_runs(text):
+    if any(p.search(text) for p in DOWNLOAD_RUN) or _fetch_runs(text) or _saved_then_run(text):
         marks.add("downloads-and-runs")
-    if argv and any(len(a) > MAX_COMMAND for a in argv):
+    if argv and (len(argv) > MAX_ARGS or any(len(a) > MAX_COMMAND for a in argv)):
         marks.add("too-long")
-        argv = [a[:MAX_COMMAND] for a in argv]
+        argv = [a[:MAX_COMMAND] for a in argv[:MAX_ARGS]]
     if argv:
         argvs = [argv] + [a for s in argv if " " in s for a in _argvs(s)]
     else:
