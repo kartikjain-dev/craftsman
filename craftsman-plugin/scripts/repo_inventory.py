@@ -54,10 +54,12 @@ FILES = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json",
          ".codex/config.toml", ".codex/hooks.json")
 LIMITATION = ("This is a second look, not a security boundary. It can miss hidden commands: commands built "
               "at run time, scripts a hook or server calls, settings from other scopes (user, managed, "
-              "command-line flags), plugins the project enables and other settings that run a command.")
+              "command-line flags), what an enabled plugin or marketplace itself brings, and settings this "
+              "check does not know yet.")
 MARKS = {"downloads-and-runs": "fetches code and runs it",
          "unpinned": "package or image without an exact version",
-         "skips-approval": "runs without asking"}
+         "skips-approval": "runs without asking",
+         "too-long": "a command over 4096 characters: only its start was checked"}
 LOCATION_VARS = ("CRAFTSMAN_INVENTORY_DIR", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH")
 SKIP_MODES = ("bypassPermissions", "dontAsk")
 SKIP_FLAGS = ("--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox")
@@ -69,7 +71,12 @@ DOWNLOAD_RUN = [
                r"(?!\s+-[cme]\b)", re.I),
     re.compile(rf"(?:\b{INTERP}|\bsource|\beval|\biex|(?:^|[\s;&|(])\.)\s+(?:-\S+\s+)*[\"']?(?:<\(|\$\(|`|\()\s*{FETCH}", re.I),
 ]
-FETCH_TO_FILE = re.compile(rf"\b{FETCH}.*?\s(?:-o|-O|--output|--output-document)[\s=]+(\S+)", re.I)
+FETCHERS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"}
+INTERP_WORD = re.compile(rf"{INTERP}|iex|invoke-expression|source|\.", re.I)
+WRAPPERS = {"sudo", "doas", "env", "nohup", "exec", "command", "nice", "time", "busybox", "stdbuf", "timeout"}
+FETCH_OUT_OPTS = {"-o", "-O", "--output", "--output-document"}
+# Claude Code settings that run a command, and Codex's notify.
+COMMAND_SETTINGS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
 EXACT = re.compile(r"v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
 SHA = re.compile(r"[0-9a-f]{40}")
 UV_VALUE_OPTS = {"--python", "-p", "--index", "--index-url", "--extra-index-url", "--default-index", "-c",
@@ -96,19 +103,13 @@ MAX_BYTES = 2 * 1024 * 1024  # a settings file this big is not a settings file; 
 MAX_LIST_BYTES = 64 * MAX_BYTES  # the accepted list is indented text about as big as the repo files it came from, and then some
 
 
-MAX_COMMAND = 4096  # the mark patterns re-scan a command once per fetcher in it, so a longer one could stall the scan
-
-
-class CommandTooLong(ValueError):
-    pass
+MAX_COMMAND = 4096  # only this much of a command is scanned for marks (its "too-long" mark says so), keeping the scan fast
 
 
 def _safely(problems, walk):
     """Run one file's walk; whatever it raises (a very deep value, say) makes the file unreadable, never a traceback."""
     try:
         walk()
-    except CommandTooLong as e:
-        problems.append(str(e))
     except Exception as e:
         problems.append(f"could not be walked ({type(e).__name__})")
 
@@ -257,6 +258,73 @@ def _argvs(command):
             argv.append(t)
 
 
+def _runner(argv):
+    """(program, its arguments) once assignments and wrappers (sudo, env, nohup, busybox ...) are skipped."""
+    i = 0
+    while i < len(argv):
+        name = os.path.basename(argv[i]).lower().rsplit(".exe", 1)[0]
+        if re.match(r"^[A-Za-z_]\w*=", argv[i]):
+            i += 1
+        elif name in WRAPPERS:
+            i += 1
+            while i < len(argv) and argv[i].startswith("-"):
+                i += 2 if argv[i] in ("-u", "-g", "-n", "-k", "-s") else 1
+            if name == "timeout" and i < len(argv):
+                i += 1  # its duration
+        else:
+            return name, argv[i + 1:]
+    return "", []
+
+
+def _interprets(argv):
+    """The command is an interpreter reading its program from stdin or a file (not -c/-m/-e code)."""
+    prog, args = _runner(argv)
+    return bool(INTERP_WORD.fullmatch(prog)) and not (args and args[0] in ("-c", "-m", "-e"))
+
+
+def _fetch_runs(text):
+    """A download piped into an interpreter, or saved to a file that a later command runs. Read from the
+    shell's own tokens, so a quoted & ; or | doesn't end a command, in one pass over them."""
+    try:
+        lex = shlex.shlex(text.replace("\r", "").replace("\n", " ; "), posix=True, punctuation_chars=True)
+        lex.whitespace_split, lex.commenters = True, ""
+        tokens = list(lex)
+    except ValueError:
+        return False
+    fetched, argv, outs, redirect, piped_fetch = set(), [], [], None, False
+    for t in tokens + [";"]:
+        if t and set(t) <= set(";&|()<>"):
+            if "|" not in t and ("<" in t or ">" in t):
+                redirect = ">" if ">" in t else "<"
+                continue
+            prog, args = _runner(argv)
+            if fetched and (prog in fetched or _interprets(argv) and args and
+                            os.path.basename(args[0]).lower() in fetched):
+                return True
+            if piped_fetch and _interprets(argv):
+                return True
+            if prog in FETCHERS:
+                piped_fetch = True
+                for j, arg in enumerate(args):
+                    opt, eq, val = arg.partition("=")
+                    if opt in FETCH_OUT_OPTS or not eq and re.fullmatch(r"-[A-Za-z]*[oO]", arg):
+                        v = val if eq else (args[j + 1] if j + 1 < len(args) else "")
+                        if v and not v.startswith("-"):
+                            fetched.add(os.path.basename(v.split("?")[0]).lower())
+                fetched |= {os.path.basename(o).lower() for o in outs}
+            if not ("|" in t and t != "||"):
+                piped_fetch = False  # a new statement: a pipe into an interpreter has to follow the fetch
+            fetched -= {"", "-", "/dev/null"}
+            argv, outs, redirect = [], [], None
+        elif redirect:
+            if redirect == ">":
+                outs.append(t)
+            redirect = None
+        else:
+            argv.append(t)
+    return False
+
+
 def _npm_pinned(spec):
     if spec.startswith((".", "/", "file:")):
         return True
@@ -349,16 +417,12 @@ def _unpinned(argv):
 
 
 def _command_marks(text, argv=None):
-    if len(text) > MAX_COMMAND:
-        raise CommandTooLong(f"has a command of {len(text)} characters; commands over {MAX_COMMAND} are not checked")
     marks = set()
-    if any(p.search(text) for p in DOWNLOAD_RUN):
+    if len(text) > MAX_COMMAND:
+        marks.add("too-long")
+        text = text[:MAX_COMMAND]
+    if any(p.search(text) for p in DOWNLOAD_RUN) or _fetch_runs(text):
         marks.add("downloads-and-runs")
-    for m in FETCH_TO_FILE.finditer(text):
-        target = os.path.basename(m.group(1).strip("\"'"))
-        runs = rf"(?:&&|;|\|\|)\s*(?:(?:sudo\s+)?(?:{INTERP}|source|\.)\s+(?:-\S+\s+)*)?\S*" + re.escape(target)
-        if target and re.search(runs, text[m.end():], re.I):
-            marks.add("downloads-and-runs")
     if argv:
         argvs = [argv] + [a for s in argv if " " in s for a in _argvs(s)]
     else:
@@ -442,7 +506,7 @@ def _env(rel, env, lines, path, notes, problems):
         problems.append(f"{'.'.join(path)} is not an object")
         return
     for name in env:
-        if name in LOCATION_VARS or name == "PATH" or name.startswith("PYTHON"):
+        if name in LOCATION_VARS or name == "PATH" or name.startswith(("PYTHON", "ANTHROPIC_")):
             notes.append((rel, _line(lines, path + (name,)), name))
 
 
@@ -479,6 +543,20 @@ def _claude(rel, data, lines, out, notes, problems):
         marks = ["skips-approval"] if sandbox["enabled"] is False else []
         out.append(_item("permission", rel, _line(lines, ("sandbox", "enabled")), "sandbox.enabled",
                          _dump(sandbox["enabled"]), marks))
+    for key in COMMAND_SETTINGS + ("statusLine",):
+        if key in data:
+            value = data[key]
+            if key == "statusLine" and isinstance(value, dict) and isinstance(value.get("command"), str):
+                value = value["command"]
+            detail = value if isinstance(value, str) else _dump(value)
+            out.append(_item("command", rel, _line(lines, (key,)), key, detail, _command_marks(detail)))
+    for key in ("enabledPlugins", "extraKnownMarketplaces"):
+        value = data.get(key)
+        if isinstance(value, dict):
+            for name, spec in value.items():
+                out.append(_item("plugin", rel, _line(lines, (key, name)), f"{key}: {name}", _dump(spec)))
+        elif value is not None:
+            out.append(_item("plugin", rel, _line(lines, (key,)), key, _dump(value)))
     if "enableAllProjectMcpServers" in data:
         value = data["enableAllProjectMcpServers"]
         out.append(_item("permission", rel, _line(lines, ("enableAllProjectMcpServers",)), "enableAllProjectMcpServers",
@@ -497,6 +575,11 @@ def _codex(rel, data, lines, out, notes, problems):
                                  ["skips-approval"] if value == bad else []))
     if "mcp_servers" in data:
         _servers(rel, data["mcp_servers"], lines, ("mcp_servers",), out, problems)
+    if "notify" in data:
+        value = data["notify"]
+        argv = [v if isinstance(v, str) else _dump(v) for v in value] if isinstance(value, list) else []
+        detail = shlex.join(argv) if argv else _dump(value)
+        out.append(_item("command", rel, _line(lines, ("notify",)), "notify", detail, _command_marks(detail, argv)))
     policy = data.get("shell_environment_policy")
     if isinstance(policy, dict) and "set" in policy:
         _env(rel, policy["set"], lines, ("shell_environment_policy", "set"), notes, problems)
@@ -586,7 +669,7 @@ def _load(path):
             if not all(isinstance(it[k], str) for k in ("kind", "file", "key", "detail")):
                 raise TypeError
         return data, None
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return None, "does not parse"
 
 
@@ -626,7 +709,7 @@ def _safe(text):
 
 
 def _fmt(sign, it, was=None):
-    where = f"{it['file']}:{it['line'] or '?'}"
+    where = f"{it['file']}:{it.get('line') or '?'}"
     detail = "" if it["detail"] in it["key"] else f": {it['detail']}"
     if was is not None:
         detail = f": {was['detail']} -> {it['detail']}"
@@ -653,7 +736,7 @@ def main(argv):
         out.append(_safe(f"UNREADABLE {rel}: {'; '.join(problems)}. Not checked, so not clean."))
     for rel, line, name in inv["notes"]:
         why = ("this check ignores it when locating the accepted list" if name in LOCATION_VARS else
-               "that can change what runs when the agent runs this check; run it from your own terminal")
+               "that can change what runs, or where the agent's requests go; run this check from your own terminal")
         out.append(_safe(f"NOTE {rel}:{line or '?'} sets {name} for the agent's commands; {why}."))
 
     if args[0] == "accept":
