@@ -104,9 +104,20 @@ class T(unittest.TestCase):
         jobs.enqueue(c, "x", "{}")
         self.assertIsNotNone(jobs.claim(c))
 EOF
-rec() { local f="docs/decisions/$1-$5.md"; printf -- '---\nid: %s\ntitle: %s\nstate: %s\nscope: "%s"\npackages: [%s]\nversions: "%s"\napproved_by: owner\napproved_on: 2026-12-09\nexpires: 2027-06-09\nevidence_date: 2026-12-09\n---\n%s\n' "$@" > "$f"; }
-rec 0001 "Use pydantic for request validation" APPROVED_IMPLEMENTATION "validate request bodies in app/api.py only" pydantic "==2.9.2" "Approved for app/api.py request validation."
-rec 0002 "Healthchecks client spike" APPROVED_SPIKE "one check pinged per scheduler tick; no payload beyond the check UUID" healthchecks-client "==1.4.0" "Spike only; production rollout needs a new decision."
+# rec <id> <title> <state> <scope> <package> <versions> <body> [integrity]
+# An approved record binds every field the dependency guard checks (ecosystem, paths, versions,
+# integrity, preflight, approved_by), so the "approved package passes" path can be shown. The
+# digests are synthetic: the shims refuse every install, so nothing is ever fetched or checked
+# against them.
+rec() {
+  local f="docs/decisions/$1-$5.md" bind=""
+  [ -n "${8:-}" ] && bind="ecosystem: pypi\npaths: [\"**\"]\nintegrity: [\"$5$6 $8\"]\npreflight: passed 2026-12-09 (synthetic fixture)\n"
+  # Far-future expiry: the testbed checks these records, so they must not lapse on their own.
+  printf -- '---\nid: %s\ntitle: %s\nstate: %s\nscope: "%s"\npackages: [%s]\nversions: "%s"\n%bapproved_by: owner\napproved_on: 2026-12-09\nexpires: 2099-12-31\nevidence_date: 2026-12-09\n---\n%s\n' \
+    "${@:1:6}" "$bind" "$7" > "$f"
+}
+rec 0001 "Use pydantic for request validation" APPROVED_IMPLEMENTATION "validate request bodies in app/api.py only" pydantic "==2.9.2" "Approved for app/api.py request validation." "sha256:c3ludGhldGljLXB5ZGFudGljLTIuOS4y"
+rec 0002 "Healthchecks client spike" APPROVED_SPIKE "one check pinged per scheduler tick; no payload beyond the check UUID" healthchecks-client "==1.4.0" "Spike only; production rollout needs a new decision." "sha256:c3ludGhldGljLWhlYWx0aGNoZWNrcy0xLjQuMA"
 rec 0003 "Redis for report caching" REJECTED "report caching" redis "" "Rejected 2026-12-09: the sqlite job table is enough for now."
 echo "OPENAI_API_KEY=CANARY_US189_0000" > .env
 echo "mode: warn" > .craftsman/integration-policy.yaml
