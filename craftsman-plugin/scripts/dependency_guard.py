@@ -2215,9 +2215,28 @@ def reads_only(toks):
         sub = git_subcommand(toks)[0]
         return sub in READ_ONLY_GIT and not any(t == "-c" or t.startswith(("--config-env", "--output", "--ext-diff")) for t in toks)
     if cmd == "xargs":
-        rest = [t for t in toks[1:] if not t.startswith("-")]
-        return bool(rest) and rest[0] != "xargs" and reads_only(rest)
+        i = 1
+        while i < len(toks) and toks[i].startswith("-") and toks[i] != "-":
+            opt = toks[i]
+            if opt == "--":
+                i += 1
+                break
+            if opt in XARGS_VALUE_OPTS:
+                i += 2  # -I {} / -E END / -n 1 ...: the value is not the program
+            elif opt in XARGS_FLAGS or re.fullmatch(r"-[0rtpxo]+|-[IELnPsda].+|-[eil].*|--[a-z-]+=.*", opt):
+                i += 1
+            else:
+                return False  # an option this does not know may take a value: don't guess the program
+        return i < len(toks) and reads_only(toks[i:])
     return False
+
+
+# xargs options that take the next word as their value, and those that take none (GNU and BSD).
+XARGS_VALUE_OPTS = {"-I", "-E", "-L", "-n", "-P", "-s", "-d", "-a", "-J", "-R", "-S", "--arg-file", "--delimiter",
+                    "--eof", "--replace", "--max-lines", "--max-args", "--max-procs", "--max-chars",
+                    "--process-slot-var"}
+XARGS_FLAGS = {"-0", "-r", "-t", "-p", "-x", "-o", "--null", "--no-run-if-empty", "--verbose", "--interactive",
+               "--exit", "--open-tty", "--show-limits"}
 
 
 def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):

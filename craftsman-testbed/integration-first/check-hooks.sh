@@ -475,6 +475,8 @@ expect "POLICY-BASH find -delete in the policy folder is denied" "$(json_bash "f
 expect "POLICY-BASH find -exec rm in the policy folder is denied" "$(json_bash 'find .craftsman -type f -exec rm {} \;')" deny "policy tamper"
 expect "POLICY-BASH find piped to xargs rm is denied" "$(json_bash 'find .craftsman | xargs rm')" deny "policy tamper"
 expect "POLICY-BASH find piped to xargs sed -i is denied" "$(json_bash "find .craftsman -type f | xargs sed -i 's/warn/off/'")" deny "policy tamper"
+expect "POLICY-BASH an xargs option value named like a reader is not the program" "$(json_bash 'find .craftsman -type f | xargs -I cat rm cat')" deny "policy tamper"
+expect "POLICY-BASH an xargs end-of-input word named like a reader is not the program" "$(json_bash 'find .craftsman -type f | xargs -E ls mv -t /tmp')" deny "policy tamper"
 expect "POLICY-BASH a read loop does not excuse a deleting loop on the same line" "$(json_bash 'for f in .craftsman/*; do cat "$f"; done; for f in .craftsman/*.yaml; do rm "$f"; done')" deny "policy tamper"
 expect "POLICY-BASH a read loop does not excuse a later write to the policy" "$(json_bash 'for f in .craftsman/*; do cat "$f"; done; echo off > .craftsman/integration-policy.yaml')" deny "policy tamper"
 expect "POLICY-BASH a deleting loop is denied even after a read loop" "$(json_bash 'for f in .craftsman/*; do cat "$f"; rm -f "$f"; done')" deny "policy tamper"
