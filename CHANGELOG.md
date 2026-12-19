@@ -93,6 +93,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - Docs: configuration layers and discovery, capability inventory, standalone example.
 
 ### Changed
+- The dependency guard no longer follows a glob folder when the call sets a variable to `.` or `..`
+  (`d=.; cd $d$d`), which it used to read one level too high. In a nested repository that let a package
+  runner be judged in the outer project. Five `NESTED-CLIMB` checks with a nested-repo fixture and two
+  negative controls cover it and the existing `..` refusal. `security.md` section 7(c) now says which
+  folder cases are followed, which are judged strictly and which are judged as this project.
 - Checks for the guard's one-process git reader (`BATCH-READ`): a name with a line break, a git that stalls
   or is gone, the Windows route, `GIT_DIR`, and the answers for a commit, a tree and a 300 KB blob. Twelve
   negative controls break one branch each.

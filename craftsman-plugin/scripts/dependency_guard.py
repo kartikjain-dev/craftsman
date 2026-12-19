@@ -800,11 +800,14 @@ def settle(found, unknown, keep=False):
 def glob_folder(base, word, said=""):
     """The folder a relative glob without `..` stays under (packages/* is under packages),
     or None when the word isn't one. A part that may match `..` (.*, .?, [.]) or a `..`
-    anywhere in the call (cd ..) may climb out of it."""
+    anywhere in the call (cd ..), or a variable set to `.` or `..` to build one (d=.; for d in .; cd $d$d),
+    may climb out of it."""
     m = re.search(r"[*?\[]", word)
     if not m or os.path.isabs(os.path.expanduser(word)) or re.search(r"(^|/)\.\.(/|$)", word) \
             or re.search(r"(^|/)[.\[]", word[word.rfind("/", 0, m.start()) + 1:]) or "$'" in said \
-            or re.search(r"(^|[\s/=])\.\.([\s/;&|)]|$)", re.sub(r"\\\n|[\\'\"]", "", said)):  # any quoting of ..
+            or re.search(r"(^|[\s/=])\.\.([\s/;&|)]|$)", re.sub(r"\\\n|[\\'\"]", "", said)) \
+            or re.search(r"(^|[\s;&|(])(\w+=|for\s+\w+\s+in\s+([^;&|\s]+[ \t]+){0,20})\.\.?(/\.\.?)*(?=[\s;&|)]|$)",
+                         re.sub(r"\\\n|[\\'\"]", "", said)):  # any quoting of ..; a variable set to . or .. (d=.; for d in .)
         return None
     return resolve_dir(base, word[:m.start()].rpartition("/")[0] or ".")
 

@@ -207,6 +207,11 @@ py_mutant "Windows reads through the persistent process (BATCH-READ)" "BATCH-REA
 py_mutant "the one-process reader returns the trailing newline too (BATCH-READ)" "BATCH-READ" '"return parts[0], parts[1], rest[:int(parts[2])]"' '"return parts[0], parts[1], rest"'
 py_mutant "the batch process gets the whole environment (BATCH-READ)" "BATCH-READ" '"stderr=subprocess.DEVNULL, bufsize=0, env=_git_env()"' '"stderr=subprocess.DEVNULL, bufsize=0"'
 py_mutant "_rev answers for a commit it could not read (BATCH-READ)" "BATCH-READ" '"    except Exception:\n        return None\n\n\ndef base_commit"' '"    except Exception:\n        return \"0\" * 40\n\n\ndef base_commit"'
+
+# A glob folder and a `..` after it (NESTED-CLIMB).
+py_mutant "a literal .. after a glob folder not read as a climb (NESTED-CLIMB)" "NESTED-CLIMB" '"or re.search(r\"(^|[\\s/=])\\.\\.([\\s/;&|)]|$)\", re.sub("' '"or False and re.search(r\"(^|[\\s/=])\\.\\.([\\s/;&|)]|$)\", re.sub("'
+py_mutant "a .. built from a variable after a glob folder not read as a climb (NESTED-CLIMB)" "NESTED-CLIMB" '"or re.search(r\"(^|[\\s;&|(])(\\w+=|for"' '"or False and re.search(r\"(^|[\\s;&|(])(\\w+=|for"'
+
 py_mutant "packages judged once per name (Codex 4)" "PER-CALL" \
   '"if (eco, name, spec, frozenset(flags), tuple(dirs)) in seen:"' '"if any(x[:2] == (eco, name) for x in seen):"'
 py_mutant "directory flags ignored (Codex 5)" "TARGET" '"    if named:\n        found = settle("' '"    if False:\n        found = settle("'
@@ -398,9 +403,8 @@ py_mutant "a hooks folder in another letter case not taken for one (US-189 follo
 py_mutant "a hooks folder with a trailing dot or space not taken for one (US-189 follow-up)" "HEREDOC-RUN" '"_)?)[. ]*(?:"' '"_)?)(?:"'
 py_mutant "husky's own _ folder not taken for a hooks folder (US-189 follow-up)" "HEREDOC-RUN" '"\\.husky(?:[\\\\/]+_)?)"' '"\\.husky)"'
 py_mutant "a ( group opened after a pipe taken to end the pipeline at its newline (US-189 follow-up)" "REMOTE-RUN" '"            group += (opened,)\n            i += 1\n            continue\n        if c == \")\":"' '"            group, piped = group + (opened,), False\n            i += 1\n            continue\n        if c == \")\":"'
-# No mutant for the climb refusal: without it, cd .. after a glob folder is judged one level too high, which
-# matters only when that level is another repository's (a nested repo whose parent has node_modules/.bin), and
-# review cases have no nested-repo fixture. The refusal stays; review-cases only show the verdict.
+# The climb refusal's negative controls are the NESTED-CLIMB mutants after the BATCH-READ ones: a nested
+# repository is where reading a `..` one level too high changes the verdict.
 # Mutants started in the background: wait, then print and count their results in order.
 wait
 for ((n = 1; n <= MUTANTS; n++)); do

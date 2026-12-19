@@ -52,7 +52,7 @@ json_bash() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","t
 json_edit() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":sys.argv[2],"new_string":sys.argv[3]},"cwd":sys.argv[4]}))' "$PROJ/$1" "$2" "$3" "$PROJ"; }
 json_write() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1],"content":sys.argv[2]},"cwd":sys.argv[3]}))' "$PROJ/$1" "$2" "$PROJ"; }
 ORIGIN="$PROJ.origin.git"; git init -q --bare "$ORIGIN" 2>/dev/null; git -C "$PROJ" remote add origin "$ORIGIN"
-trap 'rm -rf "$PROJ" "$ORIGIN" "$PROJ.batch"' EXIT
+trap 'rm -rf "$PROJ" "$ORIGIN" "$PROJ.batch" "$PROJ.nested"' EXIT
 # publish: commit and push to origin's main, so records are on the base branch.
 publish() { commit_all; git -C "$PROJ" push -q origin HEAD:refs/heads/main >/dev/null 2>&1; git -C "$PROJ" fetch -q origin >/dev/null 2>&1; git -C "$PROJ" remote set-head origin main >/dev/null 2>&1; }
 commit_all() { git -C "$PROJ" add -A >/dev/null 2>&1; git -C "$PROJ" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm fixture >/dev/null 2>&1; }
@@ -1105,6 +1105,25 @@ EOF
   done < "$BR/out"
   [ "$ended" = 1 ] || fail "BATCH-READ the checks did not finish (see below)$(printf '\n'; tail -3 "$BR/out")"
   rm -rf "$BR"
+fi
+
+# A folder reached through a glob, and a `..` after it. A runner is judged in the folder the
+# shell really ends up in, and a nested repository has node_modules of its own, so a `..`
+# the guard reads one level too high lands in a project that has a binary the real one lacks.
+if wanted NESTED-CLIMB; then
+  NC="$PROJ.nested"; mkdir -p "$NC/node_modules/.bin" "$NC/nested/x" "$NC/nested/y"
+  git -C "$NC" init -q 2>/dev/null; git -C "$NC/nested" init -q 2>/dev/null
+  printf '#!/bin/sh\necho local\n' > "$NC/node_modules/.bin/tool"; chmod +x "$NC/node_modules/.bin/tool"
+  echo '{"name":"outer","version":"1.0.0"}' > "$NC/package.json"; echo '{"name":"inner","version":"1.0.0"}' > "$NC/nested/package.json"
+  json_nc() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "$NC"; }
+  expect_silent "NESTED-CLIMB control: a binary in the project's node_modules/.bin is local" "$(json_nc 'npx tool')"
+  expect "NESTED-CLIMB control: the nested repository has no such binary" "$(json_nc 'cd nested && npx tool')" deny "implicit package runner"
+  expect "NESTED-CLIMB a glob folder inside the nested repository" "$(json_nc 'p=nested; cd $p/x*; npx tool')" deny "implicit package runner"
+  expect "NESTED-CLIMB cd .. after a glob folder is not judged in the outer project" "$(json_nc 'p=nested; cd $p/x*; cd ..; npx tool')" deny "implicit package runner"
+  expect "NESTED-CLIMB a .. built from a variable after a glob folder (d=.; cd \$d\$d)" "$(json_nc 'p=nested; cd $p/x*; d=.; cd $d$d; npx tool')" deny "implicit package runner"
+  expect "NESTED-CLIMB a .. built by a for loop after a glob folder" "$(json_nc 'p=nested; cd $p/x*; for d in .; do cd $d$d; done; npx tool')" deny "implicit package runner"
+  expect "NESTED-CLIMB a quoted variable value after a glob folder" "$(json_nc "p=nested; cd \$p/x*; d=''.; cd \$d\$d; npx tool")" deny "implicit package runner"
+  rm -rf "$NC"
 fi
 
 # Finding 4: every invocation is judged, whatever came before it.

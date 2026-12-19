@@ -217,7 +217,13 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   output, `${d%/*}`) leaves the place unknown, and so does an absolute folder with an unknown tail
   (`/tmp/$1`). Also judged as this project: `cd "$(mktemp -d)"`, `cd "$d/$1"`, `eval cd`, `pushd`/`popd`
   and `cd -` back to an earlier folder, and a `CDPATH` or `npm_config_prefix` exported earlier in the
-  call. Control: the sandbox.
+  call. A relative glob folder (`cd $p/x*`) is followed only while the call has no `..`, `$'…'`, variable
+  set to `.` or `..` (`d=.`, `for d in .`) or value spelled with quotes (`d=''.`); with any of them the
+  folder counts as unknown. When the folder the call started from is known, that is judged strictly, which
+  fails safe; when it is not known either, the call is judged as this project. A plain glob after a folder
+  (`cd $p; cd x*; cd ..`) is a place the text doesn't settle, whether or not `$p` is set: it is judged as
+  this project. The case that matters is a nested repository with a binary its parent lacks, or the other
+  way round. Control: the sandbox.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,
