@@ -517,7 +517,7 @@ import os, sys
 s, out = open(sys.argv[1]).read(), sys.argv[2]
 row = "| D | ElastiDocs | 8.2.1 | https://example.invalid/elastidocs (2026-12-14) | service | adds search | local | service | VERIFIED |\n"
 cand = s.replace("| C | Defer |", row + "| C | Defer |", 1)
-open(os.path.join(out, "l2-sspl-row.md"), "w").write(cand)
+open(os.path.join(out, "l2-sspl-row.md"), "w").write(cand.replace("| service | adds search", "| SSPL-1.0 service | adds search"))
 mrow = "| D ElastiDocs | full | none | L | server | unknown | unknown | SSPL-1.0, needs your review | yes | medium | unverified | unknown | decommission |\n"
 open(os.path.join(out, "l2-sspl-matrix.md"), "w").write(s.replace("## 5.", mrow + "\n## 5.", 1))
 opt = s.replace("## 11.", "- [ ] Integrate ElastiDocs (Server Side Public License) — needs your review\n\n## 11.", 1)
