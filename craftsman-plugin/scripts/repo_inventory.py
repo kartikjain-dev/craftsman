@@ -344,8 +344,9 @@ ASCII_TWINS = {"\u0130": "i", "\u0131": "i", "\u017f": "s", "\u212a": "k"}
 
 def _fold(text):
     """A same-length copy of the text in which two characters re.I would match always end up equal: ASCII is
-    lowercased, the ASCII twins become their letter, and every other non-ASCII character becomes one placeholder.
-    That merges some characters re.I keeps apart, never the other way round."""
+    lowercased, the ASCII twins become their letter, and every other non-ASCII character becomes one placeholder
+    (NUL, which a JSON command can hold as \\u0000, folds to the same). That merges some characters re.I keeps
+    apart, never the other way round."""
     return "".join(c.lower() if c < "\x80" else ASCII_TWINS.get(c, "\x00") for c in text)
 
 
@@ -416,7 +417,7 @@ def _saved_then_run(text):
         if last[i] >= begin:
             return True
         word = text[begin:words[i][1]]
-        if word.lower() in ("sudo", "doas") and i + 1 < len(words):
+        if len(word) == 4 and _fold(word) in ("sudo", "doas") and i + 1 < len(words):  # as 9136414's re.I sudo
             i, begin = i + 1, words[i + 1][0]
             word = text[begin:words[i][1]]
         if RUN_WORD.fullmatch(word) and hit_on[i + 1]:
