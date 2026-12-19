@@ -165,6 +165,31 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- Read loops and listing finds next to the policy count as reads when they only read (US-189).
+  - A `find` with only selecting or printing options, piped into `wc`/`head`/`tail`/`grep`/`cut`/`nl`/`sort`
+    (no output file, temporary directory or compress program), is a read. `-exec`, `-delete`, `-fprint`,
+    an unlisted option, a word the shell expands or words added by `xargs` make it more than a read.
+  - A command after a read loop, and the fixed forms `python3 --version`, `node --version`,
+    `git --version`, `python3 -V` and `git ls-files` on the loop's line, keep the loop a read only when
+    every loop variable has a conventional name (`f`, `file`, ...), not `PATH` or zsh's `path`.
+- Policy tamper: commands that touch `.craftsman/` while looking like reads are denied again.
+  - `time -o FILE` and GNU `--output[=]FILE` write FILE, which the guard used to drop with the prefix.
+  - A reader or filter counts as a plain read only when it is quiet: no environment beyond locale and
+    display settings, nothing fed through xargs, and, for the tools that can start a program, only
+    listed options. `sed` may print, delete and substitute; `awk` takes -F/-v and one program without
+    system()/getline/a pipe/a redirect/@; `less`, `more` and `view` take short lists of options;
+    `rg --pre`, `ag --pager`, `bat --pager` and `sort --compress-program` start programs
+    (`bat --paging` and `ag --passthrough` do not).
+  - `git` with `--config-env`, `-p`/`--paginate`, `--exec-path` or a `-c` before the subcommand, or
+    with `grep -O` (also inside a cluster such as `-nO…`), `--open-files-in-pager` or `--ext-diff`
+    (or their abbreviations), starts a program too; `--output` writes a file. A `-c` that only
+    sets `core.pager=cat`, a `color.*` value or `core.quotepath` is still a read.
+  - The same holds inside a read loop and next to a `find`.
+  - Not covered: a statement earlier on the line that changes what a later reader runs (`export
+    LESSOPEN=...; less ...`, a function or alias named like a reader, `BASH_CMDS[cat]=...`). Main
+    has the same gap; it is tracked separately.
+  - So `ls .craftsman/* | awk '{system("rm " $0)}'` and `for f in .craftsman/*; do rg --pre rm . "$f"; done`
+    are denied. Fails safe: an unlisted option on these tools, next to a policy path, is denied too.
 - `dependency_guard.py validate-decision --strict FILE`, the order the skill documents, read a file
   named `--strict` and always reported "no YAML front matter". Flags may now come before or after
   the file.
