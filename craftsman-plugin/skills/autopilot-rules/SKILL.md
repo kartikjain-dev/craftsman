@@ -26,7 +26,8 @@ Build the brief from the request and show it with `ledger brief …`. It states:
 
 - the goal, what is in scope and what is out of scope, and the pieces of work;
 - the stop conditions (the owner's, plus the two the ledger always adds);
-- that **merge**, **deploy** and **database changes** are not approved by the brief: the owner is
+- that **merge** (including a push to the base branch, or any push or pull request on a public
+  repository), **deploy** and **database changes** are not approved by the brief: the owner is
   asked about each one in the conversation when it is due (below);
 - the hard limits (section 5), which the brief cannot change.
 
@@ -72,9 +73,10 @@ Inside `/craftsman:orchestrate`'s steps, four places would otherwise stop for th
 
 Commit, push and open a pull request only when the brief's scope says so, and push only to a
 working branch. Pushing to, or otherwise updating, the base or default branch is a merge: run
-`check merge` first. Pushing to, or opening a pull request on, a public repository makes the work
-public: ask the owner in the conversation when it is due, as for a merge, and park the piece on a
-no or no answer. A brief approves one run;
+`check merge` first. Pushing to, or opening a pull request on, a public repository is asked the
+same way, with `check merge`: it publishes the work, so the brief never approves it. It is not the
+"post publicly" hard limit (section 5), which covers posts, comments and messages to people. When
+you can't tell whether a repository is public, treat it as public. A brief approves one run;
 it never carries over to another run or to work outside its scope.
 
 ## 2. Decide and record

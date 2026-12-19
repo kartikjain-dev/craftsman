@@ -680,8 +680,14 @@ class CommandAndSkillText(unittest.TestCase):
                      "`REFUSED` (exit 2), which includes a missing or malformed run file",
                      '`ledger answer <run> --question "<exact text>" --source conversation`',
                      "leaves the piece parked until `ledger unpark`",
-                     "evidence check is a shape check only"):
+                     "evidence check is a shape check only",
+                     "push only to a working branch",
+                     "Pushing to, or otherwise updating, the base or default branch is a merge: run `check merge` first",
+                     "a public repository is asked the same way, with `check merge`",
+                     "When you can't tell whether a repository is public, treat it as public"):
             self.assertIn(text, flat)
+        self.assertIn("A push to the base branch, and any push or pull request on a public repository, "
+                      "counts as a merge", " ".join(command.split()))
         self.assertNotIn("verification evidence", flat)
         self.assertNotIn("<number>", flat)
         for text in ("craftsman:autopilot-rules", "Ask one", "never add a dependency",

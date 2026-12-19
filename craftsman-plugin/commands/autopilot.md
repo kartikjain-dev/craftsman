@@ -23,7 +23,8 @@ Goal: $ARGUMENTS
    and ask (the ideation gate, a repair that runs out, an L2 escalation), the brief answers or the
    piece is parked, as the skill describes.
 3. **Merge, deploy, database.** The brief never approves these. Ask the owner in the conversation
-   when one is due; a no, or no answer, parks the piece.
+   when one is due; a no, or no answer, parks the piece. A push to the base branch, and any push
+   or pull request on a public repository, counts as a merge.
 4. **Decide, park, cap.** Record small reversible choices with how to undo them. Park a blocked
    piece and continue with the rest. Park a piece after 3 failed reviews or the same finding twice.
 5. **Checkpoint** after each finished step, so another session can resume.
