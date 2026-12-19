@@ -4126,10 +4126,12 @@ def cli(argv):
         st = sandbox_status(find_root(argv[1] if len(argv) > 1 else os.getcwd()))
         print(json.dumps(st, indent=1))
         return 0 if st["configured"] else 1
-    if len(argv) < 2:
+    files = [a for a in argv[1:] if a == "-" or not a.startswith("--")]
+    if not files:
         print(cli.__doc__)
         return 2
-    text = sys.stdin.read() if argv[1] == "-" else _read(argv[1])
+    # Flags may come before or after the file (`validate-decision --strict FILE`, as the skill writes it).
+    text = sys.stdin.read() if files[0] == "-" else _read(files[0])
     if cmd == "validate-l1":
         errs = validate_l1(text)
     elif cmd == "validate-report":
