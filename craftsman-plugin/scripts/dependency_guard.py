@@ -2035,7 +2035,7 @@ REGISTRY_HOSTS = ("pypi.org", "pythonhosted.org", "pypi.python.org", "npmjs.org"
 
 REGISTRY_HOSTS = REGISTRY_HOSTS + ("pypi.io", "jsr.io", "hex.pm", "plugins.gradle.org", "maven.google.com",
                                    "securityscorecards.dev", "npmmirror.com")
-REGISTRY_NAME = re.compile(r"(?<![\w-])(?:[\w-]+\.)*(?:%s)\.?(?![\w-])" % "|".join(re.escape(h) for h in REGISTRY_HOSTS), re.I)
+REGISTRY_NAME = re.compile(r"(?<![\w-])(?:%s)\.?(?![\w-])" %"|".join(re.escape(h) for h in REGISTRY_HOSTS), re.I)
 # A URL operand: a scheme, or a host followed by a path (`registry.npmjs.org/x`).
 URL_HOST = re.compile(r"""^(?:-[-\w]*[=:])?['"]?(?:([a-z][\w+.-]*://)(?:[^/@\s]*@)?([\w.-]+\.[a-z]{2,}\.?)(?::\d+)?(?:[/?#'"]|$)"""
                       r"""|([\w.-]+\.[a-z]{2,}\.?)(?::\d+)?/)""", re.I)
@@ -3573,9 +3573,6 @@ PROHIBITED_LICENSES = {
 
 def prohibited_patterns(extra=()):
     out = dict(PROHIBITED_LICENSES)
-    for lic in extra:
-        if lic and lic.upper() != "NONE" and lic not in out:
-            out[lic] = re.escape(lic).replace(r"\-", r"[\s-]+")
     keys = {k.upper() for k in out}
     for lic in extra:
         if lic and lic.upper() != "NONE" and lic.upper() not in keys:
@@ -3597,10 +3594,14 @@ def report_option_lines(text):
         excluded = False
         for l in m.group(1).splitlines():
             s = l.strip()
-            if re.match(r"^[*_]*Excluded\b", s, re.I):
-                excluded = True
+            head = re.match(r"^[*_]*Excluded\b[*_:\s]*(.*)$", s, re.I)
+            if head:
+                # Bullets belong to it only under a bare "Excluded:" heading, and never one
+                # that offers the candidate anyway ("Excluded: none" + "- X (SSPL), needs review").
+                excluded = not head.group(1).strip()
                 continue
-            if excluded and re.match(r"^([-*]|\d+\.)\s", s):
+            if excluded and re.match(r"^([-*]|\d+\.)\s", s) and \
+                    not re.search(r"\breview\b|\boption\b|\brecommend|\bpilot\b|\bapprove", s, re.I):
                 continue
             excluded = False
             if not s or re.match(r"^\|[\s:|-]*$", s) or re.match(r"^\|\s*(#|Option)\s*\|", s, re.I):

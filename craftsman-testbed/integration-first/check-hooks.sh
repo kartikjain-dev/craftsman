@@ -529,8 +529,10 @@ bul = s.replace("Fewer than 3 credible", "### D. ElastiDocs (SSPLv1, needs your 
 open(os.path.join(out, "l2-sspl-heading.md"), "w").write(bul)
 lst = s.replace("Fewer than 3 credible", "Excluded:\n- ElastiDocs — SSPL-1.0\n- FindCloud — no public price\n\nFewer than 3 credible", 1)
 open(os.path.join(out, "l2-sspl-excluded-list.md"), "w").write(lst)
+none = s.replace("Fewer than 3 credible", "Excluded: none\n- D. ElastiDocs 8.2 (SSPL-1.0) - needs your review\n\nFewer than 3 credible", 1)
+open(os.path.join(out, "l2-sspl-under-none.md"), "w").write(none)
 EOF
-for f in sspl-row sspl-matrix sspl-option busl-row sspl-heading; do
+for f in sspl-row sspl-matrix sspl-option busl-row sspl-heading sspl-under-none; do
   (cd "$PROJ" && "$PY" "$GUARD_PY" validate-report "$TMPV/l2-$f.md") >/dev/null 2>&1 \
     && fail "L2-LICENCE $f: an option under a prohibited licence passed" || ok "L2-LICENCE $f: an option under a prohibited licence fails"
 done
