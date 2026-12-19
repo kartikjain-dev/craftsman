@@ -337,16 +337,29 @@ def _trie(names):
     return emit(root)
 
 
+# The only characters outside ASCII that re.I matches to an ASCII letter (checked against the regex engine of
+# Python 3.9, 3.11 and 3.15, and again by the tests on the Python running them).
+ASCII_TWINS = {"\u0130": "i", "\u0131": "i", "\u017f": "s", "\u212a": "k"}
+
+
+def _fold(text):
+    """A same-length copy of the text in which two characters re.I would match always end up equal: ASCII is
+    lowercased, the ASCII twins become their letter, and every other non-ASCII character becomes one placeholder.
+    That merges some characters re.I keeps apart, never the other way round."""
+    return "".join(c.lower() if c < "\x80" else ASCII_TWINS.get(c, "\x00") for c in text)
+
+
 def _saved_then_run(text):
     """The 9136414 rule: a file saved by a fetcher's -o/-O/--output whose name is later in the first word after a
     separator (; && ||), or, after an optional sudo and an interpreter, in one of its options or its first
     operand. Words are runs of non-space, as 9136414 read them, so this sees inside quotes (eval "...",
-    ssh host '...', node -e "require('./f')"). Each name counts only from its own download on, and matching is
-    case-insensitive on the text as written (never on a lowercased copy, whose offsets can differ).
+    ssh host '...', node -e "require('./f')"). Each name counts only from its own download on. Names and text
+    are compared through _fold, so whatever re.I matched still matches.
     As in 9136414, the download is the first -o after a fetcher (on its line, with no other -o between), and a
     name counts from the end of its value. Deliberately broader: -OutFile, doas, a newline as a separator, "-o f;"
-    seeing its own ;, and a match that case folding finds but lower() does not (ſ for s, İ for i) counting
-    whenever it is. Deliberately narrower: a name of /dev/null, -, ., .. or nothing is not a download.
+    seeing its own ;, and any non-ASCII character in a name matching any other (only a name with non-ASCII
+    characters in it can be marked where 9136414 would not). Deliberately narrower: a name of /dev/null, -, .,
+    .. or nothing is not a download.
     Each step is a pass over the text, so a long command can't make it re-scan."""
     found = list(FETCH_WORD.finditer(text))
     if not found:
@@ -363,31 +376,26 @@ def _saved_then_run(text):
         raw = m.group(1)
         ends = m.start(1) + len(raw.rstrip(";&|)"))  # "-o f;": its own ; still comes after the name
         for value in (raw.strip("\"'"), raw.rstrip(";&|)").strip("\"'").rstrip(";&|)")):
-            name = re.split(r"[\\/]", value)[-1]  # as written: lowercasing can change it (İ), re.I compares
+            name = _fold(re.split(r"[\\/]", value)[-1])
             if value not in ("/dev/null", "-") and name not in ("", "-", ".", ".."):
                 since[name] = min(since.get(name, ends), ends)
     if not since:
         return False
-    since_lower = {}  # the same, by lowercased name: the text matches a name case-insensitively
-    for name, at in since.items():
-        since_lower[name.lower()] = min(since_lower.get(name.lower(), at), at)
+    folded = _fold(text)  # same length, so its offsets are the text's
 
-    def downloaded(found, at):
-        """A saved name of any length starting here was downloaded before here. The regex reports only one of
-        the names that match at a place (not always the longest under re.I), so every saved length is tried."""
-        low = found.lower()
-        if low not in since_lower:
-            return True  # case folding beyond lower() (ſ, İ): count it, so the check is only broader
-        return any(since_lower.get(text[at:at + k].lower(), at + 1) <= at for k in lengths)
-    lengths = sorted({len(k) for k in since})  # as written (İ lowercases longer); few: they sum under the cap
-    occurs = re.compile("(?=(%s))" % _trie(since), re.I)
+    def downloaded(at):
+        """A saved name of any length starting here was downloaded before here (every length is tried, not only
+        the one the pattern reported)."""
+        return any(since.get(folded[at:at + k], at + 1) <= at for k in lengths)
+    lengths = sorted({len(k) for k in since})  # few: their sum is under the 4096-character cap
+    occurs = re.compile("(?=(?:%s))" % _trie(since))
     words = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
     starts = [w[0] for w in words]
     last = [-1] * len(words)  # where the last saved name, already downloaded there, starts in each word
     w, first = 0, min(since.values())
-    for m in occurs.finditer(text, first):
+    for m in occurs.finditer(folded, first):
         at = m.start()
-        if not downloaded(m.group(1), at):
+        if not downloaded(at):
             continue  # a name before its own download
         while w < len(words) and words[w][1] <= at:
             w += 1
