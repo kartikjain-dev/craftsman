@@ -2092,7 +2092,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             TARGET_SET.search(cmd):
         possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
     # A `for` loop only reads when every command on the line reads, or is one of a few fixed harmless forms
-    # (`python3 --version`, found in the 2026-12-19 model runs, or `git ls-files`) and every loop variable has a
+    # (`python3 --version`, found in the 2026-12-19 model runs, or `git ls-files`: see harmless()) and every loop variable has a
     # conventional name (`f`, `file`, ...: not PATH, not zsh's `path`). An allow-list, not a list of what is
     # unsafe: a builtin, a function, a `+=` or an option the list does not name keeps the line a non-read.
     # `$'...'` reaches the parts already decoded as plain quotes, so a find written with one is never read.
@@ -2105,8 +2105,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                   for name in (toks[1:toks.index("in")] if "in" in toks else toks[1:]) or ["("])
     def inert(parsed):
         return private and all(
-            toks and harmless(toks) and not assigns and not nested and
-            not bash_write_targets(toks, redirs) and INERT_TEXT.fullmatch(text.strip())
+            toks and harmless(toks, text) and not assigns and not nested and
+            not bash_write_targets(toks, redirs)
             for text, nested, toks, assigns, redirs in parsed)
     outer_reading, scan.reading = scan.reading, all(reads(p) or inert(p) for p in pipes)
     git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
@@ -2216,15 +2216,19 @@ FIND_VALUE_OPTS = {"-type", "-xtype", "-name", "-iname", "-path", "-ipath", "-wh
 FIND_SINKS = {"wc", "head", "tail", "grep", "egrep", "fgrep", "cut", "nl", "sort"}
 # Loop variable names that are no shell's special variable: a loop over any other name is judged as on main.
 LOOP_NAMES = {"f", "file", "d", "dir", "doc", "entry", "item", "name", "x", "fn", "filename"}
-# Plain words only: no expansion, quote, glob, brace, parenthesis, pipe or redirect.
-INERT_TEXT = re.compile(r"[\w./:,%@-]+(?:\s+[\w./:,%@-]+)*")
 
 
-def harmless(toks):
-    """A command on the fixed list that may share a line with a loop over the policy: a version check, or
-    git ls-files / git status with nothing else."""
-    return len(toks) == 2 and toks[1] in ("--version", "-V", "version") or toks in (["git", "ls-files"],
-                                                                                     ["git", "status"])
+# Programs whose version check may share a line with a loop over the policy: a toolchain looked up on PATH.
+# Never a shell, a builtin (`.`, `source`, `eval`, `cd`) or a task runner (make, just, rake).
+VERSION_PROGRAMS = {"python", "python3", "node", "npm", "pnpm", "yarn", "deno", "bun", "git", "go", "java", "swift",
+                    "dart", "flutter", "ruby", "rustc", "cargo", "uv", "pip", "pip3", "gh", "jq"}
+
+
+def harmless(toks, text):
+    """A command on the fixed list that may share a line with a loop over the policy: `<toolchain> --version`
+    or `-V`, or `git ls-files`, named without a path (a `./python3` is a local file, not the toolchain)."""
+    return "/" not in text and (len(toks) == 2 and toks[0] in VERSION_PROGRAMS and toks[1] in ("--version", "-V")
+                                or toks == ["git", "ls-files"])
 
 
 # What the shell may expand in a bare word: a variable, a command, a glob, a brace or an escape.
@@ -2253,7 +2257,8 @@ def _find_words(text):
 
 
 def sorts_only(toks):
-    """A sort with no output file (-o), temporary directory (-T) or compress program: the other sinks have none."""
+    """A sort with no output file (-o), temporary directory (-T) or compress program, which runs on the data
+    sort spills (`find -printf 'rm %p\\n' | sort --compress-program=sh`): the other sinks have none."""
     return toks[0] != "sort" or not any(re.match(r"-[^-]*[oT]|--(o|c|t)", t) for t in toks[1:])
 
 
