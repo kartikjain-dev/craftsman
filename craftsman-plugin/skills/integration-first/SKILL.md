@@ -144,7 +144,10 @@ and end in `BLOCKED` if it decides the outcome.
   `SSPL-1.0`, `BUSL-1.1` and `Commons-Clause`. A candidate under a prohibited licence goes on the
   report's *Excluded* line with the licence as the reason; it is never a row in the candidate
   table or the matrix, a decision option or "for your review". `validate-report` fails a report
-  that offers one. A licence the policy marks
+  that names one of those licences (or one the policy adds) in a table row, heading or list item
+  of sections 3, 4 or 10, or that offers a candidate it lists as *Excluded*. It doesn't check
+  `NONE` (the word is too common to match) or section 5's prose: those are yours to get right.
+  A licence the policy marks
   `ask` is recommended only with that flagged as an owner decision.
 
 ## Decision states

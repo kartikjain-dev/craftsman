@@ -247,6 +247,12 @@ READ_ONLY_GIT = {"diff", "log", "show", "status", "blame", "ls-files", "ls-tree"
                  "rev-parse", "whatchanged", "shortlog"}
 
 
+def git_runs_program(sub, toks):
+    """`git grep -O<cmd>` (also bundled, `-iO<cmd>`, or `--open-files-in-pager`, which git
+    accepts abbreviated) hands the matching files to a program: not a read."""
+    return sub == "grep" and any(re.match(r"^-[A-Za-z]*O|^--open", t) for t in toks)
+
+
 def _balanced(cmd, i):
     """(body, index after the matching ')') for a '(' that opened just before i."""
     depth, q, start, n = 1, None, i, len(cmd)
@@ -2079,7 +2085,7 @@ def _after_reads(toks):
         return False
     sub, rest = git_subcommand(toks)
     if sub in READ_ONLY_GIT:
-        return True
+        return not git_runs_program(sub, toks)
     if sub == "branch":
         return all(t in ("-a", "-r", "-v", "-vv", "--all", "--remotes", "--list", "--no-color") for t in rest)
     return sub == "remote" and all(t in ("-v", "--verbose") for t in rest)
@@ -2363,7 +2369,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     refs_policy = on_policy(named + settings)
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
     writes = bash_write_targets(toks, redirs, here)
-    read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not on_policy(settings)) or
+    read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
                  validates(toks) or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
     if refs_policy and not read_only:
@@ -3566,8 +3572,8 @@ def report_candidates(text):
 # skill's default list too, but the word is too common to check here.
 PROHIBITED_LICENSES = {
     "SSPL-1.0": r"SSPL|Server[\s-]+Side[\s-]+Public[\s-]+Licen[cs]e",
-    "BUSL-1.1": r"BUSL|BSL-1\.1|Business[\s-]+Source[\s-]+Licen[cs]e",
-    "Commons-Clause": r"Commons[\s-]+Clause",
+    "BUSL-1.1": r"BUSL|BSL[\s_-]*v?1\.1|Business[\s-]+Source[\s-]+Licen[cs]e",
+    "Commons-Clause": r"Commons[\s-]*Clause",
 }
 
 
@@ -3577,16 +3583,31 @@ def prohibited_patterns(extra=()):
     for lic in extra:
         if lic and lic.upper() != "NONE" and lic.upper() not in keys:
             keys.add(lic.upper())
-            out[lic] = re.escape(lic).replace(r"\-", r"[\s_-]*")
-    # SSPLv1, BUSL1.1, SSPL_1.0: a version may follow the name directly.
-    return {k: re.compile(r"(?<![\w-])(?:%s)(?:[\s_-]*v?\d[\d.]*)?(?![A-Za-z_])" % v, re.I) for k, v in out.items()}
+            # AGPL-3.0 also as AGPLv3, AGPL 3, AGPL-3.0-only / -or-later.
+            name = re.match(r"^(.*?)[\s_-]*v?(\d+(?:\.\d+)*)?(?:[\s_-]*(?:only|or[\s_-]*later))?$", lic, re.I)
+            base, ver = (name.group(1), name.group(2)) if name and name.group(1) else (lic, None)
+            pat = re.escape(base).replace(r"\-", r"[\s_-]*")
+            if ver:
+                pat += r"(?:[\s_-]*v?%s(?:\.0)*)?" % re.escape(re.sub(r"(\.0)+$", "", ver))
+            out[lic] = pat
+    # SSPLv1, BUSL1.1, SSPL_1.0: a version may follow the name directly; LicenseRef-SSPL and
+    # Elastic-SSPL too, so only a letter or digit right before the name stops a match.
+    return {k: re.compile(r"(?<![A-Za-z0-9])(?:%s)(?:[\s_-]*v?\d[\d.]*)?(?:[\s_-]*(?:only|or[\s_-]*later))?(?![A-Za-z_])" % v, re.I)
+            for k, v in out.items()}
+
+
+EXCLUDED_HEAD = re.compile(r"^(?:[-*+>#]+\s*)*[*_]*Excluded\b[*_]*[:\s-]*(.*)$", re.I)
+NOTHING_EXCLUDED = re.compile(r"^[*_]*(none|nothing|n/?a)\b[*_.,;:\s—–-]*(.*)$", re.I)
+OPTION_LINE = re.compile(r"^(\||#|[-*+]\s|\d+[.)]\s)")
 
 
 def report_option_lines(text):
-    """Lines that offer an option: every line of sections 3 and 4 (tables,
-    bullets and headings alike) except a table's header and separator, the
-    *Excluded* line and the bullets right under it; and every line of section 10."""
-    out = []
+    """(lines that offer an option, names on the Excluded line). Option lines are the
+    table rows, headings and list items of sections 3, 4 and 10 (not their prose), except
+    a table's header and separator, an *Excluded* line and the list right under a bare
+    "Excluded:". "Excluded: none" excludes nothing: what follows it on the line, and the
+    list under it, are options like any other."""
+    out, names = [], []
     for n, nxt in ((3, 4), (4, 5), (10, 11)):
         m = re.search(r"^##\s*%d\.[^\n]*$(.*?)(?=^##\s*%d\.|\Z)" % (n, nxt), text, re.M | re.S)
         if not m:
@@ -3594,20 +3615,31 @@ def report_option_lines(text):
         excluded = False
         for l in m.group(1).splitlines():
             s = l.strip()
-            head = re.match(r"^[*_]*Excluded\b[*_:\s]*(.*)$", s, re.I)
+            head = EXCLUDED_HEAD.match(s)
             if head:
-                # Bullets belong to it only under a bare "Excluded:" heading, and never one
-                # that offers the candidate anyway ("Excluded: none" + "- X (SSPL), needs review").
-                excluded = not head.group(1).strip()
+                rest = head.group(1).strip()
+                none = NOTHING_EXCLUDED.match(rest)
+                if none:
+                    excluded = False
+                    if none.group(2).strip():
+                        out.append(none.group(2))
+                    continue
+                excluded = not rest
+                names += [e for e in re.split(r"[;,]\s*(?=[A-Z])", rest) if e.strip()]
                 continue
-            if excluded and re.match(r"^([-*]|\d+\.)\s", s) and \
-                    not re.search(r"\breview\b|\boption\b|\brecommend|\bpilot\b|\bapprove", s, re.I):
+            if excluded and (not s or re.match(r"^([-*+]|\d+[.)])\s", s)):
+                if s:
+                    names.append(re.sub(r"^([-*+]|\d+[.)])\s*", "", s))
                 continue
             excluded = False
-            if not s or re.match(r"^\|[\s:|-]*$", s) or re.match(r"^\|\s*(#|Option)\s*\|", s, re.I):
+            if not s or not OPTION_LINE.match(s) or re.match(r"^\|[\s:|-]*$", s) or \
+                    re.match(r"^\|\s*(#|Option)\s*\|", s, re.I):
                 continue
             out.append(l)
-    return out
+    # A name is what an entry starts with, up to its reason: "ElastiDocs — SSPL-1.0" -> ElastiDocs.
+    names = [re.split(r"\s+[—–-]\s+|\s*[(:,]|\s+-\s+", re.sub(r"^[A-Z][.)]\s+", "", e.strip()), 1)[0].strip(" *_`")
+             for e in names]
+    return out, [x for x in names if len(x) >= 3]
 
 
 def validate_report(text, prohibited=()):
@@ -3616,11 +3648,17 @@ def validate_report(text, prohibited=()):
     in the report does not stand in for it. A candidate under a prohibited
     licence goes on the Excluded line, never in an option row."""
     errs = []
+    lines, excluded = report_option_lines(text)
     for lic, pat in prohibited_patterns(prohibited).items():
-        for line in report_option_lines(text):
+        for line in lines:
             if pat.search(line):
                 errs.append("an option is under a prohibited licence (%s): move it to the 'Excluded:' line with that "
                             "reason, out of the tables and the decision options: %s" % (lic, line.strip()[:80]))
+    for name in excluded:
+        word = re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(name), re.I)
+        for line in lines:
+            if word.search(line):
+                errs.append("%s is on the Excluded line but still offered: %s" % (name[:40], line.strip()[:80]))
     for i, s in enumerate(REPORT_SECTIONS, 1):
         if not re.search(r"^##\s*%d\.\s*%s" % (i, re.escape(s)), text, re.M | re.I):
             errs.append("missing section %d. %s" % (i, s))

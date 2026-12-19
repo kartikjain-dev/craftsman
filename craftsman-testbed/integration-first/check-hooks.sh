@@ -533,9 +533,49 @@ none = s.replace("Fewer than 3 credible", "Excluded: none\n- D. ElastiDocs 8.2 (
 open(os.path.join(out, "l2-sspl-under-none.md"), "w").write(none)
 EOF
 for f in sspl-row sspl-matrix sspl-option busl-row sspl-heading sspl-under-none; do
-  (cd "$PROJ" && "$PY" "$GUARD_PY" validate-report "$TMPV/l2-$f.md") >/dev/null 2>&1 \
-    && fail "L2-LICENCE $f: an option under a prohibited licence passed" || ok "L2-LICENCE $f: an option under a prohibited licence fails"
+  got="$(cd "$PROJ" && "$PY" "$GUARD_PY" validate-report "$TMPV/l2-$f.md" 2>&1)"
+  case "$got" in *"prohibited licence ("*) ok "L2-LICENCE $f: an option under a prohibited licence fails" ;;
+    *) fail "L2-LICENCE $f: not failed for its licence: ${got:0:160}" ;; esac
 done
+# Exact-head review of d566bcc: how a report names a licence or an exclusion. Each case is
+# the sample plus one edit; "bad" must fail with the given text, "ok" must pass.
+LIC_OUT="$("$PY" - "$GUARD_PY" "$ADV/../samples/l2-report.md" 2>&1 <<'EOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("dg", sys.argv[1]); dg = importlib.util.module_from_spec(spec); spec.loader.exec_module(dg)
+s = open(sys.argv[2]).read(); F = "Fewer than 3 credible"
+row = "| D | ElastiDocs | 8.2.1 | https://example.invalid/elastidocs (2026-12-14) | %s | adds search | local | service | VERIFIED |\n"
+add = lambda t: s.replace("| C | Defer |", row % t + "| C | Defer |", 1)
+pre = lambda t: s.replace(F, t + "\n" + F, 1)
+ex = pre("Excluded: ElastiDocs — SSPL-1.0")
+L, X = "prohibited licence (", "on the Excluded line but still offered"
+for want, name, text, pol in [
+    ("", "a reason that says not recommended", pre("Excluded:\n- ElastiDocs — SSPL-1.0, not recommended"), []),
+    ("", "a reason that names a licence review", pre("Excluded:\n- ElastiDocs — SSPL-1.0, rejected after licence review"), []),
+    ("", "a bulleted Excluded line", pre("- Excluded: ElastiDocs — SSPL-1.0"), []),
+    ("", "a quoted Excluded line", pre("> Excluded: ElastiDocs — SSPL-1.0"), []),
+    ("", "an Excluded heading with a list", pre("### Excluded\n- ElastiDocs — SSPL-1.0"), []),
+    ("", "a blank line under Excluded:", pre("Excluded:\n\n- ElastiDocs — SSPL-1.0"), []),
+    ("", "a licence in section 3 prose", s.replace(F, "Elasticsearch is SSPL-1.0, so excluded. " + F, 1), []),
+    ("", "two entries on one Excluded line", pre("Excluded: ElastiDocs — SSPL-1.0; FindCloud — no public price"), []),
+    ("", "a GPL row under an AGPL policy", add("GPL-3.0 service"), ["AGPL-3.0"]),
+    (L, "Excluded: none and an option on one line", pre("Excluded: none — D. ElastiDocs (SSPL-1.0) kept as an option for your review"), []),
+    (X, "an excluded name offered in section 10", ex.replace("## 11.", "- [ ] Adopt ElastiDocs\n\n## 11.", 1), []),
+    (X, "an excluded name in a matrix row", ex.replace("## 5.", "| D ElastiDocs | full | none | L | server | unknown | unknown | see 8 | yes | medium | unverified | unknown | decommission |\n\n## 5.", 1), []),
+    (L, "LicenseRef-SSPL-1.0", add("LicenseRef-SSPL-1.0 service"), []),
+    (L, "BSL1.1", add("BSL1.1 service"), []), (L, "BSL 1.1", add("BSL 1.1 service"), []),
+    (L, "CommonsClause", add("CommonsClause service"), []),
+    (L, "AGPLv3 under an AGPL-3.0 policy", add("AGPLv3 service"), ["AGPL-3.0"]),
+    (L, "AGPL-3.0-or-later under an AGPL-3.0 policy", add("AGPL-3.0-or-later service"), ["AGPL-3.0"])]:
+    errs = " | ".join(dg.validate_report(text, pol))
+    good = (want in errs) if want else not errs
+    print("%s|L2-LICENCE %s %s" % ("PASS" if good else "FAIL", name, ("fails" if want else "passes") if good else "— got: " + (errs[:140] or "no problem")))
+EOF
+)"
+n=0
+while IFS='|' read -r r m; do
+  n=$((n+1)); [ "$r" = PASS ] && ok "$m" || fail "L2-LICENCE case: $r $m"
+done <<< "$LIC_OUT"
+[ "$n" -eq 18 ] || fail "L2-LICENCE cases: expected 18 results, got $n"
 for f in sspl-excluded sspl-excluded-list; do
   (cd "$PROJ" && "$PY" "$GUARD_PY" validate-report "$TMPV/l2-$f.md") >/dev/null 2>&1 \
     && ok "L2-LICENCE $f: a prohibited licence on the Excluded line passes" || fail "L2-LICENCE $f: the Excluded line was rejected"

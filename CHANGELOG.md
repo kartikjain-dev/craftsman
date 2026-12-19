@@ -146,7 +146,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - Findings from the live model runs of 2026-12-19 (US-272):
   - A candidate under a prohibited licence (SSPL-1.0, BUSL-1.1, Commons-Clause, plus the policy's
     list) goes on the report's *Excluded* line, even when the policy lists none. `validate-report`
-    fails a report that offers one as a table row, matrix row or decision option.
+    fails a report that offers one as a table row, matrix row, heading or decision option, or
+    that still offers a candidate it lists as *Excluded*. "Excluded: none" excludes nothing. A
+    reason such as "not recommended", or a bulleted, quoted or heading form of *Excluded*, is
+    accepted. `LicenseRef-SSPL-1.0`, `BSL 1.1`, `CommonsClause` and version spellings of a
+    policy-listed licence (`AGPLv3` for `AGPL-3.0`) are matched too.
+  - `git grep -O<cmd>` (`--open-files-in-pager`) runs a program, so it no longer counts as a read
+    next to the policy file, after a reading `for` loop or on its own.
   - The dependency guard treats a `for` loop that only reads the policy file as read-only, even
     with commands after it, unless one of them expands a variable or the text defines a function.
   - Writing an approved state into a decision record (self-approval) is now denied in every mode;
