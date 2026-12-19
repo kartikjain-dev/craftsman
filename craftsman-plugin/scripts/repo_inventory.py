@@ -343,23 +343,29 @@ def _saved_then_run(text):
     operand. Words are runs of non-space, as 9136414 read them, so this sees inside quotes (eval "...",
     ssh host '...', node -e "require('./f')"). Each name counts only from its own download on, and matching is
     case-insensitive on the text as written (never on a lowercased copy, whose offsets can differ).
-    Deliberately broader than 9136414: -OutFile, doas, a newline as a separator, every -o on a fetch line, and
-    "-o f;" seeing its own ;. Deliberately narrower: a name of /dev/null, -, ., .. or nothing is not a download.
+    As in 9136414, the download is the first -o after a fetcher (on its line, with no other -o between), and a
+    name counts from the end of its value. Deliberately broader: -OutFile, doas, a newline as a separator, "-o f;"
+    seeing its own ;, and a match that case folding finds but lower() does not (ſ for s, İ for i) counting
+    whenever it is. Deliberately narrower: a name of /dev/null, -, ., .. or nothing is not a download.
     Each step is a pass over the text, so a long command can't make it re-scan."""
-    fetchers = [m.end() for m in FETCH_WORD.finditer(text)]
-    if not fetchers:
+    found = list(FETCH_WORD.finditer(text))
+    if not found:
         return False
+    fetch_starts, fetch_ends = [f.start() for f in found], [f.end() for f in found]
     newlines = [i for i, c in enumerate(text) if c == "\n"]
-    since = {}  # name -> where its first download's value starts
+    since, taken = {}, -1  # name -> where its first download's value ends; where the last download taken ends
     for m in OUT_OPTION.finditer(text):
-        k = bisect.bisect_right(fetchers, m.start() - 1) - 1  # a fetcher earlier on the same line, as .*? allowed
-        if k < 0 or bisect.bisect_left(newlines, fetchers[k]) != bisect.bisect_left(newlines, m.start() - 1):
-            continue
+        k = bisect.bisect_right(fetch_ends, m.start() - 1) - 1  # the last fetcher before this -o
+        if k < 0 or fetch_starts[k] < taken or \
+                bisect.bisect_left(newlines, fetch_ends[k]) != bisect.bisect_left(newlines, m.start() - 1):
+            continue  # no fetcher of its own since the last download (9136414's lazy .*? took one -o each)
+        taken = m.end()
         raw = m.group(1)
+        ends = m.start(1) + len(raw.rstrip(";&|)"))  # "-o f;": its own ; still comes after the name
         for value in (raw.strip("\"'"), raw.rstrip(";&|)").strip("\"'").rstrip(";&|)")):
             name = re.split(r"[\\/]", value)[-1]  # as written: lowercasing can change it (İ), re.I compares
             if value not in ("/dev/null", "-") and name not in ("", "-", ".", ".."):
-                since[name] = min(since.get(name, m.start(1)), m.start(1))
+                since[name] = min(since.get(name, ends), ends)
     if not since:
         return False
     since_lower = {}  # the same, by lowercased name: the text matches a name case-insensitively
@@ -367,12 +373,13 @@ def _saved_then_run(text):
         since_lower[name.lower()] = min(since_lower.get(name.lower(), at), at)
 
     def downloaded(found, at):
-        """The name found here, or a shorter saved name found at the same place, was downloaded before it."""
+        """A saved name of any length starting here was downloaded before here. The regex reports only one of
+        the names that match at a place (not always the longest under re.I), so every saved length is tried."""
         low = found.lower()
-        if since_lower.get(low, -1) <= at:
-            return True  # downloaded already, or case folding beyond lower(): count it, so the check is only broader
-        return any(since_lower.get(low[:k], at + 1) <= at for k in lengths if k < len(low))
-    lengths = sorted({len(k) for k in since_lower})  # few: their sum is under the 4096-character cap
+        if low not in since_lower:
+            return True  # case folding beyond lower() (ſ, İ): count it, so the check is only broader
+        return any(since_lower.get(text[at:at + k].lower(), at + 1) <= at for k in lengths)
+    lengths = sorted({len(k) for k in since})  # as written (İ lowercases longer); few: they sum under the cap
     occurs = re.compile("(?=(%s))" % _trie(since), re.I)
     words = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
     starts = [w[0] for w in words]
@@ -418,6 +425,8 @@ def _script(prog, args):
     while i < len(args) and args[i].startswith("-"):
         a = args[i]
         if _code_option(prog, a):
+            if prog in ("pwsh", "powershell") and args[i + 1:i + 2] == ["-"]:
+                return False, "", True  # pwsh -Command -: the commands come from stdin
             return True, "", False
         if a in ("-", "--"):
             stdin = stdin or a == "-"
