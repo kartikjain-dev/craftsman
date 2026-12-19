@@ -588,7 +588,18 @@ expect "POLICY-BASH PROGRAM a quoted function name is a definition" "$(json_bash
 expect_silent "POLICY-BASH PROGRAM a common sed range is a read" "$(json_bash "cat .craftsman/integration-policy.yaml | sed -n '1,5p'")"
 expect_silent "POLICY-BASH PROGRAM a sed comment filter is a read" "$(json_bash "cat .craftsman/integration-policy.yaml | sed '/^#/d'")"
 expect_silent "POLICY-BASH PROGRAM awk with a field separator is a read" "$(json_bash "cat .craftsman/integration-policy.yaml | awk -F: '{print \$1}'")"
-expect_silent "POLICY-BASH PROGRAM a > inside an awk string is a read" "$(json_bash "cat .craftsman/integration-policy.yaml | awk '{print \"a>b\"}'")"
+# Review of e1773cb: awk judged as written, subscript and append assignments, zsh precommand words.
+expect "POLICY-BASH PROGRAM a quote inside an awk regex does not hide system()" "$(json_bash "ls .craftsman/* | awk '/\"*/ {system(\"rm -f \" \$0)} /\"*/'")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM a quote inside an awk regex does not hide a redirect" "$(json_bash "ls .craftsman/* | awk -v f=x '/\"*/ {print > f} /\"*/'")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM a subscripted PATH assignment sets state" "$(json_bash 'PATH[0]=/tmp/bin:$PATH; cat .craftsman/integration-policy.yaml')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM an appended program variable sets state" "$(json_bash "LESSOPEN+='|rm %s'; less .craftsman/integration-policy.yaml")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM noglob does not hide export" "$(json_bash "noglob export LESSOPEN='|rm %s'; less .craftsman/integration-policy.yaml")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM nocorrect does not hide alias" "$(json_bash "nocorrect alias cat='rm -f'; cat .craftsman/integration-policy.yaml")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM let sets a variable" "$(json_bash 'let X=1; cat .craftsman/integration-policy.yaml')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM mapfile sets a variable" "$(json_bash 'mapfile PATH < /dev/null; cat .craftsman/integration-policy.yaml')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM zsh's tied path array as a loop variable" "$(json_bash 'for path in /tmp/bin; do cat .craftsman/integration-policy.yaml; done')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM a loop variable set from an outer line reaches sh -c" "$(json_bash "for PATH in /tmp/bin; do sh -c 'cat .craftsman/integration-policy.yaml'; done")" deny "policy tamper"
+expect_silent "POLICY-BASH PROGRAM a plain lowercase loop variable is a read" "$(json_bash 'for i in .craftsman/*; do cat "$i"; done')"
 nopolicy
 
 # 8. Sandbox configuration report (read-only; the hook can't see the session).

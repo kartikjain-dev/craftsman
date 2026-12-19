@@ -429,8 +429,11 @@ py_mutant "a nested body forgets the taint of its line (PROGRAM)" "PROGRAM" '"  
 py_mutant "a heredoc body is scanned before the line is tainted (PROGRAM)" "PROGRAM" '"    scan.taint = outer_taint or FUNC_DEF.search(cmd) is not None or LINE_SETS.search(cmd) is not None"' '"    scan.taint = outer_taint"'
 py_mutant "a prefix assignment on a command sets nothing (PROGRAM)" "PROGRAM" '"    if any(ASSIGNMENT.match(a) and not SAFE_ENV.match(a) for a in assigns):\n        return True\n"' '""'
 py_mutant "printf -v and arithmetic set nothing (PROGRAM)" "PROGRAM" '" or toks[0].startswith(\"((\") or toks[0] == \"printf\" and any(t.startswith(\"-v\") for t in toks[1:]):"' '":"'
-py_mutant "a loop variable of any name sets nothing (PROGRAM)" "PROGRAM" '"        return not names or any(n not in LOOP_NAMES for n in names)"' '"        return False"'
-py_mutant "awk strings are judged as program text (PROGRAM)" "PROGRAM" '"for b in bare)"' '"for b in progs)"'
+py_mutant "a loop variable of any name sets nothing (PROGRAM)" "PROGRAM" '"        return not names or any(not re.fullmatch("' '"        return not names and any(not re.fullmatch("'
+py_mutant "a subscripted or appended assignment sets nothing (PROGRAM)" "PROGRAM" '" or RAW_ASSIGN.match(text.strip())"' '""'
+py_mutant "a zsh precommand word hides what follows (PROGRAM)" "PROGRAM" '"    while toks and toks[0] in STATE_PREFIXES:"' '"    while False:"'
+py_mutant "any lowercase loop variable is harmless (PROGRAM)" "PROGRAM" '" or n in ZSH_SPECIAL for n in names)"' '" for n in names)"'
+py_mutant "a nested body forgets taint found on the parsed line (PROGRAM)" "PROGRAM" '"    scan.taint = tainted\n"' '"\n"'
 # The climb refusal's negative controls are the NESTED-CLIMB mutants after the BATCH-READ ones: a nested
 # repository is where reading a `..` one level too high changes the verdict.
 # Mutants started in the background: wait, then print and count their results in order.

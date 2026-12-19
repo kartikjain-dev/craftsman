@@ -222,19 +222,31 @@ LINE_SETS = re.compile(r"(?:^|[\s;&|(`])(?:(?:" + "|".join(re.escape(w) for w in
     r")\b|\.\s|\(\(|printf\s+-v|(?!(?:LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES)=)[A-Za-z_]\w*\+?=)")
 
 
+STATE_PREFIXES = {"noglob", "nocorrect", "-", "builtin", "command", "exec"}
+# The same on a statement's raw text, which the tokenizer rewrites for `PATH[0]=...`.
+RAW_ASSIGN = re.compile(r"(?:(?:noglob|nocorrect|-|builtin|command|exec)\s+)*[A-Za-z_]\w*(?:\[[^\]]*\]=|\+=)")
+ZSH_SPECIAL = {"path", "fpath", "cdpath", "manpath", "mailpath", "module_path", "psvar", "watch",
+               "histchars", "prompt", "signals", "argv", "options", "parameters", "aliases",
+               "functions", "commands", "builtins", "galiases", "saliases", "dis_aliases"}
+
+
 def sets_state(toks, assigns):
     """True when a statement sets something later commands inherit: an assignment outside SAFE_ENV
     (alone or on a command, as in `LESSOPEN=... sh -c ...`), a SETS_STATE builtin, printf -v,
     arithmetic `((x=...))`, or a for/select variable that isn't a conventional loop name."""
     if any(ASSIGNMENT.match(a) and not SAFE_ENV.match(a) for a in assigns):
         return True
+    while toks and toks[0] in STATE_PREFIXES:  # zsh precommand modifiers: `noglob export ...`
+        toks = toks[1:]
     if not toks:
         return False
     if toks[0] in SETS_STATE or toks[0].startswith("((") or toks[0] == "printf" and any(t.startswith("-v") for t in toks[1:]):
         return True
     if toks[0] in ("for", "select"):
         names = toks[1:toks.index("in")] if "in" in toks else toks[1:]
-        return not names or any(n not in LOOP_NAMES for n in names)
+        # A plain lowercase name sets a shell variable that nothing inherits; capitals (PATH, IFS,
+        # LESSOPEN) and zsh's tied arrays (path, fpath ...) change what runs.
+        return not names or any(not re.fullmatch(r"[a-z_][a-z0-9_]*", n) or n in ZSH_SPECIAL for n in names)
     return False
 # A function definition, `name() ...` (zsh: also `() ...`): it can take a reader's name (`cat() { rm "$1"; }`).
 FUNC_DEF = re.compile(r"(?:^|[\s;&|({])[^\s;&|(){}<>]*\s*\(\s*\)")
@@ -286,8 +298,9 @@ def runs_program(toks, assigns=()):
                 return True  # -f, -e, --source, --include, -W exec ...: a program from elsewhere
             progs.append(a)
             break
-        bare = [re.sub(r'"(?:\\.|[^"\\\n])*"', '""', p) for p in progs]
-        return not progs or any('"' in re.sub(r'""', "", b) or AWK_RUNS.search(b) for b in bare)
+        # Judged as written: stripping strings can be fooled (a " inside a /regex/), so a > or |
+        # inside a string is a false deny, never a hidden redirect.
+        return not progs or any(AWK_RUNS.search(p) for p in progs)
     if cmd in ("sed", "gsed"):
         scripts, i, given = [], 0, False
         while i < len(args):
@@ -2218,7 +2231,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     # an alias or function) can make a later reader start a program, so no part of the line is a quiet read.
     # A nested body (sh -c, eval, $(...)) inherits the taint of the line that runs it.
     tainted = outer_taint or FUNC_DEF.search(cmd) is not None or any(
-        sets_state(toks, assigns) for parsed in pipes for _, _, toks, assigns, _ in parsed)
+        sets_state(toks, assigns) or RAW_ASSIGN.match(text.strip())
+        for parsed in pipes for text, _, toks, assigns, _ in parsed)
     scan.taint = tainted
 
     def reads(parsed):
