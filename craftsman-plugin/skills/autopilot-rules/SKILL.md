@@ -70,7 +70,11 @@ Inside `/craftsman:orchestrate`'s steps, four places would otherwise stop for th
 - **Step 8, report.** Report each piece's evidence as you go; the run ends with the ledger's
   report (section 7), which replaces the Orchestrator Report.
 
-Commit, push and open a pull request only when the brief's scope says so. A brief approves one run;
+Commit, push and open a pull request only when the brief's scope says so, and push only to a
+working branch. Pushing to, or otherwise updating, the base or default branch is a merge: run
+`check merge` first. Pushing to, or opening a pull request on, a public repository makes the work
+public: ask the owner in the conversation when it is due, as for a merge, and park the piece on a
+no or no answer. A brief approves one run;
 it never carries over to another run or to work outside its scope.
 
 ## 2. Decide and record
