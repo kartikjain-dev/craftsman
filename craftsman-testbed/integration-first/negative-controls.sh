@@ -423,8 +423,8 @@ py_mutant "any sed option counts as quiet (PROGRAM)" "PROGRAM" '"               
 py_mutant "any awk option counts as quiet (PROGRAM)" "PROGRAM" '"                return True  # -f, -e, --source"' '"                pass  # -f, -e, --source"'
 py_mutant "a program-starting reader in a loop counts as reading (PROGRAM)" "PROGRAM" '"reads_only(toks, exact and text, assigns) and not runs_program(toks)) and"' '"reads_only(toks, exact and text, assigns)) and"'
 py_mutant "any less option counts as quiet (PROGRAM)" "PROGRAM" '"\"less\": re.compile(r\"^-[RSNFXrnimeEJKsw]+$\"),"' '"\"less\": re.compile(r\".\"),"'
-py_mutant "ag --pager counts as quiet (PROGRAM)" "PROGRAM" '"return any(re.match(r\"^--pa\", a) for a in args)"' '"return False"'
-py_mutant "git's program-starting options count as quiet (PROGRAM)" "PROGRAM" '"        return any(re.match(r\"^(-O|--open-files-in-pager|--ext-diff)\", a) for a in args)"' '"        return False"'
+py_mutant "ag --pager counts as quiet (PROGRAM)" "PROGRAM" '"return any(re.match(r\"^--pag\", a) for a in args)"' '"return False"'
+py_mutant "git's program-starting options count as quiet (PROGRAM)" "PROGRAM" '"        return any(re.match(r\"^(-[A-Za-z]*O|--op|--ext(-|=|$)|--ou(t(p(ut?)?)?)?(=|$))\", a) for a in args)"' '"        return False"'
 py_mutant "git -c with any value counts as quiet (PROGRAM)" "PROGRAM" '"                if not re.match(r\"^(core"' '"                if False and not re.match(r\"^(core"'
 py_mutant "git's pager and exec-path options count as quiet (PROGRAM)" "PROGRAM" '"            if re.match(r\"^(--config-env|-p$|--paginate$|--exec-path)\", args[i]):"' '"            if False:"'
 # The climb refusal's negative controls are the NESTED-CLIMB mutants after the BATCH-READ ones: a nested

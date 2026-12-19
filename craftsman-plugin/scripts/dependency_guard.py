@@ -219,7 +219,7 @@ QUIET_READER_OPTS = {
 # One sed address: a line number, $ or /regex/.
 _SED_ADDR = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/)"
 SED_SAFE = re.compile(r"^\s*(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?\s*)?!?\s*(?:[pdqn=]?|"
-                      r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d)).)*(?P=d)(?:\\.|(?!(?P=d)).)*(?P=d)[gpiI0-9]*)\s*$", re.S)
+                      r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiI0-9]*)\s*$", re.S)
 SED_OPTS = re.compile(r"^(-[nErszu]+|--(quiet|silent|regexp-extended|separate|null-data|unbuffered))$")
 # What makes an awk program start a program or write a file: system(), getline, close/fflush, a pipe
 # (| or |&, not ||), a print redirect, or a gawk @ directive or indirect call.
@@ -235,9 +235,9 @@ def runs_program(toks, assigns=()):
     if cmd == "rg":
         return any(re.match(r"^--(pre|hostname-bin|pre-glob)(=|$)", a) for a in args)
     if cmd == "ag":
-        return any(re.match(r"^--pa", a) for a in args)
+        return any(re.match(r"^--pag", a) for a in args)
     if cmd == "bat":
-        return any(re.match(r"^--(pa|config-f)", a) for a in args)  # also clap's abbreviations
+        return any(re.match(r"^--(pag|page|pager)(=|$)|^--config-f", a) for a in args)  # not --paging
     if cmd == "git":
         # Before the subcommand: -c / --config-env set a pager, fsmonitor or alias; -p/--paginate
         # start the pager; --exec-path moves the subcommands. Anywhere: grep -O opens files in a
@@ -254,7 +254,9 @@ def runs_program(toks, assigns=()):
             if re.match(r"^(--config-env|-p$|--paginate$|--exec-path)", args[i]):
                 return True
             i += 2 if args[i] in ("-C", "--git-dir", "--work-tree", "--namespace") else 1
-        return any(re.match(r"^(-O|--open-files-in-pager|--ext-diff)", a) for a in args)
+        # -O inside a short-option cluster (-nOrm) and unique long abbreviations (--op, --ext) count;
+        # --output writes the diff to a file.
+        return any(re.match(r"^(-[A-Za-z]*O|--op|--ext(-|=|$)|--ou(t(p(ut?)?)?)?(=|$))", a) for a in args)
     if cmd in QUIET_READER_OPTS:
         return any((a.startswith("-") or a.startswith("+")) and a != "-" and not QUIET_READER_OPTS[cmd].match(a)
                    for a in args)
