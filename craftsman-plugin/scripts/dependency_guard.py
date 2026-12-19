@@ -207,6 +207,107 @@ READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep
                   "test", "[", "[[", "realpath", "readlink", "dirname", "basename", "bat", "view", "nl",
                   "jq", "yq", "echo", "printf", "get-content", "gc", "type", "select-string", "sls", "test-path",
                   "get-item", "gi", "get-childitem", "gci", "dir", "get-filehash", "write-output", "write-host"}
+# The only environment a quiet reader or filter may be given: locale and display settings. Anything else
+# (LESSOPEN, PAGER, BAT_OPTS, LD_PRELOAD, RIPGREP_CONFIG_PATH ...) can name a program for it to start.
+SAFE_ENV = re.compile(r"^(LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES|GREP_COLOR\w*)=")
+# Options a reader that could start a program may still take, all spelled out (getopt abbreviations,
+# such as ag --pag, are not on these lists).
+QUIET_READER_OPTS = {
+    "less": re.compile(r"^-[RSNFXrnimeEJKsw]+$"),
+    "more": re.compile(r"^-[dlfpcsu]+$"),
+    "view": re.compile(r"(?!)"),
+}
+# One sed address: a line number, $ or /regex/.
+_SED_ADDR = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/)"
+SED_SAFE = re.compile(r"^\s*(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?\s*)?!?\s*(?:[pdqn=]?|"
+                      r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiI0-9]*)\s*$", re.S)
+SED_OPTS = re.compile(r"^(-[nErszu]+|--(quiet|silent|regexp-extended|separate|null-data|unbuffered))$")
+# What makes an awk program start a program or write a file: system(), getline, close/fflush, a pipe
+# (| or |&, not ||), a print redirect, or a gawk @ directive or indirect call.
+AWK_RUNS = re.compile(r"\bsystem\b|\bgetline\b|\bclose\b|\bfflush\b|@|(?<!\|)\|(?!\|)|\bprintf?\b[\s\S]*>")
+
+
+def runs_program(toks, assigns=()):
+    """True unless a reader or filter, as written, can only read and print: rg --pre, ag --pager,
+    bat --pager, less/more/view options beyond a short list, awk beyond -F/-v and one program with
+    no system()/getline/pipe/redirect, sed beyond print/delete/substitute with listed options, and
+    sort --compress-program all count as starting a program (or writing)."""
+    cmd, args = toks[0].lower(), toks[1:]
+    if cmd == "rg":
+        return any(re.match(r"^--(pre|hostname-bin|pre-glob)(=|$)", a) for a in args)
+    if cmd == "ag":
+        return any(re.match(r"^--pag", a) for a in args)
+    if cmd == "bat":
+        return any(re.match(r"^--(pag|page|pager)(=|$)|^--config-f", a) for a in args)  # not --paging
+    if cmd == "git":
+        # Before the subcommand: -c / --config-env set a pager, fsmonitor or alias; -p/--paginate
+        # start the pager; --exec-path moves the subcommands. Anywhere: grep -O opens files in a
+        # program, --ext-diff runs the configured diff program.
+        # A -c that only turns the pager off or sets colours or quoting runs nothing.
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            if args[i].startswith("-c"):
+                value = args[i][2:] or (args[i + 1] if i + 1 < len(args) else "")
+                if not re.match(r"^(core\.pager=(cat)?|color\.[a-z.]+=[a-z]*|core\.quotepath=[a-z]*)$", value):
+                    return True
+                i += 1 if args[i][2:] else 2
+                continue
+            if re.match(r"^(--config-env|-p$|--paginate$|--exec-path)", args[i]):
+                return True
+            i += 2 if args[i] in ("-C", "--git-dir", "--work-tree", "--namespace") else 1
+        # git grep -O / --open-files-in-pager (git_runs_program); --ext-diff and --output anywhere, in any
+        # unique abbreviation.
+        return git_runs_program(git_subcommand(toks)[0], toks) or \
+            any(re.match(r"^(--ext(-|=|$)|--ou(t(p(ut?)?)?)?(=|$))", a) for a in args)
+    if cmd in QUIET_READER_OPTS:
+        return any((a.startswith("-") or a.startswith("+")) and a != "-" and not QUIET_READER_OPTS[cmd].match(a)
+                   for a in args)
+    if cmd in ("sort", "gsort"):
+        return any(re.match(r"^--co", a) for a in args)
+    if cmd in ("awk", "gawk", "mawk", "nawk"):
+        i, progs = 0, []
+        while i < len(args):
+            a = args[i]
+            if a in ("-F", "-v"):
+                i += 2
+                continue
+            if re.match(r"^-[Fv].", a):
+                i += 1
+                continue
+            if a.startswith("-") and a != "-":
+                return True  # -f, -e, --source, --include, -W exec ...: a program from elsewhere
+            progs.append(a)
+            break
+        # Judged as written: stripping strings can be fooled (a " inside a /regex/), so a > or |
+        # inside a string is a false deny, never a hidden redirect.
+        return not progs or any(AWK_RUNS.search(p) for p in progs)
+    if cmd in ("sed", "gsed"):
+        scripts, i, given = [], 0, False
+        while i < len(args):
+            a = args[i]
+            if a in ("-e", "--expression"):
+                scripts.append(args[i + 1] if i + 1 < len(args) else "")
+                given, i = True, i + 2
+                continue
+            if a.startswith("--expression="):
+                scripts.append(a.partition("=")[2]); given = True
+            elif a.startswith("-") and a != "-":
+                if not SED_OPTS.match(a):
+                    return True  # -i, -f, -l N, --in..., --debug ...
+            elif not given:
+                scripts.append(a); given = True
+            i += 1
+        return not scripts or not all(SED_SAFE.match(part) for sc in scripts for part in re.split(r"[;\n]", sc))
+    return False
+
+
+def quiet(toks, assigns=()):
+    """A reader or filter that only reads and prints: no environment beyond locale and display
+    settings, nothing fed through xargs or moved by a prefix, and nothing that starts a program."""
+    return all(SAFE_ENV.match(a) for a in assigns) and not runs_program(toks, assigns)
+
+
+
 # Harmless after a read-only command in a pipeline; their own file writes
 # (tee, sed -i, sort -o) are judged separately.
 FILTERS = {"sort", "uniq", "cut", "tr", "awk", "sed", "column", "tee", "fold", "paste", "measure-object", "select-object",
@@ -254,8 +355,6 @@ def git_runs_program(sub, toks):
     if sub != "grep":
         return False
     rest = git_subcommand(toks)[1]
-    if any(t in ("-p", "--paginate") for t in toks[1:len(toks) - len(rest) - 1]):
-        return True
     skip = False
     for t in rest:
         if skip:
@@ -696,6 +795,11 @@ def strip_prefix(toks):
                 toks = tokens_of(split.group(1) or (toks.pop(0) if toks else "")) + toks
                 continue
             name, value = short_value(flag, takes_value)
+            if word == "time" and re.match(r"^--o", flag):  # GNU time --output[=]FILE (any unique abbreviation)
+                name, value = "-o", flag.partition("=")[2] or (toks.pop(0) if toks and "=" not in flag else "")
+            if word == "time" and name == "-o":
+                assigns.append("--writes=" + (value or (toks.pop(0) if toks else "$unknown")))
+                continue
             if word == "start-process":  # PowerShell takes any unambiguous start of a name
                 name, value = next((f for f in takes_value if f.startswith(flag.lower())), ""), ""
             if toks and not value and (name or flag) in takes_value:
@@ -2103,30 +2207,36 @@ def _after_reads(toks):
     """A command after a reading loop that can't use the loop's variable: a
     read-only command, or a git command that only reads (no -c, no output file)."""
     if toks[0] in READ_ONLY_CMDS:
-        return True
+        return not runs_program(toks)
     if toks[0] != "git" or any(t in ("-c", "--config-env") or t.startswith(("--output", "--exec", "--ext-diff",
                                                                              "--upload-pack", "--textconv")) for t in toks):
         return False
     sub, rest = git_subcommand(toks)
     if sub in READ_ONLY_GIT:
-        return not git_runs_program(sub, toks)
+        return not runs_program(toks)
     if sub == "branch":
         return all(t in ("-a", "-r", "-v", "-vv", "--all", "--remotes", "--list", "--no-color") for t in rest)
     return sub == "remote" and all(t in ("-v", "--verbose") for t in rest)
 
 
-def for_loops_read(pipes, cmd):
+def for_loops_read(pipes, cmd, exact=True):
     """{(pipe, command): True} for each `for` header whose loop only reads: every
     command up to the end of the pipeline that holds the loop's `done` is a
     read-only command with no substitution, no assignment and no write. A
     command after the loop does not count against it when it too only reads
     and expands nothing (the loop's variable stays set). Otherwise, and when
     the text defines a function or its loops can't be paired with their
-    `done`, the whole text must read."""
+    `done`, the whole text must read. A read here is one that starts no program (runs_program) or a find
+    with only listed options; when every loop variable has a conventional name (LOOP_NAMES: not PATH, not
+    zsh's `path`), a few fixed harmless forms (harmless()) may share the line, and a command after the loop
+    may too."""
     flat = [(i, n, c) for i, parsed in enumerate(pipes) for n, c in enumerate(parsed)]
+    private = all(name in LOOP_NAMES for _, _, (_, _, toks, _, _) in flat if toks and toks[0] == "for"
+                  for name in (toks[1:toks.index("in")] if "in" in toks else toks[1:]) or ["("])
 
-    def quiet(_text, nested, toks, assigns, redirs):
-        return (not toks or toks[0] in READ_ONLY_CMDS | {"for", "done"}) and not nested and not assigns and \
+    def quiet(text, nested, toks, assigns, redirs):
+        return (not toks or toks[0] in ("for", "done") or reads_only(toks, exact and text, assigns) and
+                not runs_program(toks) or private and harmless(text)) and not nested and not assigns and \
             not (toks and toks[0] == "printf" and any(t.startswith("-v") for t in toks[1:])) and \
             not bash_write_targets(toks or [":"], redirs)
     whole = all(quiet(*c) for _, _, c in flat)
@@ -2149,7 +2259,7 @@ def for_loops_read(pipes, cmd):
                     end = flat[j][0]
                     break
         after = [c for pi, _, c in flat if pi > end] if end is not None else None
-        if after is not None and all(c[2] and "$" not in c[0] and not c[1] and not c[3] and
+        if private and after is not None and all(c[2] and "$" not in c[0] and not c[1] and not c[3] and
                                      not bash_write_targets(c[2], c[4]) and _after_reads(c[2]) for c in after):
             heads[(i, n)] = all(quiet(*c) for pi, _, c in flat if pi <= end)
     return heads
@@ -2219,7 +2329,9 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             TARGET_SET.search(cmd):
         possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
     outer_reading = scan.reading
-    loop_reads = for_loops_read(pipes, cmd)
+    # `$'...'` reaches the parts already decoded as plain quotes, so a find written with one is never read.
+    exact = not re.search(r"\$['\"]", cmd)
+    loop_reads = for_loops_read(pipes, cmd, exact)
     git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
     if git_calls and any(sets_git_config(toks, assigns, git_calls & {"fetch", "pull", "push", "remote"})
                          for parsed in pipes for _, _, toks, assigns, _ in parsed):
@@ -2229,8 +2341,16 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         kinds = []
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
         scan.dirs = here = here if after else possible
-        read_only_pipe = all(not toks or toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or validates(toks)
-                             for _, _, toks, _, _ in parsed)
+        read_only_pipe = all(not toks or (toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or
+                                          validates(toks)) and quiet(toks, assigns)
+                             for _, _, toks, assigns, _ in parsed)
+        # A find lists names for what follows it. It counts as reading only next to sinks that run nothing and
+        # write nothing: no filter (awk system(), sed e/w), no git, no reader that can run a program (rg --pre,
+        # view -c), nothing fed through xargs.
+        if any(toks and toks[0] in FIND_CMDS for _, _, toks, _, _ in parsed):
+            read_only_pipe = all(not toks or (reads_only(toks, exact and text, assigns) if toks[0] in FIND_CMDS else
+                                              toks[0] in FIND_SINKS and not assigns and sorts_only(toks))
+                                 for text, _, toks, assigns, _ in parsed)
         for n, (text, nested, toks, assigns, redirs) in enumerate(parsed):
             scan.course = row[n]  # a package runner is judged where the cds lead when each works
             kind = _kind_of(toks)
@@ -2258,7 +2378,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 packages_from_bash(body, scan, depth + 1, powershell)
             if toks or redirs:
                 scan.reading = loop_reads.get((i, n), False)
-                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe)
+                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, exact and text)
             if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
                 moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
                 new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
@@ -2311,7 +2431,90 @@ def validates(toks):
                 not any("integration-policy" in t or ".craftsman" in t for t in toks[2:]))
 
 
-def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
+FIND_CMDS = ("find", "gfind")
+# The find options that only select or print names to stdout: anything else (-exec, -delete, -fprint, -fls,
+# an option this list does not know) makes the find count as more than a read.
+FIND_READS = {"-empty", "-readable", "-writable", "-executable", "-nouser", "-nogroup", "-prune", "-depth", "-xdev",
+              "-mount", "-follow", "-true", "-false", "-print", "-print0", "-ls", "-not", "-and", "-or", "-a", "-o",
+              "!", "(", ")", "-L", "-P", "-H"}
+# The ones that take the next word as their value (a name, pattern, count or format, never an option).
+FIND_VALUE_OPTS = {"-type", "-xtype", "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex",
+                   "-iregex", "-lname", "-ilname", "-maxdepth", "-mindepth", "-newer", "-size", "-mtime", "-mmin",
+                   "-atime", "-amin", "-ctime", "-cmin", "-perm", "-user", "-group", "-uid", "-gid", "-links",
+                   "-inum", "-samefile", "-printf"}
+# What may follow a find in a pipe: programs that read stdin and print, and run nothing.
+FIND_SINKS = {"wc", "head", "tail", "grep", "egrep", "fgrep", "cut", "nl", "sort"}
+# Loop variable names that are no shell's special variable: a loop over any other name is judged as on main.
+LOOP_NAMES = {"f", "file", "d", "dir", "doc", "entry", "item", "name", "x", "fn", "filename"}
+
+
+# The commands that may share a line with a loop over the policy, matched on their text as written: a prefix
+# word with options (`command time -o "$f"`), a path, a launcher that reads project config (yarn) or anything
+# else is not one of them.
+INERT_FORM = re.compile(r"(?:(?:do|then|else|\{)\s+)*(?:(?:python3|node|git) --version|python3 -V|git ls-files)")
+
+
+def harmless(text):
+    """A command on the fixed list, written exactly so: a version check of python3, node or git, or git ls-files."""
+    return bool(INERT_FORM.fullmatch(text.strip()))
+
+
+# What the shell may expand in a bare word: a variable, a command, a glob, a brace or an escape.
+FIND_EXPANDS = re.compile(r"[$`*?\[\]{}\\'\"~]")
+RAW_WORD = re.compile(r"(?:'[^']*'|\"[^\"]*\"|[^\s'\"])+|\S")
+
+
+def _find_words(text):
+    """The find's arguments as the shell would pass them, or None when an expansion could change them: a `$`
+    outside single quotes, a backquote, or a glob, brace or backslash outside quotes."""
+    words, seen = [], False
+    for raw in RAW_WORD.findall(text or ""):
+        if re.fullmatch(r"'[^']*'|\"[^\"$`\\]*\"", raw):  # one quoted piece: -o'k' is not -o
+            word = raw[1:-1]
+        elif raw in ("\\(", "\\)", "\\!"):
+            word = raw[1]
+        elif FIND_EXPANDS.search(raw):
+            return None
+        else:
+            word = raw
+        if seen:
+            words.append(word)
+        elif os.path.basename(word).lower() in FIND_CMDS:
+            seen = True
+    return words if seen else None
+
+
+def sorts_only(toks):
+    """A sort with no output file (-o), temporary directory (-T) or compress program, which runs on the data
+    sort spills (`find -printf 'rm %p\\n' | sort --compress-program=sh`): the other sinks have none."""
+    return toks[0] != "sort" or not any(re.match(r"-[^-]*[oT]|--(o|c|t)", t) for t in toks[1:])
+
+
+def reads_only(toks, text=None, assigns=()):
+    """One simple command that, as written, only reads: a read-only program, this script's own validate-*, or a
+    find, as written in `text`, with only the options in FIND_READS / FIND_VALUE_OPTS and nothing added by an
+    xargs or an expansion."""
+    if not toks:
+        return True
+    cmd = toks[0].lower()
+    if cmd in READ_ONLY_CMDS or validates(toks):
+        return True
+    if cmd in FIND_CMDS:
+        if assigns:
+            return False  # an xargs adds words to it
+        words = _find_words(text)
+        if words is None:
+            return False
+        value = False
+        for word in words:
+            if not value and word.startswith("-") and word not in FIND_READS | FIND_VALUE_OPTS:
+                return False
+            value = not value and word in FIND_VALUE_OPTS
+        return not value
+    return False
+
+
+def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=None):
     """One simple command (already tokenized, prefix stripped)."""
     if depth > MAX_DEPTH:
         scan.floor("deny", "nested too deeply to check: wrappers more than %d levels deep" % MAX_DEPTH)
@@ -2385,6 +2588,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
             re.match(r"^--(rece|e)", x) for x in toks[max(0, i - 1):i + 1])]
     elif sub in ("checkout", "worktree"):
         named = [t for i, t in enumerate(toks) if not (i and toks[i - 1] in ("-b", "-B", "--orphan"))]
+    redirs = tuple(redirs) + tuple((">", a[len("--writes="):]) for a in assigns if a.startswith("--writes="))
     named = named + [t for op, t in redirs if op != "<<<" and not op.startswith("<<")]
     in_name = r"(^|[^\w-])integration-policy" if toks[0] in ("git", "gh") else "integration-policy"  # not in a branch's name
 
@@ -2394,7 +2598,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True):
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
     writes = bash_write_targets(toks, redirs, here)
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
-                 validates(toks) or
+                 validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
     if refs_policy and not read_only:
         scan.floor("deny", "policy tamper: `%s` touches the integration policy and may write or delete it. "
