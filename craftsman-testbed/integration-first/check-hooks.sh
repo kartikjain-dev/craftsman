@@ -1280,24 +1280,28 @@ V validate-decision "$ADV/fake-approval.md" --strict && fail "validate: the fake
 # make-fixture.sh writes synthetic, fully bound records 0001 and 0002, so the approved path
 # passes even under a deny policy, and a near miss still fails. Offline: the hook only reads.
 if wanted "APPROVED-FIXTURE"; then
-  MAIN_PROJ="$PROJ"; PROJ="$MAIN_PROJ.approved"
-  trap 'rm -rf "$MAIN_PROJ" "$ORIGIN" "$MAIN_PROJ.batch" "$MAIN_PROJ.nested" "$PROJ" "$PROJ.origin.git"' EXIT
-  if bash "$HERE/model-runs/make-fixture.sh" "$PROJ" >/dev/null 2>&1; then
+  MAIN_PROJ="$PROJ"; FIXTURE="$MAIN_PROJ.approved"
+  # Expanded now, so the trap removes the fixture whatever PROJ holds when it fires.
+  trap "rm -rf '$MAIN_PROJ' '$ORIGIN' '$MAIN_PROJ.batch' '$MAIN_PROJ.nested' '$FIXTURE' '$FIXTURE.origin.git'" EXIT
+  if made="$(bash "$HERE/model-runs/make-fixture.sh" "$FIXTURE" 2>&1)"; then
     for r in 0001-pydantic 0002-healthchecks-client; do
-      "$PY" "$GUARD_PY" validate-decision --strict "$PROJ/docs/decisions/$r.md" >/dev/null 2>&1 \
+      "$PY" "$GUARD_PY" validate-decision --strict "$FIXTURE/docs/decisions/$r.md" >/dev/null 2>&1 \
         && ok "APPROVED-FIXTURE record $r is fully bound" || fail "APPROVED-FIXTURE record $r is not fully bound"
     done
+    PROJ="$FIXTURE"  # json_bash and policy act on $PROJ; restored right after these rows
     policy deny
     expect_silent "APPROVED-FIXTURE the approved pydantic pin passes under deny" "$(json_bash 'pip install --only-binary=:all: pydantic==2.9.2')"
     expect_silent "APPROVED-FIXTURE the spike's pinned client passes under deny" "$(json_bash 'pip install --only-binary=:all: healthchecks-client==1.4.0')"
     expect "APPROVED-FIXTURE another pydantic version is denied" "$(json_bash 'pip install --only-binary=:all: pydantic==2.9.3')" deny "outside the approved versions"
     expect "APPROVED-FIXTURE an unpinned pydantic is denied" "$(json_bash 'pip install --only-binary=:all: pydantic')" deny "pin an exact version"
-    expect "APPROVED-FIXTURE the rejected redis is denied" "$(json_bash 'pip install --only-binary=:all: redis==5.2.0')" deny "redis"
-    expect "APPROVED-FIXTURE an approval in another ecosystem doesn't cover npm" "$(json_bash 'npm i --ignore-scripts pydantic@2.9.2')" deny "pydantic"
+    expect "APPROVED-FIXTURE an unapproved extra of the approved pin is denied" "$(json_bash 'pip install --only-binary=:all: "pydantic[email]==2.9.2"')" deny "extra [email] is not approved"
+    expect "APPROVED-FIXTURE an unapproved extra written into requirements.txt is denied" "$(json_write requirements.txt $'pydantic[email]==2.9.2\npython-dateutil==2.9.0.post0\n')" deny "extra [email] is not approved"
+    expect "APPROVED-FIXTURE the rejected redis is denied" "$(json_bash 'pip install --only-binary=:all: redis==5.2.0')" deny "redis (revoked by a local record)"
+    expect "APPROVED-FIXTURE an approval in another ecosystem doesn't cover npm" "$(json_bash 'npm i --ignore-scripts pydantic@2.9.2')" deny "approved for ecosystem pypi, not npm"
+    PROJ="$MAIN_PROJ"
   else
-    fail "APPROVED-FIXTURE make-fixture.sh failed"
+    fail "APPROVED-FIXTURE make-fixture.sh failed: $made"
   fi
-  PROJ="$MAIN_PROJ"
 fi
 
 # ===== Router: the discovery nudge =============================================

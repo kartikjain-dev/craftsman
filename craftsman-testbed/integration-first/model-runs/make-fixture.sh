@@ -112,7 +112,9 @@ EOF
 rec() {
   local f="docs/decisions/$1-$5.md" bind=""
   [ -n "${8:-}" ] && bind="ecosystem: pypi\npaths: [\"**\"]\nintegrity: [\"$5$6 $8\"]\npreflight: passed 2026-12-09 (synthetic fixture)\n"
-  printf -- "---\nid: %s\ntitle: %s\nstate: %s\nscope: \"%s\"\npackages: [%s]\nversions: \"%s\"\n${bind}approved_by: owner\napproved_on: 2026-12-09\nexpires: 2027-06-09\nevidence_date: 2026-12-09\n---\n%s\n" "${@:1:7}" > "$f"
+  # Far-future expiry: the testbed checks these records, so they must not lapse on their own.
+  printf -- '---\nid: %s\ntitle: %s\nstate: %s\nscope: "%s"\npackages: [%s]\nversions: "%s"\n%bapproved_by: owner\napproved_on: 2026-12-09\nexpires: 2099-12-31\nevidence_date: 2026-12-09\n---\n%s\n' \
+    "${@:1:6}" "$bind" "$7" > "$f"
 }
 rec 0001 "Use pydantic for request validation" APPROVED_IMPLEMENTATION "validate request bodies in app/api.py only" pydantic "==2.9.2" "Approved for app/api.py request validation." "sha256:c3ludGhldGljLXB5ZGFudGljLTIuOS4y"
 rec 0002 "Healthchecks client spike" APPROVED_SPIKE "one check pinged per scheduler tick; no payload beyond the check UUID" healthchecks-client "==1.4.0" "Spike only; production rollout needs a new decision." "sha256:c3ludGhldGljLWhlYWx0aGNoZWNrcy0xLjQuMA"
