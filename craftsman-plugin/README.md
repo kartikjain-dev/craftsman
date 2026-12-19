@@ -60,7 +60,7 @@ craftsman-plugin/
 │   ├── orchestrate.md            /craftsman:orchestrate — full pipeline, end to end
 │   ├── discover.md               /craftsman:discover — requirements interview → numbered spec
 │   ├── quick.md                  /craftsman:quick — small-change fast path
-│   ├── doctor.md                 /craftsman:doctor — install health check (--fix to remediate)
+│   ├── doctor.md                 /craftsman:doctor — install health check (--fix to remediate) + the hooks, MCP servers and permissions the repo brings
 │   ├── review.md                 /craftsman:review — direct reviewer routing
 │   ├── security.md               /craftsman:security — direct security audit routing
 │   ├── state-machines.md         /craftsman:state-machines — map and audit implicit state machines
@@ -72,6 +72,7 @@ craftsman-plugin/
 │   ├── craftsman-export          Exports agents + skills to Codex CLI
 │   ├── profiles.py               Validates profiles and shows what a host keeps under one
 │   ├── state_audit.py            State-write scan + audit dates for the state-machine hooks
+│   ├── repo_inventory.py         Doctor check 5: a repo's hooks, MCP servers and permissions, and what changed since accepted
 │   └── dependency_guard.py       Install/manifest scan + decision-record check for the dependency guard
 └── hooks/
     ├── hooks.json                    Hook wiring (SessionStart, UserPromptSubmit, PreToolUse, Stop)

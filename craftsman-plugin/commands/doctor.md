@@ -1,16 +1,18 @@
 ---
-description: Check the local craftsman install for known silent-failure conditions — Git Bash availability, graphify graph status, the Windows python3 Store-stub trap, and whether Claude Code's sandbox is configured with default-deny network. Prints OK or MISSING for each. Pass --fix to remediate detected issues, each one confirmed before it runs.
+description: Check the local craftsman install for known silent-failure conditions — Git Bash availability, graphify graph status, the Windows python3 Store-stub trap, and whether Claude Code's sandbox is configured with default-deny network — and list the hooks, MCP servers and permissions the repository brings, showing only what changed since you accepted them. Prints OK or MISSING for each (CHANGED or UNREADABLE for the repository check). Pass --fix to remediate detected issues, each one confirmed before it runs.
 argument-hint: "[--fix]  (no args = diagnostic only)"
 ---
 
-Check the local install for the four conditions that cause craftsman features to silently do
-nothing or run unprotected. Print **OK** or **MISSING** for each, with a one-line fix if missing. Then a summary line.
+Run five checks: the four conditions that cause craftsman features to silently do nothing or run
+unprotected, and what the current repository adds to your coding agent. Print **OK** or
+**MISSING** for each (check 5 prints **OK**, **CHANGED**, **UNREADABLE** or **ERROR**), with a
+one-line fix if missing. Then a summary line.
 
 ## Mode
 
 Arguments: $ARGUMENTS
 
-- **Default (no `--fix`):** diagnostic only. Run all four checks, print OK/MISSING, change nothing.
+- **Default (no `--fix`):** diagnostic only. Run all five checks, print OK/MISSING, change nothing.
 - **`--fix`:** after a check reports MISSING, propose its exact remediation command, ask **y/n**, and
   run it **only on `y`**. Skip any the user declines. After running a fix, re-run that one check and
   report OK / still-MISSING. Never run an install or write to the project without the per-item `y` —
@@ -116,11 +118,59 @@ There is no `--fix` remediation for this check: sandbox settings are the owner's
 what to set (`sandbox.enabled: true`, `allowUnsandboxedCommands: false`, `network.allowedDomains`
 limited to the registry an approval names) and let them edit their settings.
 
+## Check 5 — What this repository adds to your coding agent
+
+A pulled change can quietly add a hook, an MCP server or a wider permission. This check lists what
+the repository's own agent files bring (`.claude/settings.json`, `.claude/settings.local.json`,
+`.mcp.json`, `.codex/config.toml`, `.codex/hooks.json`), each with its file and line, and marks
+three things: a command that downloads and runs code (`downloads-and-runs`), a package or image
+without an exact version (`unpinned`), and a permission that skips approval (`skips-approval`).
+It is not a score. Run it from the project directory (`-I` keeps Python from loading anything the
+repository's settings put on its path):
+
+```
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo_inventory.py" scan .
+```
+
+The first time nothing is accepted yet, so it lists everything. Once the user has reviewed the
+list, they can accept it themselves:
+
+```
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/repo_inventory.py" accept .
+```
+
+From then on the same `scan .` shows only what was added (`+`), removed (`-`) or changed (`~`)
+since. The accepted list is kept outside the repository, in
+`~/.claude/craftsman-memory/repo-inventory/` (or `$CRAFTSMAN_INVENTORY_DIR`), and the script
+refuses a location inside the repository, so a pulled change can't accept itself. Results by exit
+code:
+
+- `0` → **OK**: every file was read and nothing changed since the accepted list (or the
+  repository brings nothing).
+- `1` → **CHANGED**: print the `+`/`-`/`~` lines with their marks. With no accepted list yet,
+  every item counts as new. Ask the user to review them and, if they trust them, run `accept`.
+- `2` → **UNREADABLE**: a file (or the accepted list) could not be read or parsed. Print each
+  `UNREADABLE` line. It was not checked, so it is never clean. A file over 2 MB, one with a command over 4096
+  characters, one nested too deeply to parse, and (on Python below 3.11, which has no TOML reader) `.codex/config.toml` land here too.
+- `3` → **ERROR**: it could not compare, for example because the accepted list's location
+  resolves inside the repository. Print the reason.
+
+It is read-only: it runs nothing it finds, blocks nothing, changes no settings and uses no
+network; only `accept` writes, one file outside the repository. Give the limitation with the
+result: it is a second look, not a security boundary, and it can miss hidden commands (commands
+built at run time, scripts a hook or server calls, settings from other scopes such as user,
+managed or command-line settings, and plugins the project enables). The agent's commands also run
+with the repository's `env` settings, so when in doubt run it from your own terminal.
+
+There is no `--fix` remediation for this check: there is nothing to install, and accepting the
+list is the user's own decision, so `--fix` never runs `accept`.
+
 ## Summary
 
-After all four checks, print one of:
+After all five checks, print one of:
 - **All OK** — craftsman is fully operational in this environment.
-- **N item(s) need attention** — list each missing item with its one-line fix.
+- **N item(s) need attention** — list each missing item with its one-line fix (for check 5, what
+  changed or could not be read).
 
 By default `/craftsman:doctor` is diagnostic only — it does not install or modify anything. With
 `--fix` it can remediate the detected issues, but every repair is shown and confirmed (y/n) before

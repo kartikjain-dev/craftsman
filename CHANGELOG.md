@@ -10,6 +10,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
+- `/craftsman:doctor` check 5 (`scripts/repo_inventory.py`, stdlib only): lists the hooks, MCP
+  servers, permission rules and modes a repository's Claude Code and Codex files bring, with file
+  and line, and marks commands that download and run code, packages or images without an exact
+  version, and permissions that skip approval. `accept` saves the list outside the repository;
+  later scans show only what was added, removed or changed. Unreadable files are reported, never
+  clean. Read-only apart from `accept`, and a second look, not a security boundary: it can miss
+  hidden commands.
 - Shorter text in every session: agent descriptions and the session-start reminder drop details that
   each agent's own file already holds. Trigger phrases and rules are unchanged and now tested.
 - Draft optimization profiles (`cw.profile.v1`): `economy`, `balanced`, `deep` and `local-first`, as
