@@ -266,8 +266,12 @@ py_mutant "bun add --trust runs no scripts (2nd, 6)" "TRUST" '"trusts = prefix =
 py_mutant "one name rule for every ecosystem (2nd, 7)" "NAMES" '"if eco in (\"\", \"pypi\"):"' '"if True:"'
 py_mutant "a copy into a directory not seen (2nd, 8)" "COPY" '"out += [f for f in (dest + \"/\" +"' '"out += [] and [f for f in (dest + \"/\" +"'
 py_mutant "option values read as packages (2nd, 9)" "PROSE" '"\"--omit\", \"--include\", "' '""'
-py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '"reads_only(toks)) and not nested and"' '"reads_only(toks)) and"'
-py_mutant "an xargs option value taken for the program (XARGS)" "XARGS" '"i += 2  # -I {} / -E END"' '"i += 1  # -I {} / -E END"'
+py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '"                   not nested and not bash_write_targets"' '"                   not bash_write_targets"'
+py_mutant "a loop reader with a variable set for it counts as reading (LOOP)" "LOOP" '"reads_only(toks)) and not assigns and"' '"reads_only(toks)) and"'
+py_mutant "a nested while ends the outer loop early (LOOP)" "LOOP" '"level += 1 if opens[j] else"' '"level += 1 if firsts[j] == \"for\" else"'
+py_mutant "any find option counts as reading (FIND)" "FIND" '"or t in FIND_READS or"' '"or True or"'
+py_mutant "a find next to a filter counts as reading (FIND)" "FIND" '"read_only_pipe = all(not toks or (reads_only"' '"read_only_pipe = all(not toks or toks[0] in FILTERS or (reads_only"'
+py_mutant "a reader fed words by xargs next to a find counts as reading (FIND)" "FIND" '"(reads_only(toks) and not assigns)"' '"reads_only(toks)"'
 
 # Third review, of 1b781f5.
 py_mutant "a program reading <(...) not judged (3rd, H1)" "HEREDOC-RUN" '"\"/dev/fd/63\" in toks + [t for _, t in redirs]"' '"False"'
