@@ -3557,6 +3557,14 @@ def binding_problems(fm, eco, name, spec, flags, root, dirs, owners):
     for where in places:
         if where and fm.get("paths") and not in_paths(fm, where):
             errs.append("%s is outside the approved paths %s" % (where, ", ".join(_as_list(fm["paths"]))))
+    extras = re.match(r"^\s*[\w.-]+\s*\[([^\]]*)\]", spec or "") if norm(eco) == "pypi" else None
+    if extras:  # an extra pulls in packages of its own: the record must name name[extra] itself
+        wanted = {norm(x) for x in extras.group(1).split(",") if x.strip()}
+        listed = [re.match(r"^\s*([\w.-]+)\s*\[([^\]]*)\]", str(p)) for p in _as_list(fm.get("packages"))]
+        if not any(m and norm(m.group(1)) == norm(name) and wanted <= {norm(x) for x in m.group(2).split(",")}
+                   for m in listed):
+            errs.append("the extra [%s] is not approved: list %s[%s] in packages" % (
+                extras.group(1).strip(), name, extras.group(1).strip()))
     src = source_of(spec)
     if src != "registry" and str(fm.get("source", "")).strip() != spec.strip():
         errs.append("source %s (%s) is not the approved source" % (src, spec[:80]))
