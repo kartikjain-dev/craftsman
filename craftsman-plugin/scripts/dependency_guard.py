@@ -209,47 +209,6 @@ READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep
 # The only environment a quiet reader or filter may be given: locale and display settings. Anything else
 # (LESSOPEN, PAGER, BAT_OPTS, LD_PRELOAD, RIPGREP_CONFIG_PATH ...) can name a program for it to start.
 SAFE_ENV = re.compile(r"^(LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES|GREP_COLOR\w*)=")
-# Commands that, run on their own, set something later commands on the line inherit.
-SETS_STATE = {"export", "declare", "typeset", "local", "readonly", "set", "setopt", "alias", "unalias", "source", ".",
-              "eval", "unset", "hash", "enable", "shopt", "function", "builtin", "trap", "zmodload", "autoload",
-              "read", "mapfile", "readarray", "let", "getopts", "vared", "zparseopts"}
-
-
-# Rough text form of sets_state(), for bodies scanned before the line is parsed.
-LINE_SETS = re.compile(r"(?:^|[\s;&|(`])(?:(?:" + "|".join(re.escape(w) for w in sorted({
-    "export", "declare", "typeset", "local", "readonly", "set", "setopt", "alias", "source", "eval", "unset",
-    "hash", "enable", "shopt", "function", "trap", "read", "mapfile", "readarray", "let", "getopts", "vared"})) +
-    r")\b|\.\s|\(\(|printf\s+-v|(?!(?:LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES)=)[A-Za-z_]\w*\+?=)")
-
-
-STATE_PREFIXES = {"noglob", "nocorrect", "-", "builtin", "command", "exec"}
-# The same on a statement's raw text, which the tokenizer rewrites for `PATH[0]=...`.
-RAW_ASSIGN = re.compile(r"(?:(?:noglob|nocorrect|-|builtin|command|exec)\s+)*[A-Za-z_]\w*(?:\[[^\]]*\]=|\+=)")
-ZSH_SPECIAL = {"path", "fpath", "cdpath", "manpath", "mailpath", "module_path", "psvar", "watch",
-               "histchars", "prompt", "signals", "argv", "options", "parameters", "aliases",
-               "functions", "commands", "builtins", "galiases", "saliases", "dis_aliases"}
-
-
-def sets_state(toks, assigns):
-    """True when a statement sets something later commands inherit: an assignment outside SAFE_ENV
-    (alone or on a command, as in `LESSOPEN=... sh -c ...`), a SETS_STATE builtin, printf -v,
-    arithmetic `((x=...))`, or a for/select variable that isn't a conventional loop name."""
-    if any(ASSIGNMENT.match(a) and not SAFE_ENV.match(a) for a in assigns):
-        return True
-    while toks and toks[0] in STATE_PREFIXES:  # zsh precommand modifiers: `noglob export ...`
-        toks = toks[1:]
-    if not toks:
-        return False
-    if toks[0] in SETS_STATE or toks[0].startswith("((") or toks[0] == "printf" and any(t.startswith("-v") for t in toks[1:]):
-        return True
-    if toks[0] in ("for", "select"):
-        names = toks[1:toks.index("in")] if "in" in toks else toks[1:]
-        # A plain lowercase name sets a shell variable that nothing inherits; capitals (PATH, IFS,
-        # LESSOPEN) and zsh's tied arrays (path, fpath ...) change what runs.
-        return not names or any(not re.fullmatch(r"[a-z_][a-z0-9_]*", n) or n in ZSH_SPECIAL for n in names)
-    return False
-# A function definition, `name() ...` (zsh: also `() ...`): it can take a reader's name (`cat() { rm "$1"; }`).
-FUNC_DEF = re.compile(r"(?:^|[\s;&|({])[^\s;&|(){}<>]*\s*\(\s*\)")
 # Options a reader that could start a program may still take, all spelled out (getopt abbreviations,
 # such as ag --pag, are not on these lists).
 QUIET_READER_OPTS = {
@@ -278,7 +237,24 @@ def runs_program(toks, assigns=()):
     if cmd == "ag":
         return any(re.match(r"^--pa", a) for a in args)
     if cmd == "bat":
-        return any(re.match(r"^--(pager|config-file)(=|$)", a) for a in args)
+        return any(re.match(r"^--(pa|config-f)", a) for a in args)  # also clap's abbreviations
+    if cmd == "git":
+        # Before the subcommand: -c / --config-env set a pager, fsmonitor or alias; -p/--paginate
+        # start the pager; --exec-path moves the subcommands. Anywhere: grep -O opens files in a
+        # program, --ext-diff runs the configured diff program.
+        # A -c that only turns the pager off or sets colours or quoting runs nothing.
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            if args[i].startswith("-c"):
+                value = args[i][2:] or (args[i + 1] if i + 1 < len(args) else "")
+                if not re.match(r"^(core\.pager=(cat)?|color\.[a-z.]+=[a-z]*|core\.quotepath=[a-z]*)$", value):
+                    return True
+                i += 1 if args[i][2:] else 2
+                continue
+            if re.match(r"^(--config-env|-p$|--paginate$|--exec-path)", args[i]):
+                return True
+            i += 2 if args[i] in ("-C", "--git-dir", "--work-tree", "--namespace") else 1
+        return any(re.match(r"^(-O|--open-files-in-pager|--ext-diff)", a) for a in args)
     if cmd in QUIET_READER_OPTS:
         return any((a.startswith("-") or a.startswith("+")) and a != "-" and not QUIET_READER_OPTS[cmd].match(a)
                    for a in args)
@@ -2161,10 +2137,6 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         return scan
     cmd = cmd.replace(OP, "")
     scan.said = scan.said or ("" if powershell else cmd)
-    # Before any body runs (heredocs below), a rough look at the raw text: anything that may set state
-    # taints what the bodies read. The full check on the parsed line follows.
-    outer_taint = getattr(scan, "taint", False)
-    scan.taint = outer_taint or FUNC_DEF.search(cmd) is not None or LINE_SETS.search(cmd) is not None
     if powershell:
         cmd, bodies = split_here_strings(cmd)
         for body in bodies:
@@ -2227,21 +2199,16 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     # unsafe: a builtin, a function, a `+=` or an option the list does not name keeps the line a non-read.
     # `$'...'` reaches the parts already decoded as plain quotes, so a find written with one is never read.
     exact = not re.search(r"\$['\"]", cmd)
-    # A statement that sets something the rest of the line inherits (`LESSOPEN=...;`, `export PAGER=...`,
-    # an alias or function) can make a later reader start a program, so no part of the line is a quiet read.
-    # A nested body (sh -c, eval, $(...)) inherits the taint of the line that runs it.
-    tainted = outer_taint or FUNC_DEF.search(cmd) is not None or any(
-        sets_state(toks, assigns) or RAW_ASSIGN.match(text.strip())
-        for parsed in pipes for text, _, toks, assigns, _ in parsed)
-    scan.taint = tainted
 
     def reads(parsed):
-        return not tainted and all((not toks or toks[0] in ("for", "done") or
+        return all((not toks or toks[0] in ("for", "done") or
                                     reads_only(toks, exact and text, assigns) and not runs_program(toks)) and
                    not assigns and not nested and not bash_write_targets(toks or [":"], redirs)
                    for text, nested, toks, assigns, redirs in parsed)
+    private = all(name in LOOP_NAMES for parsed in pipes for _, _, toks, _, _ in parsed if toks and toks[0] == "for"
+                  for name in (toks[1:toks.index("in")] if "in" in toks else toks[1:]) or ["("])
     def inert(parsed):
-        return all(  # a loop variable outside LOOP_NAMES already taints the line (sets_state)
+        return private and all(
             toks and harmless(text) and not assigns and not nested and
             not bash_write_targets(toks, redirs)
             for text, nested, toks, assigns, redirs in parsed)
@@ -2257,14 +2224,14 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         scan.dirs = here = here if after else possible
         read_only_pipe = all(not toks or (toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or
                                           validates(toks)) and quiet(toks, assigns)
-                             for _, _, toks, assigns, _ in parsed) and not tainted
+                             for _, _, toks, assigns, _ in parsed)
         # A find lists names for what follows it. It counts as reading only next to sinks that run nothing and
         # write nothing: no filter (awk system(), sed e/w), no git, no reader that can run a program (rg --pre,
         # view -c), nothing fed through xargs.
         if any(toks and toks[0] in FIND_CMDS for _, _, toks, _, _ in parsed):
             read_only_pipe = all(not toks or (reads_only(toks, exact and text, assigns) if toks[0] in FIND_CMDS else
                                               toks[0] in FIND_SINKS and not assigns and sorts_only(toks))
-                                 for text, _, toks, assigns, _ in parsed) and not tainted
+                                 for text, _, toks, assigns, _ in parsed)
         for n, (text, nested, toks, assigns, redirs) in enumerate(parsed):
             scan.course = row[n]  # a package runner is judged where the cds lead when each works
             kind = _kind_of(toks)
@@ -2294,7 +2261,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None][None in possible:])
                 here = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
         fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
-    scan.dirs, scan.course, scan.reading, scan.taint = entry_dirs, entry_course, outer_reading, outer_taint
+    scan.dirs, scan.course, scan.reading = entry_dirs, entry_course, outer_reading
     if state["open"] and depth == 0:
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
     return scan

@@ -158,8 +158,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
     listed options. `sed` may print, delete and substitute; `awk` takes -F/-v and one program without
     system()/getline/a pipe/a redirect/@; `less`, `more` and `view` take short lists of options;
     `rg --pre`, `ag --pager`, `bat --pager` and `sort --compress-program` start programs.
-  - The same holds inside a read loop, and nothing on a line that sets a variable, exports, sources
-    or defines a function (`cat() { rm "$1"; }`) counts as a read.
+  - `git` with `--config-env`, `-p`/`--paginate`, `--exec-path` or a `-c` before the subcommand, or
+    with `grep -O`, `--open-files-in-pager` or `--ext-diff`, starts a program too. A `-c` that only
+    sets `core.pager=cat`, a `color.*` value or `core.quotepath` is still a read.
+  - The same holds inside a read loop and next to a `find`.
+  - Not covered: a statement earlier on the line that changes what a later reader runs (`export
+    LESSOPEN=...; less ...`, a function or alias named like a reader, `BASH_CMDS[cat]=...`). Main
+    has the same gap; it is tracked separately.
   - So `ls .craftsman/* | awk '{system("rm " $0)}'` and `for f in .craftsman/*; do rg --pre rm . "$f"; done`
     are denied. Fails safe: an unlisted option on these tools, next to a policy path, is denied too.
 - Dependency guard: a `cd` in a `{ }` group that is a later part of a pipeline now counts for the
