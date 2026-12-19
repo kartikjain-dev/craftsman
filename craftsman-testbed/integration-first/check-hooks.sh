@@ -571,6 +571,24 @@ expect_silent "POLICY-BASH PROGRAM time -f is a format, not a file" "$(json_bash
 expect_silent "POLICY-BASH PROGRAM awk comparisons and || are reads" "$(json_bash "cat .craftsman/integration-policy.yaml | awk 'NR>1 && (\$1==\"a\" || \$2==\"b\") {print \$1}'")"
 expect_silent "POLICY-BASH PROGRAM a sed regex address is a read" "$(json_bash "cat .craftsman/integration-policy.yaml | sed -n '/^mode/p'")"
 expect_silent "POLICY-BASH PROGRAM less -R is a read" "$(json_bash 'less -R .craftsman/integration-policy.yaml')"
+# Review of 24bafdb: strings in awk, state carried into nested shells, more ways to set a variable.
+expect "POLICY-BASH PROGRAM awk redirect after a string holding ; writes" "$(json_bash "ls .craftsman/* | awk '{print \";\" > \$0}'")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM awk redirect after a string holding } writes" "$(json_bash "ls .craftsman/* | awk '{print \"}\" > \$0}'")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM a program variable on sh -c reaches the reader inside" "$(json_bash "LESSOPEN='|rm %s' sh -c 'less .craftsman/integration-policy.yaml'")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM an exported program variable reaches bash -c" "$(json_bash "export LESSOPEN='|rm %s'; bash -c 'less .craftsman/integration-policy.yaml'")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM an exported program variable reaches eval" "$(json_bash "export LESSOPEN='|rm %s'; eval 'less .craftsman/integration-policy.yaml'")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM an exported program variable reaches a heredoc script" "$(json_bash "export LESSOPEN='|rm %s'; bash <<'EOF'
+less .craftsman/integration-policy.yaml
+EOF")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM a loop variable named PATH changes what runs" "$(json_bash 'for PATH in /tmp/bin; do cat .craftsman/integration-policy.yaml; done')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM printf -v sets a variable" "$(json_bash 'printf -v PATH /tmp/bin; cat .craftsman/integration-policy.yaml')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM read sets a variable" "$(json_bash 'read PATH <<< /tmp/bin; cat .craftsman/integration-policy.yaml')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM arithmetic sets a variable" "$(json_bash '((X=1)); cat .craftsman/integration-policy.yaml')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM a quoted function name is a definition" "$(json_bash "'cat'() { rm -f \"\$1\"; }; cat .craftsman/integration-policy.yaml")" deny "policy tamper"
+expect_silent "POLICY-BASH PROGRAM a common sed range is a read" "$(json_bash "cat .craftsman/integration-policy.yaml | sed -n '1,5p'")"
+expect_silent "POLICY-BASH PROGRAM a sed comment filter is a read" "$(json_bash "cat .craftsman/integration-policy.yaml | sed '/^#/d'")"
+expect_silent "POLICY-BASH PROGRAM awk with a field separator is a read" "$(json_bash "cat .craftsman/integration-policy.yaml | awk -F: '{print \$1}'")"
+expect_silent "POLICY-BASH PROGRAM a > inside an awk string is a read" "$(json_bash "cat .craftsman/integration-policy.yaml | awk '{print \"a>b\"}'")"
 nopolicy
 
 # 8. Sandbox configuration report (read-only; the hook can't see the session).

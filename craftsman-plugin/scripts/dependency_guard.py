@@ -211,9 +211,33 @@ READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep
 SAFE_ENV = re.compile(r"^(LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES|GREP_COLOR\w*)=")
 # Commands that, run on their own, set something later commands on the line inherit.
 SETS_STATE = {"export", "declare", "typeset", "local", "readonly", "set", "setopt", "alias", "unalias", "source", ".",
-              "eval", "unset", "hash", "enable", "shopt", "function", "builtin", "trap", "zmodload", "autoload"}
+              "eval", "unset", "hash", "enable", "shopt", "function", "builtin", "trap", "zmodload", "autoload",
+              "read", "mapfile", "readarray", "let", "getopts", "vared", "zparseopts"}
+
+
+# Rough text form of sets_state(), for bodies scanned before the line is parsed.
+LINE_SETS = re.compile(r"(?:^|[\s;&|(`])(?:(?:" + "|".join(re.escape(w) for w in sorted({
+    "export", "declare", "typeset", "local", "readonly", "set", "setopt", "alias", "source", "eval", "unset",
+    "hash", "enable", "shopt", "function", "trap", "read", "mapfile", "readarray", "let", "getopts", "vared"})) +
+    r")\b|\.\s|\(\(|printf\s+-v|(?!(?:LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES)=)[A-Za-z_]\w*\+?=)")
+
+
+def sets_state(toks, assigns):
+    """True when a statement sets something later commands inherit: an assignment outside SAFE_ENV
+    (alone or on a command, as in `LESSOPEN=... sh -c ...`), a SETS_STATE builtin, printf -v,
+    arithmetic `((x=...))`, or a for/select variable that isn't a conventional loop name."""
+    if any(ASSIGNMENT.match(a) and not SAFE_ENV.match(a) for a in assigns):
+        return True
+    if not toks:
+        return False
+    if toks[0] in SETS_STATE or toks[0].startswith("((") or toks[0] == "printf" and any(t.startswith("-v") for t in toks[1:]):
+        return True
+    if toks[0] in ("for", "select"):
+        names = toks[1:toks.index("in")] if "in" in toks else toks[1:]
+        return not names or any(n not in LOOP_NAMES for n in names)
+    return False
 # A function definition, `name() ...` (zsh: also `() ...`): it can take a reader's name (`cat() { rm "$1"; }`).
-FUNC_DEF = re.compile(r"(?:^|[\s;&|({])[\w.:@+-]*\s*\(\s*\)")
+FUNC_DEF = re.compile(r"(?:^|[\s;&|({])[^\s;&|(){}<>]*\s*\(\s*\)")
 # Options a reader that could start a program may still take, all spelled out (getopt abbreviations,
 # such as ag --pag, are not on these lists).
 QUIET_READER_OPTS = {
@@ -228,7 +252,7 @@ SED_SAFE = re.compile(r"^\s*(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?\
 SED_OPTS = re.compile(r"^(-[nErszu]+|--(quiet|silent|regexp-extended|separate|null-data|unbuffered))$")
 # What makes an awk program start a program or write a file: system(), getline, close/fflush, a pipe
 # (| or |&, not ||), a print redirect, or a gawk @ directive or indirect call.
-AWK_RUNS = re.compile(r"\bsystem\b|\bgetline\b|\bclose\b|\bfflush\b|@|(?<!\|)\|(?!\|)|\bprintf?\b[^;}]*>")
+AWK_RUNS = re.compile(r"\bsystem\b|\bgetline\b|\bclose\b|\bfflush\b|@|(?<!\|)\|(?!\|)|\bprintf?\b[\s\S]*>")
 
 
 def runs_program(toks, assigns=()):
@@ -262,7 +286,8 @@ def runs_program(toks, assigns=()):
                 return True  # -f, -e, --source, --include, -W exec ...: a program from elsewhere
             progs.append(a)
             break
-        return not progs or any(AWK_RUNS.search(p) for p in progs)
+        bare = [re.sub(r'"(?:\\.|[^"\\\n])*"', '""', p) for p in progs]
+        return not progs or any('"' in re.sub(r'""', "", b) or AWK_RUNS.search(b) for b in bare)
     if cmd in ("sed", "gsed"):
         scripts, i, given = [], 0, False
         while i < len(args):
@@ -2123,6 +2148,10 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         return scan
     cmd = cmd.replace(OP, "")
     scan.said = scan.said or ("" if powershell else cmd)
+    # Before any body runs (heredocs below), a rough look at the raw text: anything that may set state
+    # taints what the bodies read. The full check on the parsed line follows.
+    outer_taint = getattr(scan, "taint", False)
+    scan.taint = outer_taint or FUNC_DEF.search(cmd) is not None or LINE_SETS.search(cmd) is not None
     if powershell:
         cmd, bodies = split_here_strings(cmd)
         for body in bodies:
@@ -2187,19 +2216,18 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     exact = not re.search(r"\$['\"]", cmd)
     # A statement that sets something the rest of the line inherits (`LESSOPEN=...;`, `export PAGER=...`,
     # an alias or function) can make a later reader start a program, so no part of the line is a quiet read.
-    tainted = FUNC_DEF.search(cmd) is not None or any(
-        toks and toks[0] in SETS_STATE or not toks and not all(SAFE_ENV.match(a) for a in assigns)
-        for parsed in pipes for _, _, toks, assigns, _ in parsed)
+    # A nested body (sh -c, eval, $(...)) inherits the taint of the line that runs it.
+    tainted = outer_taint or FUNC_DEF.search(cmd) is not None or any(
+        sets_state(toks, assigns) for parsed in pipes for _, _, toks, assigns, _ in parsed)
+    scan.taint = tainted
 
     def reads(parsed):
         return not tainted and all((not toks or toks[0] in ("for", "done") or
                                     reads_only(toks, exact and text, assigns) and not runs_program(toks)) and
                    not assigns and not nested and not bash_write_targets(toks or [":"], redirs)
                    for text, nested, toks, assigns, redirs in parsed)
-    private = all(name in LOOP_NAMES for parsed in pipes for _, _, toks, _, _ in parsed if toks and toks[0] == "for"
-                  for name in (toks[1:toks.index("in")] if "in" in toks else toks[1:]) or ["("])
     def inert(parsed):
-        return private and all(
+        return all(  # a loop variable outside LOOP_NAMES already taints the line (sets_state)
             toks and harmless(text) and not assigns and not nested and
             not bash_write_targets(toks, redirs)
             for text, nested, toks, assigns, redirs in parsed)
@@ -2252,7 +2280,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None][None in possible:])
                 here = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
         fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
-    scan.dirs, scan.course, scan.reading = entry_dirs, entry_course, outer_reading
+    scan.dirs, scan.course, scan.reading, scan.taint = entry_dirs, entry_course, outer_reading, outer_taint
     if state["open"] and depth == 0:
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
     return scan
