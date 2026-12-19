@@ -37,7 +37,6 @@ Python 3.11+ (tomllib), so older Pythons report .codex/config.toml as unreadable
 
 import bisect
 import hashlib
-import itertools
 import json
 import os
 import re
@@ -81,10 +80,11 @@ KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"}
 FETCH_OUT_OPTS = {"-o", "-O", "--output", "--output-document"}
 # The saved-then-run rule of 9136414, kept on the raw text so a form the token scan can't follow (eval "...",
 # ssh host '...', node -e "require(...)") is still caught. 9136414 re-scanned the text once per download, which
-# was quadratic; _saved_then_run gives the same verdict, or more, from a few passes over the text.
+# was quadratic; _saved_then_run applies the same rule in a few passes over the text (see its docstring for
+# where it deliberately differs).
 FETCH_WORD = re.compile(rf"\b{FETCH}", re.I)
 OUT_OPTION = re.compile(r"(?<=\s)(?:-o|-O|--output|--output-document|-OutFile)[\s=]+(\S+)", re.I)
-SEPARATOR = re.compile(r"&&|;|\|\||\n")
+SEPARATOR = re.compile(r"(?=(&&|;|\|\||\n))")  # a lookahead, so ||| and &&& yield every separator in them
 RUN_WORD = re.compile(rf"(?:{INTERP}|source|\.)", re.I)
 MAX_ARGS = 256  # server arguments read one by one for marks; more are cut and marked too-long
 # Claude Code settings that run a command, and Codex's notify.
@@ -315,51 +315,89 @@ def _base(path):
     return re.split(r"[\\/]", path)[-1].lower()
 
 
+def _trie(names):
+    """A regex matching any of the names, longest first, with shared prefixes factored out, so finding them
+    costs about the length of the longest name at each place instead of one try per name."""
+    root = {}
+    for name in names:
+        node = root
+        for c in name:
+            node = node.setdefault(c, {})
+        node[""] = {}
+
+    def emit(node):
+        out = ""
+        while len(node) == 1 and "" not in node:  # a chain with no branch and no end: no group needed
+            (c, node), = node.items()
+            out += re.escape(c)
+        alts = [re.escape(c) + emit(child) for c, child in sorted(node.items()) if c]
+        if not alts:
+            return out
+        return out + "(?:" + "|".join(alts + ([""] if "" in node else [])) + ")"
+    return emit(root)
+
+
 def _saved_then_run(text):
-    """The 9136414 rule: a file saved by a fetcher's -o/-O/--output (or -OutFile) whose name is later in the first
-    word after a separator (; && || or a newline), or, after an optional sudo and an interpreter, in one of its
-    options or its first operand. Words are runs of non-space, as 9136414 read them, so this sees inside quotes
-    (eval "...", ssh host '...', node -e "require('./f')"). Each step is a pass over the text, so a long command
-    can't make it re-scan."""
+    """The 9136414 rule: a file saved by a fetcher's -o/-O/--output whose name is later in the first word after a
+    separator (; && ||), or, after an optional sudo and an interpreter, in one of its options or its first
+    operand. Words are runs of non-space, as 9136414 read them, so this sees inside quotes (eval "...",
+    ssh host '...', node -e "require('./f')"). Each name counts only from its own download on, and matching is
+    case-insensitive on the text as written (never on a lowercased copy, whose offsets can differ).
+    Deliberately broader than 9136414: -OutFile, doas, a newline as a separator, every -o on a fetch line, and
+    "-o f;" seeing its own ;. Deliberately narrower: a name of /dev/null, -, ., .. or nothing is not a download.
+    Each step is a pass over the text, so a long command can't make it re-scan."""
     fetchers = [m.end() for m in FETCH_WORD.finditer(text)]
     if not fetchers:
         return False
     newlines = [i for i, c in enumerate(text) if c == "\n"]
-    names, first = set(), None
+    since = {}  # name -> where its first download's value starts
     for m in OUT_OPTION.finditer(text):
         k = bisect.bisect_right(fetchers, m.start() - 1) - 1  # a fetcher earlier on the same line, as .*? allowed
         if k < 0 or bisect.bisect_left(newlines, fetchers[k]) != bisect.bisect_left(newlines, m.start() - 1):
             continue
         raw = m.group(1)
         for value in (raw.strip("\"'"), raw.rstrip(";&|)").strip("\"'").rstrip(";&|)")):
-            if value != "/dev/null":
-                name = _base(value)
-                if name not in ("", ".", ".."):
-                    names.add(name)
-                    first = m.start(1) if first is None else min(first, m.start(1))  # "-o f;" ends at its own ;
-    if not names:
+            name = re.split(r"[\\/]", value)[-1]  # as written: lowercasing can change it (İ), re.I compares
+            if value not in ("/dev/null", "-") and name not in ("", "-", ".", ".."):
+                since[name] = min(since.get(name, m.start(1)), m.start(1))
+    if not since:
         return False
-    low = text.lower()
-    occurs = re.compile("(?=(?:%s))" % "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)))
+    since_lower = {}  # the same, by lowercased name: the text matches a name case-insensitively
+    for name, at in since.items():
+        since_lower[name.lower()] = min(since_lower.get(name.lower(), at), at)
+
+    def downloaded(found, at):
+        """The name found here, or a shorter saved name found at the same place, was downloaded before it."""
+        low = found.lower()
+        if since_lower.get(low, -1) <= at:
+            return True  # downloaded already, or case folding beyond lower(): count it, so the check is only broader
+        return any(since_lower.get(low[:k], at + 1) <= at for k in lengths if k < len(low))
+    lengths = sorted({len(k) for k in since_lower})  # few: their sum is under the 4096-character cap
+    occurs = re.compile("(?=(%s))" % _trie(since), re.I)
     words = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
     starts = [w[0] for w in words]
-    last = [-1] * len(words)  # where the last saved name starts inside each word (-1: none)
-    w = 0
-    for m in occurs.finditer(low, first):
-        while w < len(words) and words[w][1] <= m.start():
+    last = [-1] * len(words)  # where the last saved name, already downloaded there, starts in each word
+    w, first = 0, min(since.values())
+    for m in occurs.finditer(text, first):
+        at = m.start()
+        if not downloaded(m.group(1), at):
+            continue  # a name before its own download
+        while w < len(words) and words[w][1] <= at:
             w += 1
-        if w < len(words) and words[w][0] <= m.start():
-            last[w] = m.start()
-    hit_on = [False] * (len(words) + 1)  # a hit in word i, or in the options run that starts there
+        if w < len(words) and words[w][0] <= at:
+            last[w] = at
+    hit_on = [False] * (len(words) + 1)  # a hit in word i, or in the run of options that starts there
     for i in range(len(words) - 1, -1, -1):
-        hit_on[i] = last[i] >= 0 or text.startswith("-", words[i][0]) and hit_on[i + 1]
+        option = words[i][1] - words[i][0] > 1 and text.startswith("-", words[i][0])
+        hit_on[i] = last[i] >= 0 or option and hit_on[i + 1]
     for sep in SEPARATOR.finditer(text, first):
-        i = bisect.bisect_right(starts, sep.end()) - 1
-        if i < 0 or words[i][1] <= sep.end():
+        end = sep.start() + len(sep.group(1))
+        i = bisect.bisect_right(starts, end) - 1
+        if i < 0 or words[i][1] <= end:
             i += 1  # the separator ends a word, or there is space after it
         if i >= len(words):
             break
-        begin = max(sep.end(), words[i][0])
+        begin = max(end, words[i][0])
         if last[i] >= begin:
             return True
         word = text[begin:words[i][1]]
@@ -369,6 +407,29 @@ def _saved_then_run(text):
         if RUN_WORD.fullmatch(word) and hit_on[i + 1]:
             return True
     return False
+
+
+def _script(prog, args):
+    """(runs code from the command line, the script file it runs or "", reads its program from stdin)."""
+    shell = bool(re.fullmatch(r"(?:ba|z|da|k|fi)?sh", prog))
+    takes_value = {"-o", "-O", "--rcfile", "--init-file"} if shell else {"-W", "-X"} if prog.startswith(
+        "python") else {"-r", "--require", "-I"} if prog in ("node", "ruby", "perl") else set()
+    stdin, i = False, 0
+    while i < len(args) and args[i].startswith("-"):
+        a = args[i]
+        if _code_option(prog, a):
+            return True, "", False
+        if a in ("-", "--"):
+            stdin = stdin or a == "-"
+            i += 1
+            break
+        if shell and re.fullmatch(r"-[A-Za-z]*s[A-Za-z]*", a):
+            stdin = True  # sh -s: the program comes from stdin, the rest are its arguments
+        i += 2 if a in takes_value else 1
+    if stdin:
+        return False, "", True
+    script = args[i] if i < len(args) else ""
+    return False, script, script in ("", "-")
 
 
 def _code_option(prog, opt):
@@ -405,14 +466,12 @@ def _fetch_runs(text, fetched=None, depth=0):
             code = _code_arg(args) if interp else None
             if code is not None and depth < 4 and _fetch_runs(code, fetched, depth + 1):
                 return True
-            lead = list(itertools.takewhile(lambda a: a.startswith("-"), args))
-            runs_code = any(_code_option(prog, o) for o in lead)
-            script = args[len(lead)] if interp and not runs_code and len(args) > len(lead) else ""
+            runs_code, script, stdin = _script(prog, args) if interp else (False, "", False)
             raw = _base(next((a for a in argv if not re.match(r"^[A-Za-z_]\w*=", a) and a.lower() not in KEYWORDS),
                              ""))
             if fetched and (prog in fetched or raw in fetched or _base(script) in fetched):
                 return True
-            if piped_fetch and interp and not runs_code and script in ("", "-"):
+            if piped_fetch and interp and not runs_code and stdin:
                 return True  # the interpreter reads its program from the pipe
             if prog in FETCHERS:
                 piped_fetch = True
