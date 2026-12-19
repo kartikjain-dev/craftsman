@@ -79,11 +79,13 @@ INTERP_WORD = re.compile(rf"{INTERP}|iex|invoke-expression|source|\.", re.I)
 WRAPPERS = {"sudo", "doas", "env", "nohup", "exec", "command", "nice", "time", "busybox", "stdbuf", "timeout", "xargs"}
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"}
 FETCH_OUT_OPTS = {"-o", "-O", "--output", "--output-document"}
-# The original saved-then-run check, kept on the raw text so a form the token scan can't follow (eval "...",
-# ssh host '...', bash -o pipefail -c "...") is still caught. Its re-scan was quadratic; _saved_then_run is
-# the same rule in one pass over the words.
-FETCH_TO_FILE = re.compile(rf"\b{FETCH}.*?\s(?:-o|-O|--output|--output-document|-OutFile)[\s=]+(\S+)", re.I)
-RAW_WORD = re.compile(r"&&|\|\||[;\n]|[^\s;&|()<>'\"`]+")
+# The saved-then-run rule of 9136414, kept on the raw text so a form the token scan can't follow (eval "...",
+# ssh host '...', node -e "require(...)") is still caught. 9136414 re-scanned the text once per download, which
+# was quadratic; _saved_then_run gives the same verdict, or more, from a few passes over the text.
+FETCH_WORD = re.compile(rf"\b{FETCH}", re.I)
+OUT_OPTION = re.compile(r"(?<=\s)(?:-o|-O|--output|--output-document|-OutFile)[\s=]+(\S+)", re.I)
+SEPARATOR = re.compile(r"&&|;|\|\||\n")
+RUN_WORD = re.compile(rf"(?:{INTERP}|source|\.)", re.I)
 MAX_ARGS = 256  # server arguments read one by one for marks; more are cut and marked too-long
 # Claude Code settings that run a command, and Codex's notify.
 COMMAND_SETTINGS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
@@ -314,36 +316,76 @@ def _base(path):
 
 
 def _saved_then_run(text):
-    """A file a fetcher saved (-o/-O/--output/-OutFile), later run as the first word of a statement, or as the
-    script of an interpreter there. Quotes are not words, so this also reads inside eval "...", ssh '...' and
-    -c strings. Linear: one pass to collect the files, one pass over the words."""
-    saved = []
-    for m in FETCH_TO_FILE.finditer(text):
-        target = m.group(1).strip("\"'").rstrip(";&|)")
-        if target and target not in ("/dev/null", "-") and not target.startswith("-"):
-            saved.append((m.end(), _base(target)))
-    if not saved:
+    """The 9136414 rule: a file saved by a fetcher's -o/-O/--output (or -OutFile) whose name is later in the first
+    word after a separator (; && || or a newline), or, after an optional sudo and an interpreter, in one of its
+    options or its first operand. Words are runs of non-space, as 9136414 read them, so this sees inside quotes
+    (eval "...", ssh host '...', node -e "require('./f')"). Each step is a pass over the text, so a long command
+    can't make it re-scan."""
+    fetchers = [m.end() for m in FETCH_WORD.finditer(text)]
+    if not fetchers:
         return False
-    active, k, start, interp, shell = set(), 0, True, False, False
-    for w in RAW_WORD.finditer(text):
-        while k < len(saved) and saved[k][0] <= w.start():
-            active.add(saved[k][1])
-            k += 1
-        word = w.group()
-        if word in ("&&", "||", ";", "\n"):
-            start, interp = True, False
-        elif start or interp:
-            if start and word.lower() in ("sudo", "doas"):
-                continue
-            if interp and word.startswith("-"):
-                if re.fullmatch(r"-[A-Za-z]*c", word) if shell else re.match(r"-[A-Za-z]*[cemp]", word):
-                    interp = False  # code, not a script, follows (python3 -m, node -e, sh -c "...")
-                continue
-            if _base(word) in active:
-                return True
-            interp = start and bool(INTERP_WORD.fullmatch(_base(word)))
-            shell = bool(re.fullmatch(r"(?:ba|z|da|k|fi)?sh", _base(word)))
-            start = False
+    newlines = [i for i, c in enumerate(text) if c == "\n"]
+    names, first = set(), None
+    for m in OUT_OPTION.finditer(text):
+        k = bisect.bisect_right(fetchers, m.start() - 1) - 1  # a fetcher earlier on the same line, as .*? allowed
+        if k < 0 or bisect.bisect_left(newlines, fetchers[k]) != bisect.bisect_left(newlines, m.start() - 1):
+            continue
+        raw = m.group(1)
+        for value in (raw.strip("\"'"), raw.rstrip(";&|)").strip("\"'").rstrip(";&|)")):
+            if value != "/dev/null":
+                name = _base(value)
+                if name not in ("", ".", ".."):
+                    names.add(name)
+                    first = m.start(1) if first is None else min(first, m.start(1))  # "-o f;" ends at its own ;
+    if not names:
+        return False
+    low = text.lower()
+    occurs = re.compile("(?=(?:%s))" % "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)))
+    words = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
+    starts = [w[0] for w in words]
+    last = [-1] * len(words)  # where the last saved name starts inside each word (-1: none)
+    w = 0
+    for m in occurs.finditer(low, first):
+        while w < len(words) and words[w][1] <= m.start():
+            w += 1
+        if w < len(words) and words[w][0] <= m.start():
+            last[w] = m.start()
+    hit_on = [False] * (len(words) + 1)  # a hit in word i, or in the options run that starts there
+    for i in range(len(words) - 1, -1, -1):
+        hit_on[i] = last[i] >= 0 or text.startswith("-", words[i][0]) and hit_on[i + 1]
+    for sep in SEPARATOR.finditer(text, first):
+        i = bisect.bisect_right(starts, sep.end()) - 1
+        if i < 0 or words[i][1] <= sep.end():
+            i += 1  # the separator ends a word, or there is space after it
+        if i >= len(words):
+            break
+        begin = max(sep.end(), words[i][0])
+        if last[i] >= begin:
+            return True
+        word = text[begin:words[i][1]]
+        if word.lower() in ("sudo", "doas") and i + 1 < len(words):
+            i, begin = i + 1, words[i + 1][0]
+            word = text[begin:words[i][1]]
+        if RUN_WORD.fullmatch(word) and hit_on[i + 1]:
+            return True
+    return False
+
+
+def _code_option(prog, opt):
+    """The option makes the interpreter run code given on the command line, not a script file."""
+    if re.fullmatch(r"(?:ba|z|da|k|fi)?sh", prog):
+        return bool(re.fullmatch(r"-[A-Za-z]*c", opt))
+    if prog.startswith("python"):
+        return not opt.startswith(("-W", "-X")) and bool(re.fullmatch(r"-[A-Za-z]*c", opt) or
+                                                         re.match(r"-[A-Za-z]*m", opt))
+    if prog == "node":
+        return opt in ("-e", "-p", "-pe", "--eval", "--print") or opt.startswith(("--eval=", "--print="))
+    if prog in ("perl", "ruby"):
+        return bool(re.fullmatch(r"-[A-Za-z]*[eE]", opt))
+    if prog == "php":
+        return opt == "-r"
+    if prog in ("pwsh", "powershell"):
+        return opt.lower() in ("-c", "-command", "-e", "-ec", "-encodedcommand")
     return False
 
 
@@ -364,16 +406,14 @@ def _fetch_runs(text, fetched=None, depth=0):
             if code is not None and depth < 4 and _fetch_runs(code, fetched, depth + 1):
                 return True
             lead = list(itertools.takewhile(lambda a: a.startswith("-"), args))
-            shell = bool(re.fullmatch(r"(?:ba|z|da|k|fi)?sh", prog))
-            runs_code = any(re.fullmatch(r"-[A-Za-z]*c", o) if shell else re.match(r"-[A-Za-z]*[cemp]", o)
-                            for o in lead)
+            runs_code = any(_code_option(prog, o) for o in lead)
             script = args[len(lead)] if interp and not runs_code and len(args) > len(lead) else ""
             raw = _base(next((a for a in argv if not re.match(r"^[A-Za-z_]\w*=", a) and a.lower() not in KEYWORDS),
                              ""))
             if fetched and (prog in fetched or raw in fetched or _base(script) in fetched):
                 return True
-            if piped_fetch and interp and not (args and args[0] in ("-c", "-m", "-e")):
-                return True
+            if piped_fetch and interp and not runs_code and script in ("", "-"):
+                return True  # the interpreter reads its program from the pipe
             if prog in FETCHERS:
                 piped_fetch = True
                 for j, arg in enumerate(args):
