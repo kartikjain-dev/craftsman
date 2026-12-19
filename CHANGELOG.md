@@ -151,6 +151,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- `dependency_guard.py validate-decision --strict FILE`, the order the skill documents, read a file
+  named `--strict` and always reported "no YAML front matter". Flags may now come before or after
+  the file.
+- The model-run fixture's synthetic approval records 0001 (pydantic) and 0002 (healthchecks-client)
+  bind every field an approval needs (ecosystem, paths, version, integrity, `preflight: passed`), so
+  the approved-package path can be shown; the digests are synthetic and the fixture's shims refuse
+  every install. `check-hooks.sh` builds that fixture and checks the approved pins pass under a deny
+  policy while another version, an unpinned install, the rejected redis and another ecosystem are
+  denied.
 - Dependency guard: a `cd` in a `{ }` group that is a later part of a pipeline now counts for the
   package runner after it in that group, and a hooks folder spelled in another letter case or with
   trailing dots or spaces (`.GIT/Hooks/`), or husky's `.husky/_`, counts as a hooks folder. Both
