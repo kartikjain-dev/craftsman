@@ -150,9 +150,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
     that still offers a candidate it lists as *Excluded*. "Excluded: none" excludes nothing. A
     reason such as "not recommended", or a bulleted, quoted or heading form of *Excluded*, is
     accepted. `LicenseRef-SSPL-1.0`, `BSL 1.1`, `CommonsClause` and version spellings of a
-    policy-listed licence (`AGPLv3` for `AGPL-3.0`) are matched too.
-  - `git grep -O<cmd>` (`--open-files-in-pager`) runs a program, so it no longer counts as a read
-    next to the policy file, after a reading `for` loop or on its own.
+    policy-listed licence (`AGPLv3` for `AGPL-3.0`, never `AGPL-2.0` or bare `Elastic` for
+    `Elastic-2.0`) are matched too; "non-SSPL" and "SSPL-free" are not.
+  - `git grep -O<cmd>`, `--open-files-in-pager` in any prefix git accepts (`--op=`), and
+    `git -p grep` run a program, so they no longer count as a read next to the policy file, after
+    a reading `for` loop or on their own.
   - The dependency guard treats a `for` loop that only reads the policy file as read-only, even
     with commands after it, unless one of them expands a variable or the text defines a function.
   - Writing an approved state into a decision record (self-approval) is now denied in every mode;

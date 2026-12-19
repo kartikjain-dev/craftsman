@@ -1343,6 +1343,13 @@ POLICY-READ-LOOP|.|B|deny|git grep --open='xargs rm -f #' mode -- .craftsman
 POLICY-READ-LOOP|.|B|deny|git grep --open-files-in-pager='xargs rm -f #' mode -- .craftsman
 POLICY-READ-LOOP|.|B|ok|for f in .craftsman/integration-policy.yaml; do cat "$f"; done; git grep -n mode -- .craftsman
 POLICY-READ-LOOP|.|B|ok|git grep -n mode -- .craftsman/integration-policy.yaml
+# Re-review of c1adb7c: git takes any unambiguous prefix of a long option, and -p forces a pager.
+POLICY-READ-LOOP|.|B|deny|for f in .craftsman/integration-policy.yaml; do cat "$f"; done; git grep --op='xargs rm -f #' mode -- .craftsman
+POLICY-READ-LOOP|.|B|deny|for f in .craftsman/integration-policy.yaml; do cat "$f"; done; git grep --ope='xargs rm -f #' mode -- .craftsman
+POLICY-READ-LOOP|.|B|deny|for f in .craftsman/integration-policy.yaml; do cat "$f"; done; git grep --open-f='xargs rm -f #' mode -- .craftsman
+POLICY-READ-LOOP|.|B|deny|for f in .craftsman/integration-policy.yaml; do cat "$f"; done; git -p grep mode -- .craftsman
+POLICY-READ-LOOP|.|B|deny|for f in .craftsman/integration-policy.yaml; do cat "$f"; done; git --paginate grep mode -- .craftsman
+POLICY-READ-LOOP|.|B|ok|for f in .craftsman/integration-policy.yaml; do cat "$f"; done; git grep --only-matching -e mode -- .craftsman
 # Independent review of the US-272 change: a later command reaches the variable without `$`,
 # a prefix word hides an inner loop, a function defined after `do`.
 POLICY-READ-LOOP|.|B|deny|for f in .craftsman/integration-policy.yaml; do cat "$f"; done; export f; python3 -c 'import os; os.remove(os.environ["f"])'

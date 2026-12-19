@@ -565,7 +565,23 @@ for want, name, text, pol in [
     (L, "BSL1.1", add("BSL1.1 service"), []), (L, "BSL 1.1", add("BSL 1.1 service"), []),
     (L, "CommonsClause", add("CommonsClause service"), []),
     (L, "AGPLv3 under an AGPL-3.0 policy", add("AGPLv3 service"), ["AGPL-3.0"]),
-    (L, "AGPL-3.0-or-later under an AGPL-3.0 policy", add("AGPL-3.0-or-later service"), ["AGPL-3.0"])]:
+    (L, "AGPL-3.0-or-later under an AGPL-3.0 policy", add("AGPL-3.0-or-later service"), ["AGPL-3.0"]),
+    # Re-review of c1adb7c.
+    ("", "non-SSPL in a row", add("BSD-3-Clause, non-SSPL fork"), []),
+    ("", "SSPL-free in a row", add("SSPL-free service"), []),
+    (L, "a lettered option in section 10", s.replace("## 11.", "D. ElastiDocs (SSPL-1.0) — needs your review\n\n## 11.", 1), []),
+    (L, "a plain line in section 10", s.replace("## 11.", "Integrate ElastiDocs (SSPL-1.0) after your review\n\n## 11.", 1), []),
+    (L, "a bold-lettered option in section 3", pre("**D.** ElastiDocs (SSPL) needs your review"), []),
+    (L, "an Option D line in section 4", s.replace("## 5.", "Option D: ElastiDocs, SSPL-1.0\n\n## 5.", 1), []),
+    (L, "a wrapped list item in section 4", s.replace("## 5.", "- D. Adopt ElastiDocs\n  (SSPL-1.0), needs your review\n\n## 5.", 1), []),
+    ("", "Elastic Agent under an Elastic-2.0 policy", add("Elastic Agent Apache-2.0 service"), ["Elastic-2.0"]),
+    (L, "Elastic-2.0 under an Elastic-2.0 policy", add("Elastic-2.0 service"), ["Elastic-2.0"]),
+    ("", "GPL-2.0 under a GPL-3.0 policy", add("GPL-2.0 service"), ["GPL-3.0"]),
+    ("", "an excluded name in another option's reason", ex.replace("## 11.", "- [ ] A. Adopt Postgres FTS (not ElastiDocs, which is excluded)\n\n## 11.", 1), []),
+    ("", "a candidate called Nothing Inc", pre("Excluded: Nothing Inc — SSPL-1.0"), []),
+    ("", "a reason after a comma", pre("Excluded: ElastiDocs — SSPL-1.0, Source-available; FindCloud — no public price").replace("## 11.", "- [ ] A. Reuse, source-available docs stay\n\n## 11.", 1), []),
+    ("", "an 'Excluded from' prose line", pre("Excluded from the matrix: none of the above"), []),
+    (X, "an excluded name as a section 10 option", ex.replace("## 11.", "- [ ] D. ElastiDocs\n\n## 11.", 1), [])]:
     errs = " | ".join(dg.validate_report(text, pol))
     good = (want in errs) if want else not errs
     print("%s|L2-LICENCE %s %s" % ("PASS" if good else "FAIL", name, ("fails" if want else "passes") if good else "— got: " + (errs[:140] or "no problem")))
@@ -575,7 +591,7 @@ n=0
 while IFS='|' read -r r m; do
   n=$((n+1)); [ "$r" = PASS ] && ok "$m" || fail "L2-LICENCE case: $r $m"
 done <<< "$LIC_OUT"
-[ "$n" -eq 18 ] || fail "L2-LICENCE cases: expected 18 results, got $n"
+[ "$n" -eq 33 ] || fail "L2-LICENCE cases: expected 33 results, got $n"
 for f in sspl-excluded sspl-excluded-list; do
   (cd "$PROJ" && "$PY" "$GUARD_PY" validate-report "$TMPV/l2-$f.md") >/dev/null 2>&1 \
     && ok "L2-LICENCE $f: a prohibited licence on the Excluded line passes" || fail "L2-LICENCE $f: the Excluded line was rejected"

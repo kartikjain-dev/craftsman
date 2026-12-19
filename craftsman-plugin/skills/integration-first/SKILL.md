@@ -144,9 +144,11 @@ and end in `BLOCKED` if it decides the outcome.
   `SSPL-1.0`, `BUSL-1.1` and `Commons-Clause`. A candidate under a prohibited licence goes on the
   report's *Excluded* line with the licence as the reason; it is never a row in the candidate
   table or the matrix, a decision option or "for your review". `validate-report` fails a report
-  that names one of those licences (or one the policy adds) in a table row, heading or list item
-  of sections 3, 4 or 10, or that offers a candidate it lists as *Excluded*. It doesn't check
-  `NONE` (the word is too common to match) or section 5's prose: those are yours to get right.
+  that names one of those licences (or one the policy adds, at its version) in an option line of
+  sections 3 or 4 (a table row, heading, list item, quote or lettered label such as `D.`) or in
+  any line of section 10, or that offers, as a candidate or option, one it lists as *Excluded*.
+  "non-SSPL" or "SSPL-free" is not an offer. It doesn't check `NONE` (the word is too common to
+  match), plain prose in sections 3 and 4, or section 5: those are yours to get right.
   A licence the policy marks
   `ask` is recommended only with that flagged as an owner decision.
 
