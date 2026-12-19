@@ -139,6 +139,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- Dependency guard: a `cd` in a `{ }` group that is a later part of a pipeline now counts for the
+  package runner after it in that group, and a hooks folder spelled in another letter case or with
+  trailing dots or spaces (`.GIT/Hooks/`), or husky's `.husky/_`, counts as a hooks folder. Both
+  were let through before.
 - The dependency guard no longer lets protected calls through when it can't run or doesn't
   recognise the spelling. It now covers the PowerShell tool, blocks when the hook can't start, fails
   or times out (`onFailure: "block"`, Claude Code 2.1.295 or later), and `run-hook.cmd` blocks

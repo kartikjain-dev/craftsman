@@ -361,7 +361,7 @@ py_mutant "a runner judged by every folder it might be in (17th, H3 and H4)" "TA
 py_mutant "a cd outlives its subshell for a runner (17th)" "TARGET-RUNNER" '"closed, group = True, group[:-1]"' '"closed = True"'
 py_mutant "a runner after a cd taken to be in the project (17th)" "TARGET-RUNNER" '"            row.append(start if course == [None] else course)"' '"            row.append(start)"'
 py_mutant "a name only a variable holds taken for a hook (17th, H1)" "HEREDOC-RUN" '"any(a_hook(s) for s in stored if any(s))"' '"any(map(a_hook, stored))"'
-py_mutant "a hooks folder written with a trailing dot ignored (17th, H2)" "HEREDOC-RUN" '"|\\.husky)(?:[\\\\/]+\\.?)*$\")"' '"|\\.husky)[\\\\/]*$\")"'
+py_mutant "a hooks folder written with a trailing dot ignored (17th, H2)" "HEREDOC-RUN" '")[. ]*(?:[\\\\/]+\\.?)*$\", re.I)"' '")[. ]*[\\\\/]*$\", re.I)"'
 
 # Follow-up to the final review of 80515ae (MEDIUM 1-3).
 py_mutant "a cd in one part of a longer pipeline ignored (M1)" "TARGET-RUNNER" '"if moves and (len(parsed) == 1 or len(g) > len(group)):"' '"if moves and len(parsed) == 1:"'
@@ -392,6 +392,12 @@ py_mutant "a relative glob loop taken for a place outside the project (183b96d, 
 py_mutant "a cd after an unfollowable one taken for this project (183b96d, M)" "TARGET-RUNNER" '"    if base == STRICT:\n        return [STRICT]\n    named"' '"    if False:\n        return [STRICT]\n    named"'
 py_mutant "an absolute cd after an unfollowable one left unknown (183b96d, M)" "TARGET-RUNNER" '"moves_to(toks, assigns, start[0] if full else d, powershell, said)"' '"moves_to(toks, assigns, d, powershell, said)"'
 py_mutant "a dot glob that may match .. taken to stay in its folder (33193af, M)" "TARGET-RUNNER" '"re.search(r\"(^|/)[.\\[]\", word[word.rfind(\"/\", 0, m.start()) + 1:])"' '"False"'
+py_mutant "a { } part of a pipeline not taken for a group (US-189 follow-up)" "TARGET-RUNNER" '"            if piped:  # echo | { cd /"' '"            if False:  # echo | { cd /"'
+py_mutant "a cd in a piped { } group dropped after it, as bash does but zsh does not (US-189 follow-up)" "TARGET-RUNNER" '"                    if g[n - 1] not in state.get(\"braced\", ()):"' '"                    if True:"'
+py_mutant "a hooks folder in another letter case not taken for one (US-189 follow-up)" "HEREDOC-RUN" '", re.I)  # macOS and Windows"' '")  # macOS and Windows"'
+py_mutant "a hooks folder with a trailing dot or space not taken for one (US-189 follow-up)" "HEREDOC-RUN" '"_)?)[. ]*(?:"' '"_)?)(?:"'
+py_mutant "husky's own _ folder not taken for a hooks folder (US-189 follow-up)" "HEREDOC-RUN" '"\\.husky(?:[\\\\/]+_)?)"' '"\\.husky)"'
+py_mutant "a ( group opened after a pipe taken to end the pipeline at its newline (US-189 follow-up)" "REMOTE-RUN" '"            group += (opened,)\n            i += 1\n            continue\n        if c == \")\":"' '"            group, piped = group + (opened,), False\n            i += 1\n            continue\n        if c == \")\":"'
 # No mutant for the climb refusal: without it, cd .. after a glob folder is judged one level too high, which
 # matters only when that level is another repository's (a nested repo whose parent has node_modules/.bin), and
 # review cases have no nested-repo fixture. The refusal stays; review-cases only show the verdict.

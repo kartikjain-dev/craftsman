@@ -222,7 +222,7 @@ GIT_HOOKS = """applypatch-msg pre-applypatch post-applypatch pre-commit pre-merg
     pre-rebase post-checkout post-merge pre-push pre-receive post-receive post-update push-to-checkout reference-transaction
     pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman post-index-change update proc-receive
     p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit""".split()
-HOOKS_DIR = re.compile(r"(^|[\\/=])([\w.-]*hooks|\.husky)(?:[\\/]+\.?)*$")
+HOOKS_DIR = re.compile(r"(^|[\\/=])([\w.-]*hooks|\.husky(?:[\\/]+_)?)[. ]*(?:[\\/]+\.?)*$", re.I)  # macOS and Windows ignore case and trailing dots
 CODE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua"}  # run by an interpreter of their own
 # Files that are read, not run, unless a command below or a shell gets them.
 DOC_EXT = {".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc", ".html", ".css", ".csv", ".log", ".svg"}
@@ -426,6 +426,7 @@ def shell_parts(cmd, powershell=False, state=None):
     ands, joined, closed, piped = [], False, False, False
     groups, group, standing, opened, wheres = [], (), (), 0, []
     cases, pattern = 0, False  # open case statements; True while a pattern is being read
+    braces, braced = [], set()  # open { } groups: True for one that is a later part of a pipeline
 
     def last():
         return cur[-1][-1:] if cur else ""
@@ -571,11 +572,26 @@ def shell_parts(cmd, powershell=False, state=None):
             flush_pipe()
             i += 1
             continue
+        if not powershell and c == "{" and not "".join(cur).strip() and re.match(r"\s", cmd[i + 1:i + 2]):
+            braces.append(bool(piped))
+            if piped:  # echo | { cd /; npx x; }: bash runs the part in a subshell, zsh (the last part) in this shell
+                opened += 1
+                group += (opened,)
+                braced.add(opened)
+                i += 1
+                continue
+        elif not powershell and c == "}" and braces and not "".join(cur).strip() and re.match(r"^$|[\s;&|)<>]", cmd[i + 1:i + 2]):
+            if braces.pop():
+                flush_cmd()
+                group = group[:-1]
+                i += 1
+                continue
         cur.append(c)
         i += 1
     flush_pipe()
     if state is not None:
         state["open"], state["and"], state["subshell"], state["where"] = q is not None, ands, groups, wheres
+        state["braced"] = braced
     return pipelines
 
 
@@ -1088,6 +1104,12 @@ def courses_along(pipes, state, entry, start, powershell=False, said=""):
                 courses[g] = list(dict.fromkeys(x for d in course for x in (
                     moves_to(toks, assigns, start[0] if full else d, powershell, said) if toks[0] in CD_CMDS
                     else [STRICT] if d == STRICT else [None])))
+                for n in range(len(g), 0, -1):  # a piped { } group: zsh keeps its cd after it, bash doesn't
+                    if g[n - 1] not in state.get("braced", ()):
+                        break
+                    was = next(courses[g[:m]] for m in range(n - 1, -1, -1) if g[:m] in courses)
+                    both = list(dict.fromkeys(list(start if was == [None] else was) + courses[g]))
+                    courses[g[:n - 1]] = both if len(both) <= MAX_DIRS else [None]
         rows.append(row)
     return rows
 
