@@ -200,6 +200,22 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# scripts/repo_inventory.py (doctor check 5)
+# Proves: five made-up repos list every hook, server and permission with file
+# and line; only differences after accept; unreadable never clean; runs nothing
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if inv_out=$("$pybin" -B "$TESTBED/tests/test_repo_inventory.py" 2>&1); then
+    ok "repo_inventory: inventory, accepted-list and read-only tests"
+  else
+    printf '%s\n' "$inv_out"
+    fail "repo_inventory: inventory, accepted-list and read-only tests"
+  fi
+else
+  echo "SKIP: repo_inventory — no working python3/python found"
+fi
+
+# ---------------------------------------------------------------------------
 # hooks/pretooluse-destructive-guard
 # Proves: destructive commands get permissionDecision "ask", the must-pass
 # table stays silent, the opt-out works and bad input fails open
