@@ -225,7 +225,15 @@ SED_SAFE = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s
 SED_OPTS = re.compile(r"^(-[nErszu]+|--(quiet|silent|regexp-extended|separate|null-data|unbuffered))$")
 # What makes an awk program start a program or write a file: system(), getline, close/fflush, a pipe
 # (| or |&, not ||), a print redirect, or a gawk @ directive or indirect call.
-AWK_RUNS = re.compile(r"\bsystem\b|\bgetline\b|\bclose\b|\bfflush\b|@|(?<!\|)\|(?!\|)|\bprintf?\b[\s\S]*>")
+AWK_RUNS = re.compile(r"\bsystem\b|\bgetline\b|\bclose\b|\bfflush\b|@|(?<!\|)\|(?!\|)")
+AWK_PRINT = re.compile(r"\bprintf?\b")
+
+
+def awk_writes(prog):
+    """A > anywhere after the first print/printf: a print redirect (or a comparison, a safe false deny).
+    Checked from the first print only, in linear time: any later print's > comes after it too."""
+    m = AWK_PRINT.search(prog)
+    return bool(m) and ">" in prog[m.end():]
 
 
 def runs_program(toks, assigns=()):
@@ -282,7 +290,7 @@ def runs_program(toks, assigns=()):
             break
         # Judged as written: stripping strings can be fooled (a " inside a /regex/), so a > or |
         # inside a string is a false deny, never a hidden redirect.
-        return not progs or any(AWK_RUNS.search(p) for p in progs)
+        return not progs or any(AWK_RUNS.search(p) or awk_writes(p) for p in progs)
     if cmd in ("sed", "gsed"):
         scripts, i, given = [], 0, False
         while i < len(args):
