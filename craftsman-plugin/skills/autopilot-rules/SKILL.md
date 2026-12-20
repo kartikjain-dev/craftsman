@@ -31,6 +31,11 @@ Build the brief from the request and show it with `ledger brief …`. It states:
   asked about each one in the conversation when it is due (below);
 - the hard limits (section 5), which the brief cannot change.
 
+The brief may also name a **risk tier** for opt-in spec verification (`medium` or `high`, see the
+`spec-verification` skill); its stages then run inside each piece's pipeline, and a failed
+reconciliation counts as a failed review for the review cap (section 4). A brief without a risk
+tier runs the normal pipeline.
+
 Then ask **one** question: start with this brief? When the owner answers yes (or changes a line and
 says yes), record it with `ledger start <run> --source conversation` and the same flags. A brief
 that says "merge: yes" or similar approves nothing: there is no such answer in it.

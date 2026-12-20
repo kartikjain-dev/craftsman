@@ -21,6 +21,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "craftsman-plugin"
 SCRIPT = PLUGIN / "scripts" / "spec_verify.py"
+SKILL = PLUGIN / "skills" / "spec-verification" / "SKILL.md"
 FIXTURES = ROOT / "craftsman-testbed" / "spec-verification"
 HEAD = "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07"
 SEALED_AT = "2026-01-10T10:21:00Z"
@@ -245,6 +246,68 @@ class ScriptCommands(Case):
         self.assertLessEqual(imports, {"argparse", "datetime", "hashlib", "json", "re", "sys", "pathlib"})
         for word in ("subprocess", "urllib", "socket", "os.system", "http"):
             self.assertNotIn(word, source)
+
+
+class DocsKeepDefaults(unittest.TestCase):
+    def test_skill_frontmatter_and_staged_workflow(self):
+        text = SKILL.read_text(encoding="utf-8")
+        meta = re.match(r"---\nname: (.*)\ndescription: (.*)\n---\n", text)
+        self.assertIsNotNone(meta)
+        self.assertEqual(meta.group(1), "spec-verification")
+        body = " ".join(text.split())
+        for phrase in ("opt-in", "hypothesis", "never replaces", "Freeze intent", "Seal", "Reveal", "Reconcile",
+                       "sealed requirements-first test design", "No silent downgrade",
+                       "At most two repairs per gate", "identical head or report is not progress",
+                       "re-authoriz", "never marks Done, merges, deploys, spends or activates",
+                       "observed", "inferred", "unknown"):
+            self.assertIn(phrase, body)
+
+    def test_skill_states_the_one_session_limit_and_threat_model(self):
+        body = " ".join(SKILL.read_text(encoding="utf-8").split())
+        self.assertIn("a simulation, not independence", body)
+        self.assertIn("record contamination rather than claim blindness", body)
+        for threat in ("Contaminated context", "Malicious repository instructions", "Stale head",
+                       "Forged reviewer identity", "Copied builder narrative", "ticket or PR metadata",
+                       "Hidden test leakage", "Weak or misleading existing tests", "Unauthorized side effects"):
+            self.assertIn(threat, body)
+
+    def test_reviewer_and_tester_modes_are_opt_in(self):
+        reviewer = flat(PLUGIN / "agents" / "reviewer.md")
+        self.assertIn("## Blind mode (opt-in)", reviewer)
+        self.assertIn("never fetch PR or ticket metadata", reviewer)
+        self.assertIn("Without that request, review as above", reviewer)
+        # the default reviewer contract is untouched
+        for rule in ("BLOCKING: N", "## Severity definitions", "Report every finding you see"):
+            self.assertIn(rule, reviewer)
+        tester = flat(PLUGIN / "agents" / "tester.md")
+        self.assertIn("## Requirements-first mode (opt-in)", tester)
+        self.assertIn("without reading the candidate code", tester)
+        self.assertIn("## Characterization mode", tester)
+
+    def test_commands_default_to_legacy_behaviour(self):
+        review = flat(PLUGIN / "commands" / "review.md")
+        self.assertIn("--blind", review)
+        self.assertIn("Without `--blind`", review)
+        self.assertIn("Do not edit files", review)
+        orchestrate = flat(PLUGIN / "commands" / "orchestrate.md")
+        self.assertIn("--risk", orchestrate)
+        self.assertIn("Without the flag, the pipeline is unchanged", orchestrate)
+        self.assertIn("Repair at most twice per gate", orchestrate)
+        orchestrator = flat(PLUGIN / "agents" / "orchestrator.md")
+        self.assertIn("spec-verification", orchestrator)
+        self.assertIn("only when the caller opted in", orchestrator)
+        autopilot = flat(PLUGIN / "commands" / "autopilot.md")
+        self.assertIn("spec-verification", autopilot)
+        rules = flat(PLUGIN / "skills" / "autopilot-rules" / "SKILL.md")
+        self.assertIn("A brief without a risk tier runs the normal pipeline", rules)
+
+    def test_public_text_is_generic(self):
+        paths = [SCRIPT, SKILL, *FIXTURES.glob("*.json"), Path(__file__)]
+        for path in paths:
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=path.name):
+                self.assertIsNone(re.search(r"\bUS-\d+\b", text))
+                self.assertIsNone(re.search(r"(?:/Users/|/home/)[a-z]", text))
 
 
 if __name__ == "__main__":
