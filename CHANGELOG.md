@@ -10,6 +10,22 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
+- Opt-in `spec-verification` skill and `scripts/spec_verify.py` (standard library, offline):
+  bidirectional specification verification as an experiment, not a proven improvement. A frozen
+  intent manifest (requirement ids, acceptance criteria, constraints, non-goals, approved scope,
+  risk tier) is hashed over canonical JSON; a blind reviewer writes a versioned review receipt of
+  what the pinned diff does (findings graded observed, inferred or unknown, with `file:line` or
+  runtime evidence, and recorded contamination), which is sealed before the requirements are
+  revealed; a separate reconciler gives every requirement one outcome. `reconcile-check` fails
+  closed on a requirement without an outcome, an outcome outside the vocabulary, a stale head, a
+  changed intent, an unsealed, tampered or late-sealed observed spec, requirement ids or wording in
+  the blind receipt, the same reviewer and reconciler, `matched` without evidence, unaccounted or
+  out-of-scope findings, and unknown or missing fields. Eligibility is a rule, never a confidence
+  average; unexpected scope is reported, never approved. Opt in with `/craftsman:review --blind`,
+  `/craftsman:orchestrate --risk medium|high` or a risk tier in an autopilot brief; `reviewer`
+  gains a blind mode and `tester` a requirements-first mode. Defaults are unchanged, the normal
+  review and CI stay mandatory, and two roles in one session are labelled a simulation, not
+  independence. Offline tests: `craftsman-testbed/tests/test_spec_verification.py`.
 - `/craftsman:doctor` check 5 (`scripts/repo_inventory.py`, stdlib only): lists the hooks, MCP
   servers, permission rules and modes a repository's Claude Code and Codex files bring, with file
   and line, and marks commands that download and run code, packages or images without an exact

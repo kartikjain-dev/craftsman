@@ -13,7 +13,7 @@
 
 **craftsman** makes engineering discipline the default in [Claude Code](https://code.claude.com):
 the smallest correct change, no fix without a root cause, and an honest report of what was
-actually verified. It bundles fifteen agents, seventeen skills, eleven slash commands, and a cross-platform
+actually verified. It bundles fifteen agents, eighteen skills, eleven slash commands, and a cross-platform
 hook system — installable in two commands.
 
 <p align="center">
@@ -95,6 +95,18 @@ re-deriving it. See
 ## Open-source launch and adoption
 
 Use `/craftsman:launch audit` or the `open-source-launch` skill to audit a public repository, prepare GitHub Pages and onboarding, plan reproducible benchmarks, and draft ethical distribution campaigns. Public posting and repository settings changes remain owner-gated.
+
+## Opt-in spec verification (experimental)
+
+`/craftsman:review --blind` and `/craftsman:orchestrate --risk medium|high` add the
+`spec-verification` skill: the intent is frozen and hashed, a reviewer describes what the change
+actually does without seeing the request, that observed spec is sealed, and only then is it
+reconciled requirement by requirement against the intent. `scripts/spec_verify.py` (standard
+library, offline) fails closed on leaked requirements, a stale head, a changed intent, an unsealed
+or tampered observed spec, a reviewer reconciling its own work, and `matched` without evidence;
+unexpected scope is reported, never approved. It is a hypothesis under test, adds to the normal
+review and CI rather than replacing them, and is off unless you ask for it. Two roles in one
+session are a simulation of independence, not independence.
 
 ## Documentation
 
