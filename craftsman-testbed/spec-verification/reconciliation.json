@@ -1,0 +1,50 @@
+{
+  "schema": "craftsman.reconciliation.v1",
+  "run_id": "run-demo",
+  "attempt_id": "attempt-1",
+  "role_id": "reconciler-1",
+  "role": "reconciler",
+  "provenance": {
+    "identity": "reconciler-agent-b",
+    "session": "session-1",
+    "host": "claude-code",
+    "separation": "simulated"
+  },
+  "reviewer": {
+    "role_id": "blind-reviewer-1",
+    "identity": "reviewer-agent-a"
+  },
+  "intent_hash": "sha256:456973882a01c2f456c96ddd456c3db071d327fadad65a386ad75716aafea3fa",
+  "observed_digest": "sha256:b5c81c724f26108c83fe795c4c28e1a6ae499579acdbda29cd4848b2130903e5",
+  "head_sha": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07",
+  "revealed_at": "2026-01-10T10:30:00Z",
+  "reconciled_at": "2026-01-10T10:45:00Z",
+  "outcomes": [
+    {
+      "requirement_id": "REQ-1",
+      "outcome": "matched",
+      "evidence": [
+        "src/reports/views.py:42-58",
+        "test:python3 -m pytest tests/reports -> 6 passed"
+      ],
+      "observed_findings": [
+        "F1",
+        "F3",
+        "F4"
+      ],
+      "note": "Download name and filtering match; large exports remain unknown (F4)."
+    },
+    {
+      "requirement_id": "REQ-2",
+      "outcome": "matched",
+      "evidence": [
+        "src/reports/export.py:12-30"
+      ],
+      "observed_findings": [
+        "F2"
+      ]
+    }
+  ],
+  "unexpected": [],
+  "blocking_findings": []
+}

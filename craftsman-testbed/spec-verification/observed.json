@@ -1,0 +1,66 @@
+{
+  "schema": "craftsman.review-receipt.v1",
+  "run_id": "run-demo",
+  "attempt_id": "attempt-1",
+  "role_id": "blind-reviewer-1",
+  "role": "blind-reviewer",
+  "provenance": {
+    "identity": "reviewer-agent-a",
+    "session": "session-1",
+    "host": "claude-code",
+    "separation": "simulated"
+  },
+  "repo": "example/shop",
+  "base_sha": "3f1c2a9e8b7d6c5f4e3d2c1b0a9f8e7d6c5b4a39",
+  "head_sha": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07",
+  "requirement_hash": "sha256:456973882a01c2f456c96ddd456c3db071d327fadad65a386ad75716aafea3fa",
+  "input_snapshot_hash": "sha256:5d41402abc4b2a76b9719d911017c592ae0fd7b6c1ef2f1e0b6c1d8e3b4a7c90",
+  "observed_spec": {
+    "summary": "Adds an export endpoint under src/reports that streams the filtered queryset through csv.writer.",
+    "findings": [
+      {
+        "id": "F1",
+        "claim": "GET /reports/export answers text/csv with Content-Disposition attachment; filename=report.csv",
+        "label": "observed",
+        "evidence": [
+          "src/reports/views.py:42-58",
+          "runtime:curl -sI localhost:8000/reports/export -> 200 text/csv"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "F2",
+        "claim": "Rows go through csv.writer with QUOTE_MINIMAL, so commas, quotes and newlines inside a cell are wrapped in quotes",
+        "label": "observed",
+        "evidence": [
+          "src/reports/export.py:12-30"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "F3",
+        "claim": "The export reuses the list view's filter, so only the rows on screen are written",
+        "label": "inferred",
+        "evidence": [
+          "src/reports/views.py:47"
+        ],
+        "confidence": "medium"
+      },
+      {
+        "id": "F4",
+        "claim": "Behaviour with a very large result set was not exercised",
+        "label": "unknown",
+        "evidence": [],
+        "confidence": "low",
+        "check": "export a fixture with 100000 rows and watch memory"
+      }
+    ]
+  },
+  "confidence": "medium",
+  "uncertainty": "Large exports and non-UTF-8 data were not exercised.",
+  "contamination": [
+    "The function name export_filtered_rows hints at the intended behaviour."
+  ],
+  "started_at": "2026-01-10T10:00:00Z",
+  "finished_at": "2026-01-10T10:20:00Z"
+}

@@ -367,6 +367,23 @@ else
   fail "autopilot: no working Python"
 fi
 
+# ---------------------------------------------------------------------------
+# skills/spec-verification + scripts/spec_verify.py
+# Proves: the reconcile check fails closed on leakage, identity, stale head,
+# changed intent, unsealed/tampered/late seals, unknown fields and bad
+# outcomes; unexpected scope is reported, not approved; defaults unchanged
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if spec_out=$("$pybin" -B "$TESTBED/tests/test_spec_verification.py" 2>&1); then
+    ok "spec verification: intent, receipt and reconcile tests ($(printf '%s\n' "$spec_out" | grep -E '^Ran '))"
+  else
+    printf '%s\n' "$spec_out" | tail -40
+    fail "spec verification: intent, receipt and reconcile tests"
+  fi
+else
+  fail "spec verification: no working Python"
+fi
+
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed in ${SECONDS}s."
 [[ $FAIL -eq 0 ]]
