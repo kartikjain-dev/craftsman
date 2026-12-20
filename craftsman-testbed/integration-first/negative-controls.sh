@@ -304,7 +304,10 @@ py_mutant "stored text given to a shell in a container ignored (5th, H1)" "HERED
 py_mutant "a file that find or xargs fills in ignored (5th, H1)" "HEREDOC-RUN" '"            marks = [\"{}\", \"{.}\", "' '"            marks = [] and [\"{}\", \"{.}\", "'
 py_mutant "a version check counts as reading code (5th, H1)" "HEREDOC-RUN" '"([\"--version\"], [\"--help\"], [\"-V\"], [\"-VV\"], [\"-h\"]) or"' '"([],) or"'
 py_mutant "git settings that name a program ignored (5th, M1)" "PROSE" '"on_policy(named + settings)"' '"on_policy(named)"'
-py_mutant "a pager setting on a reading git call ignored (5th, M1)" "PROSE" '" and not on_policy(settings))"' '")"'
+# "a pager setting on a reading git call ignored (5th, M1)" is no longer a mutant: since the
+# quiet-reader check, any git -c value other than core.pager=cat or a plain lowercase colour or
+# quotepath value counts as starting a program, and such a value can't name the policy, so
+# dropping `and not on_policy(settings)` changes no decision. The clause stays as a second line.
 py_mutant "every placeholder in npm exec -c denied (5th, M2)" "XARGS" '"into_call = any("' '"into_call = True or any("'
 
 # Sixth review, of b5b23d1.
