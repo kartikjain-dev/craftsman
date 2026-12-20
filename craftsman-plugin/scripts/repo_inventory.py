@@ -6,8 +6,8 @@
 
 Reads .claude/settings.json, .claude/settings.local.json, .mcp.json,
 .codex/config.toml and .codex/hooks.json under DIR (default: the current
-directory) and lists each hook, MCP server, permission rule and permission mode
-with its file and line. It marks three things:
+directory) and lists each hook, MCP server, permission rule and mode,
+command-running setting and enabled plugin with its file and line. It marks:
 
   downloads-and-runs  a command that fetches code and runs it (curl ... | sh)
   unpinned            a package or image without an exact version (npx, uvx,
@@ -15,6 +15,8 @@ with its file and line. It marks three things:
   skips-approval      a permission that skips approval (bypassPermissions,
                       dontAsk, "Bash(*)", "*", sandbox disabled, Codex
                       approval_policy "never", --dangerously-skip-permissions)
+  too-long            a command over 4096 characters (or a server with over 256
+                      arguments): only its start was checked
 
 The accepted list lives outside the repository, in $CRAFTSMAN_INVENTORY_DIR
 (default ~/.claude/craftsman-memory/repo-inventory), as <sha256 of the
@@ -54,10 +56,12 @@ FILES = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json",
          ".codex/config.toml", ".codex/hooks.json")
 LIMITATION = ("This is a second look, not a security boundary. It can miss hidden commands: commands built "
               "at run time, scripts a hook or server calls, settings from other scopes (user, managed, "
-              "command-line flags), plugins the project enables and other settings that run a command.")
+              "command-line flags), what an enabled plugin or marketplace itself brings, and settings this "
+              "check does not know yet.")
 MARKS = {"downloads-and-runs": "fetches code and runs it",
          "unpinned": "package or image without an exact version",
-         "skips-approval": "runs without asking"}
+         "skips-approval": "runs without asking",
+         "too-long": "a command over 4096 characters: only its start was checked"}
 LOCATION_VARS = ("CRAFTSMAN_INVENTORY_DIR", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH")
 SKIP_MODES = ("bypassPermissions", "dontAsk")
 SKIP_FLAGS = ("--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox")
@@ -69,7 +73,22 @@ DOWNLOAD_RUN = [
                r"(?!\s+-[cme]\b)", re.I),
     re.compile(rf"(?:\b{INTERP}|\bsource|\beval|\biex|(?:^|[\s;&|(])\.)\s+(?:-\S+\s+)*[\"']?(?:<\(|\$\(|`|\()\s*{FETCH}", re.I),
 ]
-FETCH_TO_FILE = re.compile(rf"\b{FETCH}.*?\s(?:-o|-O|--output|--output-document)[\s=]+(\S+)", re.I)
+FETCHERS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"}
+INTERP_WORD = re.compile(rf"{INTERP}|iex|invoke-expression|source|\.", re.I)
+WRAPPERS = {"sudo", "doas", "env", "nohup", "exec", "command", "nice", "time", "busybox", "stdbuf", "timeout", "xargs"}
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"}
+FETCH_OUT_OPTS = {"-o", "-O", "--output", "--output-document"}
+# The saved-then-run rule of 9136414, kept on the raw text so a form the token scan can't follow (eval "...",
+# ssh host '...', node -e "require(...)") is still caught. 9136414 re-scanned the text once per download, which
+# was quadratic; _saved_then_run applies the same rule in a few passes over the text (see its docstring for
+# where it deliberately differs).
+FETCH_WORD = re.compile(rf"\b{FETCH}", re.I)
+OUT_OPTION = re.compile(r"(?<=\s)(?:-o|-O|--output|--output-document|-OutFile)[\s=]+(\S+)", re.I)
+SEPARATOR = re.compile(r"(?=(&&|;|\|\||\n))")  # a lookahead, so ||| and &&& yield every separator in them
+RUN_WORD = re.compile(rf"(?:{INTERP}|source|\.)", re.I)
+MAX_ARGS = 256  # server arguments read one by one for marks; more are cut and marked too-long
+# Claude Code settings that run a command, and Codex's notify.
+COMMAND_SETTINGS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
 EXACT = re.compile(r"v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
 SHA = re.compile(r"[0-9a-f]{40}")
 UV_VALUE_OPTS = {"--python", "-p", "--index", "--index-url", "--extra-index-url", "--default-index", "-c",
@@ -90,25 +109,19 @@ DOCKER_VALUE_OPTS = {"-e", "--env", "-v", "--volume", "-p", "--publish", "--name
 
 # --- reading -----------------------------------------------------------------
 
-MAX_BYTES = 2 * 1024 * 1024  # a settings file this big is not a settings file; it is also what the regexes below must scan
+MAX_BYTES = 2 * 1024 * 1024  # a settings file this big is not a settings file
 
 
 MAX_LIST_BYTES = 64 * MAX_BYTES  # the accepted list is indented text about as big as the repo files it came from, and then some
 
 
-MAX_COMMAND = 4096  # the mark patterns re-scan a command once per fetcher in it, so a longer one could stall the scan
-
-
-class CommandTooLong(ValueError):
-    pass
+MAX_COMMAND = 4096  # only this much of a command is scanned for marks (its "too-long" mark says so), keeping the scan fast
 
 
 def _safely(problems, walk):
     """Run one file's walk; whatever it raises (a very deep value, say) makes the file unreadable, never a traceback."""
     try:
         walk()
-    except CommandTooLong as e:
-        problems.append(str(e))
     except Exception as e:
         problems.append(f"could not be walked ({type(e).__name__})")
 
@@ -257,6 +270,251 @@ def _argvs(command):
             argv.append(t)
 
 
+def _runner(argv):
+    """(program, its arguments) once assignments, shell keywords and wrappers (sudo, env, busybox ...) are skipped."""
+    i = 0
+    while i < len(argv):
+        name = os.path.basename(argv[i]).lower().rsplit(".exe", 1)[0]
+        if name in KEYWORDS or re.match(r"^[A-Za-z_]\w*=", argv[i]):
+            i += 1
+        elif name in WRAPPERS:
+            i += 1
+            while i < len(argv) and argv[i].startswith("-"):
+                i += 2 if argv[i] in ("-u", "-g", "-n", "-k", "-s", "-I") else 1
+            if name == "timeout" and i < len(argv):
+                i += 1  # its duration
+        else:
+            return name, argv[i + 1:]
+    return "", []
+
+
+def _code_arg(args):
+    """The string an interpreter runs as code (-c, -lc, -ec ...), or None."""
+    for j, a in enumerate(args):
+        if re.fullmatch(r"-[A-Za-z]*c", a) and j + 1 < len(args):
+            return args[j + 1]  # also after an option's value (bash -o pipefail -c "...")
+    return None
+
+
+def _tokens(text):
+    """Shell tokens, line by line; a line shlex can't read (a stray quote, an apostrophe in a comment)
+    falls back to splitting on spaces, so one bad line never turns the check off for the others."""
+    out = []
+    for line in text.replace("\\\r\n", " ").replace("\\\n", " ").replace("\r", "").split("\n"):
+        try:
+            lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+            lex.whitespace_split, lex.commenters = True, ""
+            out += list(lex)
+        except ValueError:
+            out += re.findall(r"[;&|()<>]+|[^\s;&|()<>]+", line)
+        out.append(";")
+    return out
+
+
+def _base(path):
+    return re.split(r"[\\/]", path)[-1].lower()
+
+
+def _trie(names):
+    """A regex matching any of the names, longest first, with shared prefixes factored out, so finding them
+    costs about the length of the longest name at each place instead of one try per name."""
+    root = {}
+    for name in names:
+        node = root
+        for c in name:
+            node = node.setdefault(c, {})
+        node[""] = {}
+
+    def emit(node):
+        out = ""
+        while len(node) == 1 and "" not in node:  # a chain with no branch and no end: no group needed
+            (c, node), = node.items()
+            out += re.escape(c)
+        alts = [re.escape(c) + emit(child) for c, child in sorted(node.items()) if c]
+        if not alts:
+            return out
+        return out + "(?:" + "|".join(alts + ([""] if "" in node else [])) + ")"
+    return emit(root)
+
+
+# The only characters outside ASCII that re.I matches to an ASCII letter (checked against the regex engine of
+# Python 3.9, 3.11 and 3.15, and again by the tests on the Python running them).
+ASCII_TWINS = {"\u0130": "i", "\u0131": "i", "\u017f": "s", "\u212a": "k"}
+
+
+def _fold(text):
+    """A same-length copy of the text in which two characters re.I would match always end up equal: ASCII is
+    lowercased, the ASCII twins become their letter, and every other non-ASCII character becomes one placeholder
+    (NUL, which a JSON command can hold as \\u0000, folds to the same). That merges some characters re.I keeps
+    apart, never the other way round."""
+    return "".join(c.lower() if c < "\x80" else ASCII_TWINS.get(c, "\x00") for c in text)
+
+
+def _saved_then_run(text):
+    """The 9136414 rule: a file saved by a fetcher's -o/-O/--output whose name is later in the first word after a
+    separator (; && ||), or, after an optional sudo and an interpreter, in one of its options or its first
+    operand. Words are runs of non-space, as 9136414 read them, so this sees inside quotes (eval "...",
+    ssh host '...', node -e "require('./f')"). Each name counts only from its own download on. Names and text
+    are compared through _fold, so whatever re.I matched still matches.
+    As in 9136414, the download is the first -o after a fetcher (on its line, with no other -o between), and a
+    name counts from the end of its value. Deliberately broader: -OutFile, doas, a newline as a separator, "-o f;"
+    seeing its own ;, and any non-ASCII character in a name matching any other (only a name with non-ASCII
+    characters in it can be marked where 9136414 would not). Deliberately narrower: a name of /dev/null, -, .,
+    .. or nothing is not a download.
+    Each step is a pass over the text, so a long command can't make it re-scan."""
+    found = list(FETCH_WORD.finditer(text))
+    if not found:
+        return False
+    fetch_starts, fetch_ends = [f.start() for f in found], [f.end() for f in found]
+    newlines = [i for i, c in enumerate(text) if c == "\n"]
+    since, taken = {}, -1  # name -> where its first download's value ends; where the last download taken ends
+    for m in OUT_OPTION.finditer(text):
+        k = bisect.bisect_right(fetch_ends, m.start() - 1) - 1  # the last fetcher before this -o
+        if k < 0 or fetch_starts[k] < taken or \
+                bisect.bisect_left(newlines, fetch_ends[k]) != bisect.bisect_left(newlines, m.start() - 1):
+            continue  # no fetcher of its own since the last download (9136414's lazy .*? took one -o each)
+        taken = m.end()
+        raw = m.group(1)
+        ends = m.start(1) + len(raw.rstrip(";&|)"))  # "-o f;": its own ; still comes after the name
+        for value in (raw.strip("\"'"), raw.rstrip(";&|)").strip("\"'").rstrip(";&|)")):
+            name = _fold(re.split(r"[\\/]", value)[-1])
+            if value not in ("/dev/null", "-") and name not in ("", "-", ".", ".."):
+                since[name] = min(since.get(name, ends), ends)
+    if not since:
+        return False
+    folded = _fold(text)  # same length, so its offsets are the text's
+
+    def downloaded(at):
+        """A saved name of any length starting here was downloaded before here (every length is tried, not only
+        the one the pattern reported)."""
+        return any(since.get(folded[at:at + k], at + 1) <= at for k in lengths)
+    lengths = sorted({len(k) for k in since})  # few: their sum is under the 4096-character cap
+    occurs = re.compile("(?=(?:%s))" % _trie(since))
+    words = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
+    starts = [w[0] for w in words]
+    last = [-1] * len(words)  # where the last saved name, already downloaded there, starts in each word
+    w, first = 0, min(since.values())
+    for m in occurs.finditer(folded, first):
+        at = m.start()
+        if not downloaded(at):
+            continue  # a name before its own download
+        while w < len(words) and words[w][1] <= at:
+            w += 1
+        if w < len(words) and words[w][0] <= at:
+            last[w] = at
+    hit_on = [False] * (len(words) + 1)  # a hit in word i, or in the run of options that starts there
+    for i in range(len(words) - 1, -1, -1):
+        option = words[i][1] - words[i][0] > 1 and text.startswith("-", words[i][0])
+        hit_on[i] = last[i] >= 0 or option and hit_on[i + 1]
+    for sep in SEPARATOR.finditer(text, first):
+        end = sep.start() + len(sep.group(1))
+        i = bisect.bisect_right(starts, end) - 1
+        if i < 0 or words[i][1] <= end:
+            i += 1  # the separator ends a word, or there is space after it
+        if i >= len(words):
+            break
+        begin = max(end, words[i][0])
+        if last[i] >= begin:
+            return True
+        word = text[begin:words[i][1]]
+        if len(word) == 4 and _fold(word) in ("sudo", "doas") and i + 1 < len(words):  # as 9136414's re.I sudo
+            i, begin = i + 1, words[i + 1][0]
+            word = text[begin:words[i][1]]
+        if RUN_WORD.fullmatch(word) and hit_on[i + 1]:
+            return True
+    return False
+
+
+def _script(prog, args):
+    """(runs code from the command line, the script file it runs or "", reads its program from stdin)."""
+    shell = bool(re.fullmatch(r"(?:ba|z|da|k|fi)?sh", prog))
+    takes_value = {"-o", "-O", "--rcfile", "--init-file"} if shell else {"-W", "-X"} if prog.startswith(
+        "python") else {"-r", "--require", "-I"} if prog in ("node", "ruby", "perl") else set()
+    stdin, i = False, 0
+    while i < len(args) and args[i].startswith("-"):
+        a = args[i]
+        if _code_option(prog, a):
+            if prog in ("pwsh", "powershell") and args[i + 1:i + 2] == ["-"]:
+                return False, "", True  # pwsh -Command -: the commands come from stdin
+            return True, "", False
+        if a in ("-", "--"):
+            stdin = stdin or a == "-"
+            i += 1
+            break
+        if shell and re.fullmatch(r"-[A-Za-z]*s[A-Za-z]*", a):
+            stdin = True  # sh -s: the program comes from stdin, the rest are its arguments
+        i += 2 if a in takes_value else 1
+    if stdin:
+        return False, "", True
+    script = args[i] if i < len(args) else ""
+    return False, script, script in ("", "-")
+
+
+def _code_option(prog, opt):
+    """The option makes the interpreter run code given on the command line, not a script file."""
+    if re.fullmatch(r"(?:ba|z|da|k|fi)?sh", prog):
+        return bool(re.fullmatch(r"-[A-Za-z]*c", opt))
+    if prog.startswith("python"):
+        return not opt.startswith(("-W", "-X")) and bool(re.fullmatch(r"-[A-Za-z]*c", opt) or
+                                                         re.match(r"-[A-Za-z]*m", opt))
+    if prog == "node":
+        return opt in ("-e", "-p", "-pe", "--eval", "--print") or opt.startswith(("--eval=", "--print="))
+    if prog in ("perl", "ruby"):
+        return bool(re.fullmatch(r"-[A-Za-z]*[eE]", opt))
+    if prog == "php":
+        return opt == "-r"
+    if prog in ("pwsh", "powershell"):
+        return opt.lower() in ("-c", "-command", "-e", "-ec", "-encodedcommand")
+    return False
+
+
+def _fetch_runs(text, fetched=None, depth=0):
+    """A download piped into an interpreter, or saved to a file that a later command runs. Read from the
+    shell's own tokens, so a quoted & ; or | doesn't end a command, in one pass over them; code given
+    to -c is read the same way, sharing what was downloaded."""
+    fetched = set() if fetched is None else fetched
+    argv, outs, redirect, piped_fetch = [], [], None, False
+    for t in _tokens(text):
+        if t and set(t) <= set(";&|()<>"):
+            if "|" not in t and ("<" in t or ">" in t):
+                redirect = ">" if ">" in t else "<"
+                continue
+            prog, args = _runner(argv)
+            interp = bool(INTERP_WORD.fullmatch(prog))
+            code = _code_arg(args) if interp else None
+            if code is not None and depth < 4 and _fetch_runs(code, fetched, depth + 1):
+                return True
+            runs_code, script, stdin = _script(prog, args) if interp else (False, "", False)
+            raw = _base(next((a for a in argv if not re.match(r"^[A-Za-z_]\w*=", a) and a.lower() not in KEYWORDS),
+                             ""))
+            if fetched and (prog in fetched or raw in fetched or _base(script) in fetched):
+                return True
+            if piped_fetch and interp and not runs_code and stdin:
+                return True  # the interpreter reads its program from the pipe
+            if prog in FETCHERS:
+                piped_fetch = True
+                for j, arg in enumerate(args):
+                    opt, eq, val = arg.partition("=")
+                    if opt in FETCH_OUT_OPTS or opt.lower() == "-outfile" or \
+                            not eq and re.fullmatch(r"-[A-Za-z]*[oO]", arg):
+                        v = val if eq else (args[j + 1] if j + 1 < len(args) else "")
+                        if v and not v.startswith("-") and v != "/dev/null":
+                            fetched.add(_base(v.split("?")[0]))
+                fetched |= {_base(o) for o in outs if o not in ("/dev/null", "-") and
+                            not o.isdigit()}
+            if not ("|" in t and t != "||"):
+                piped_fetch = False  # a new statement: a pipe into an interpreter has to follow the fetch
+            fetched.discard("")
+            argv, outs, redirect = [], [], None
+        elif redirect:
+            if redirect == ">":
+                outs.append(t)
+            redirect = None
+        else:
+            argv.append(t)
+    return False
+
+
 def _npm_pinned(spec):
     if spec.startswith((".", "/", "file:")):
         return True
@@ -349,16 +607,15 @@ def _unpinned(argv):
 
 
 def _command_marks(text, argv=None):
-    if len(text) > MAX_COMMAND:
-        raise CommandTooLong(f"has a command of {len(text)} characters; commands over {MAX_COMMAND} are not checked")
     marks = set()
-    if any(p.search(text) for p in DOWNLOAD_RUN):
+    if len(text) > MAX_COMMAND:
+        marks.add("too-long")
+        text = text[:MAX_COMMAND]
+    if any(p.search(text) for p in DOWNLOAD_RUN) or _fetch_runs(text) or _saved_then_run(text):
         marks.add("downloads-and-runs")
-    for m in FETCH_TO_FILE.finditer(text):
-        target = os.path.basename(m.group(1).strip("\"'"))
-        runs = rf"(?:&&|;|\|\|)\s*(?:(?:sudo\s+)?(?:{INTERP}|source|\.)\s+(?:-\S+\s+)*)?\S*" + re.escape(target)
-        if target and re.search(runs, text[m.end():], re.I):
-            marks.add("downloads-and-runs")
+    if argv and (len(argv) > MAX_ARGS or any(len(a) > MAX_COMMAND for a in argv)):
+        marks.add("too-long")
+        argv = [a[:MAX_COMMAND] for a in argv[:MAX_ARGS]]
     if argv:
         argvs = [argv] + [a for s in argv if " " in s for a in _argvs(s)]
     else:
@@ -442,7 +699,7 @@ def _env(rel, env, lines, path, notes, problems):
         problems.append(f"{'.'.join(path)} is not an object")
         return
     for name in env:
-        if name in LOCATION_VARS or name == "PATH" or name.startswith("PYTHON"):
+        if name in LOCATION_VARS or name == "PATH" or name.startswith(("PYTHON", "ANTHROPIC_")):
             notes.append((rel, _line(lines, path + (name,)), name))
 
 
@@ -479,6 +736,20 @@ def _claude(rel, data, lines, out, notes, problems):
         marks = ["skips-approval"] if sandbox["enabled"] is False else []
         out.append(_item("permission", rel, _line(lines, ("sandbox", "enabled")), "sandbox.enabled",
                          _dump(sandbox["enabled"]), marks))
+    for key in COMMAND_SETTINGS + ("statusLine",):
+        if key in data:
+            value = data[key]
+            if key == "statusLine" and isinstance(value, dict) and isinstance(value.get("command"), str):
+                value = value["command"]
+            detail = value if isinstance(value, str) else _dump(value)
+            out.append(_item("command", rel, _line(lines, (key,)), key, detail, _command_marks(detail)))
+    for key in ("enabledPlugins", "extraKnownMarketplaces"):
+        value = data.get(key)
+        if isinstance(value, dict):
+            for name, spec in value.items():
+                out.append(_item("plugin", rel, _line(lines, (key, name)), f"{key}: {name}", _dump(spec)))
+        elif value is not None:
+            out.append(_item("plugin", rel, _line(lines, (key,)), key, _dump(value)))
     if "enableAllProjectMcpServers" in data:
         value = data["enableAllProjectMcpServers"]
         out.append(_item("permission", rel, _line(lines, ("enableAllProjectMcpServers",)), "enableAllProjectMcpServers",
@@ -497,6 +768,11 @@ def _codex(rel, data, lines, out, notes, problems):
                                  ["skips-approval"] if value == bad else []))
     if "mcp_servers" in data:
         _servers(rel, data["mcp_servers"], lines, ("mcp_servers",), out, problems)
+    if "notify" in data:
+        value = data["notify"]
+        argv = [v if isinstance(v, str) else _dump(v) for v in value] if isinstance(value, list) else []
+        detail = shlex.join(argv) if argv else _dump(value)
+        out.append(_item("command", rel, _line(lines, ("notify",)), "notify", detail, _command_marks(detail, argv)))
     policy = data.get("shell_environment_policy")
     if isinstance(policy, dict) and "set" in policy:
         _env(rel, policy["set"], lines, ("shell_environment_policy", "set"), notes, problems)
@@ -586,7 +862,7 @@ def _load(path):
             if not all(isinstance(it[k], str) for k in ("kind", "file", "key", "detail")):
                 raise TypeError
         return data, None
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return None, "does not parse"
 
 
@@ -626,7 +902,7 @@ def _safe(text):
 
 
 def _fmt(sign, it, was=None):
-    where = f"{it['file']}:{it['line'] or '?'}"
+    where = f"{it['file']}:{it.get('line') or '?'}"
     detail = "" if it["detail"] in it["key"] else f": {it['detail']}"
     if was is not None:
         detail = f": {was['detail']} -> {it['detail']}"
@@ -653,7 +929,7 @@ def main(argv):
         out.append(_safe(f"UNREADABLE {rel}: {'; '.join(problems)}. Not checked, so not clean."))
     for rel, line, name in inv["notes"]:
         why = ("this check ignores it when locating the accepted list" if name in LOCATION_VARS else
-               "that can change what runs when the agent runs this check; run it from your own terminal")
+               "that can change what runs, or where the agent's requests go; run this check from your own terminal")
         out.append(_safe(f"NOTE {rel}:{line or '?'} sets {name} for the agent's commands; {why}."))
 
     if args[0] == "accept":
