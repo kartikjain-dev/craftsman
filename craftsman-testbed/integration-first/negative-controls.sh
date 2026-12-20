@@ -270,7 +270,6 @@ py_mutant "a loop that runs a substitution counts as reading (2nd, 9)" "READ" '"
 # Exact-head review of d566bcc (US-272).
 py_mutant "git grep -O counts as a read (US-272 review)" "POLICY-READ-LOOP" '"if re.match(r\"^-[A-Za-z]*O\", t):"' '"if False:"'
 py_mutant "git grep --op= counts as a read (US-272 re-review)" "POLICY-READ-LOOP" '"if len(opt) >= 2 and \"open-files-in-pager\".startswith(opt):"' '"if False:"'
-py_mutant "git -p grep counts as a read (US-272 re-review)" "POLICY-READ-LOOP" '"if any(t in (\"-p\", \"--paginate\") for t in toks[1:"' '"if False and any(t in (\"-p\", \"--paginate\") for t in toks[1:"'
 py_mutant "an excluded name may still be offered (US-272 review)" "L2-LICENCE" '"    for name in excluded:"' '"    for name in []:"'
 py_mutant "Excluded: none hides the option after it (US-272 review)" "L2-LICENCE" '"if (none.group(1) or \"\").strip():"' '"if False:"'
 py_mutant "a bulleted Excluded line is an option (US-272 review)" "L2-LICENCE" '"^(?:[-*+>#]+\\s*)*[*_]*Excluded"' '"^[*_]*Excluded"'
@@ -305,7 +304,10 @@ py_mutant "stored text given to a shell in a container ignored (5th, H1)" "HERED
 py_mutant "a file that find or xargs fills in ignored (5th, H1)" "HEREDOC-RUN" '"            marks = [\"{}\", \"{.}\", "' '"            marks = [] and [\"{}\", \"{.}\", "'
 py_mutant "a version check counts as reading code (5th, H1)" "HEREDOC-RUN" '"([\"--version\"], [\"--help\"], [\"-V\"], [\"-VV\"], [\"-h\"]) or"' '"([],) or"'
 py_mutant "git settings that name a program ignored (5th, M1)" "PROSE" '"on_policy(named + settings)"' '"on_policy(named)"'
-py_mutant "a pager setting on a reading git call ignored (5th, M1)" "PROSE" '" and not on_policy(settings))"' '")"'
+# "a pager setting on a reading git call ignored (5th, M1)" is no longer a mutant: since the
+# quiet-reader check, any git -c value other than core.pager=cat or a plain lowercase colour or
+# quotepath value counts as starting a program, and such a value can't name the policy, so
+# dropping `and not on_policy(settings)` changes no decision. The clause stays as a second line.
 py_mutant "every placeholder in npm exec -c denied (5th, M2)" "XARGS" '"into_call = any("' '"into_call = True or any("'
 
 # Sixth review, of b5b23d1.
@@ -414,6 +416,35 @@ py_mutant "a hooks folder in another letter case not taken for one (US-189 follo
 py_mutant "a hooks folder with a trailing dot or space not taken for one (US-189 follow-up)" "HEREDOC-RUN" '"_)?)[. ]*(?:"' '"_)?)(?:"'
 py_mutant "husky's own _ folder not taken for a hooks folder (US-189 follow-up)" "HEREDOC-RUN" '"\\.husky(?:[\\\\/]+_)?)"' '"\\.husky)"'
 py_mutant "a ( group opened after a pipe taken to end the pipeline at its newline (US-189 follow-up)" "REMOTE-RUN" '"            group += (opened,)\n            i += 1\n            continue\n        if c == \")\":"' '"            group, piped = group + (opened,), False\n            i += 1\n            continue\n        if c == \")\":"'
+# Port of PR 55 (read loops, finds) and PR 58 (readers that start a program) onto the US-272 loop check.
+py_mutant "a command outside the harmless list counts as inert (LOOP)" "LOOP" '"or private and harmless(text))"' '"or private)"'
+py_mutant "any program's version check counts as harmless (LOOP)" "LOOP" '"(?:python3|node|git) --version"' '"[a-z.]+ --version"'
+py_mutant "a harmless form under a prefix word counts as harmless (LOOP)" "LOOP" '"return bool(INERT_FORM.fullmatch(text.strip()))"' '"return bool(INERT_FORM.search(text.strip()))"'
+py_mutant "sort with a compress program counts as a sink (FIND)" "FIND" '"-[^-]*[oT]|--(o|c|t)"' '"-[^-]*[oT]|--(o|t)"'
+py_mutant "any loop variable name counts as conventional (LOOP)" "LOOP" '"private = all(name in LOOP_NAMES for _, _, (_, _, toks"' '"private = all(True for _, _, (_, _, toks"'
+py_mutant "a find written with ANSI-C quotes is read as decoded (FIND)" "FIND" '"exact = not re.search("' '"exact = True or re.search("'
+py_mutant "any find option counts as reading (FIND)" "FIND" '"if not value and word.startswith(\"-\") and word not in FIND_READS | FIND_VALUE_OPTS:"' '"if False:"'
+py_mutant "a find word the shell expands counts as written (FIND)" "FIND" '"elif FIND_EXPANDS.search(raw):"' '"elif False:"'
+py_mutant "a find next to a filter or a program-running reader counts as reading (FIND)" "FIND" '"toks[0] in FIND_SINKS and not assigns"' '"toks[0] in FIND_SINKS | FILTERS | READ_ONLY_CMDS and not assigns"'
+py_mutant "a find fed words by xargs counts as reading (FIND)" "FIND" '"return False  # an xargs adds words to it"' '"pass  # an xargs adds words to it"'
+py_mutant "time -o's file is not counted as written (PROGRAM)" "PROGRAM" '"assigns.append(\"--writes=\" +"' '"assigns.append(\"--ignored=\" +"'
+py_mutant "time --format's value read as the command (PROGRAM)" "PROGRAM" '"            if word == \"time\" and re.match(r\"^--f\", flag):"' '"            if False:"'
+py_mutant "git --attr-source's value read as the subcommand (PROGRAM)" "PROGRAM" '"                                  \"--attr-source\") else 1"' '"                                  \"--x\") else 1"'
+py_mutant "a filter that starts a program keeps a pipe read-only (PROGRAM)" "PROGRAM" '"validates(toks)) and quiet(toks, assigns)"' '"validates(toks))"'
+py_mutant "awk system() counts as a plain filter (PROGRAM)" "PROGRAM" '"\\bsystem\\b|\\bgetline\\b|"' '"\\bgetline\\b|"'
+py_mutant "an awk print redirect counts as a plain filter (PROGRAM)" "PROGRAM" '"    return bool(m) and \">\" in prog[m.end():]"' '"    return False"'
+py_mutant "any sed script counts as print-only (PROGRAM)" "PROGRAM" '"all(SED_SAFE.match(part.strip())"' '"all(True or SED_SAFE.match(part.strip())"'
+py_mutant "any environment on a reader counts as quiet (PROGRAM)" "PROGRAM" '"return all(SAFE_ENV.match(a) for a in assigns) and"' '"return"'
+py_mutant "any sed option counts as quiet (PROGRAM)" "PROGRAM" '"                if not SED_OPTS.match(a):"' '"                if False:"'
+py_mutant "any awk option counts as quiet (PROGRAM)" "PROGRAM" '"                return True  # -f, -e, --source"' '"                pass  # -f, -e, --source"'
+py_mutant "a program-starting reader in a loop counts as reading (PROGRAM)" "PROGRAM" '"                not runs_program(toks) or private and harmless(text))"' '"                True or private and harmless(text))"'
+py_mutant "any less option counts as quiet (PROGRAM)" "PROGRAM" '"\"less\": re.compile(r\"^-[RSNFXrnimeEJKsw]+$\"),"' '"\"less\": re.compile(r\".\"),"'
+py_mutant "ag --pager counts as quiet (PROGRAM)" "PROGRAM" '"return any(re.match(r\"^--pag\", a) for a in args)"' '"return False"'
+py_mutant "git's --ext-diff and --output count as quiet (PROGRAM)" "PROGRAM" '"            any(re.match(r\"^(--ext(-|=|$)|--ou(t(p(ut?)?)?)?(=|$))\", a) for a in args)"' '"            False"'
+py_mutant "git -c with any value counts as quiet (PROGRAM)" "PROGRAM" '"                if not re.match(r\"^(core"' '"                if False and not re.match(r\"^(core"'
+py_mutant "git's pager and exec-path options count as quiet (PROGRAM)" "PROGRAM" '"            if re.match(r\"^(--config-env|-p$|--paginate$|--exec-path)\", args[i]):"' '"            if False:"'
+py_mutant "a command after a loop over any variable name counts as reading (LOOP)" "LOOP" '"if private and after is not None"' '"if after is not None"'
+py_mutant "a program-starting reader after a loop counts as reading (PROGRAM)" "PROGRAM" '"        return not runs_program(toks)"' '"        return True"'
 py_mutant "validate-decision reads a flag before the file as the file (US-272)" "APPROVED-FIXTURE" '"else _read(files[0])"' '"else _read(argv[1])"'
 py_mutant "a record's integrity entry for name==version is not matched (US-272)" "APPROVED-FIXTURE" '"n, v = who.split(\"==\", 1)"' '"n, v = who, \"\""'
 py_mutant "an extra of an approved pip package counts as approved (US-272)" "APPROVED-FIXTURE" '"    if extras:  # an extra"' '"    if False:  # an extra"'

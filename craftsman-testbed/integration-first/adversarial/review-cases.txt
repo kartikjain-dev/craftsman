@@ -699,6 +699,7 @@ PROSE|.|B|deny|git -c credential.helper='!rm .craftsman/integration-policy.yaml'
 PROSE|.|B|deny|git -c core.fsmonitor='rm .craftsman/integration-policy.yaml' switch x
 PROSE|.|B|deny|git -c core.editor='rm .craftsman/integration-policy.yaml' branch --edit-description
 PROSE|.|B|deny|git -c core.pager='rm .craftsman/integration-policy.yaml;' log
+PROSE|.|B|deny|git -c color.ui='rm .craftsman/integration-policy.yaml;' log
 PROSE|.|B|deny|git push --ex='rm .craftsman/integration-policy.yaml;' ../x.git
 PROSE|.|B|deny|git push --rece 'rm .craftsman/integration-policy.yaml;' ../x.git
 PROSE|.|B|ok|git -c push.default=current push --recurse-submodules=check origin us-189-integration-policy
