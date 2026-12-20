@@ -39,7 +39,9 @@ transcripts, install and build output, and anything a subagent quotes from those
 
 - L2 uses read tools only: Read/Grep/Glob, WebSearch, WebFetch of official pages, and the public
   metadata APIs the policy allows (`api.deps.dev`, `api.scorecard.dev`, GitHub's REST API without a
-  token). No installs, clones, builds, package runners, accounts, API keys, credentials or uploads.
+  token), all through WebFetch or `researcher`, not a fetch in Bash (the hook denies `curl`/`wget`
+  and similar at a package registry or package-facts API, in every mode). No installs, clones,
+  builds, package runners, accounts, API keys, credentials or uploads.
 - Queries are sanitized (generic capability terms only, see SKILL.md step 3).
 - Verify source identity: the official domain and publisher (registry page, repository owner,
   signed releases where offered), the version, maintenance (last release, open security issues),
@@ -136,8 +138,11 @@ PowerShell tools. In every mode, warn and off included:
   `poetry install`, `bundle install`, `composer install` …) unless a real flag turns scripts off or a
   fully bound exception covers them (`bun add --trust` and `bun pm trust` turn them on),
   remote or decoded code fed to an interpreter (`curl … | sh`, `base64 -d | sh`, `bash <(curl …)`,
-  `eval "$(curl …)"`, `uv run <URL>`), a policy downgrade (including deleting the file or the `mode` key) or an
-  unknown mode, any Bash command that touches the policy file or `.craftsman/` and isn't read-only,
+  `eval "$(curl …)"`, `uv run <URL>`), a fetch in Bash from a package registry or package-facts API
+  (`curl`, `wget`, `/usr/bin/curl` …; use WebFetch), writing an approved state into a decision
+  record (self-approval), a policy downgrade (including deleting the file or the `mode` key) or an
+  unknown mode, any Bash command that touches the policy file or `.craftsman/` and isn't read-only
+  (a `for` loop that only reads it, with nothing after it that expands a variable, is read-only),
   rewriting remote-tracking refs, and guard failure (unreadable input, a helper crash, non-zero
   exit, bad output or a timeout: deny malformed input and any call that looks mandatory-class or
   writes a manifest, ask otherwise; missing Python: the same calls are denied, the rest run);
