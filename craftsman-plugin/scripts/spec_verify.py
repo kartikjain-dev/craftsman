@@ -38,12 +38,15 @@ OUTCOMES = ("matched", "partial", "missing", "contradicted", "unexpected", "unve
 REQUIREMENT_OUTCOMES = ("matched", "partial", "missing", "contradicted", "unverifiable")
 NOT_ELIGIBLE_OUTCOMES = ("partial", "missing", "contradicted", "unverifiable")
 
-ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,63}$")
-SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)[^\s:]+:[1-9]\d*(?:-[1-9]\d*)?$")
-RUN_REF_RE = re.compile(r"^(runtime|test):\S.*? -> \S.*$")
+ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,63}\Z")
+SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
+TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+# A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
+# a runtime:/test: reference read as a path.
+FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"
+                         r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?\Z")
+RUN_REF_RE = re.compile(r"^(runtime|test):\S.*? -> \S.*\Z")
 
 # Each object: (required keys, optional keys). Anything else is refused.
 INTENT_KEYS = ({"schema", "intent_id", "title", "requirements", "constraints", "non_goals",
@@ -78,11 +81,25 @@ def digest(obj):
     return "sha256:" + hashlib.sha256(canonical(obj)).hexdigest()
 
 
+def _no_duplicate_keys(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError(f"duplicate key {key!r}")
+        seen[key] = value
+    return seen
+
+
+def same_party(a, b):
+    """Identities and sessions differing only by case or surrounding space are the same party."""
+    return a.strip().casefold() == b.strip().casefold()
+
+
 def load(path):
     try:
         with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError) as exc:
+            data = json.load(f, object_pairs_hook=_no_duplicate_keys)
+    except (OSError, ValueError, RecursionError) as exc:
         raise Refused(f"{path}: cannot read JSON ({exc})")
     if not isinstance(data, dict):
         raise Refused(f"{path}: top level must be an object")
@@ -317,7 +334,7 @@ def leakage(intent, receipt):
     # requirement_hash is the opaque commitment the reviewer is allowed to hold.
     for s in strings(receipt, skip=("requirement_hash", "seal")):
         for tok in tokens:
-            if re.search(r"(?<![A-Za-z0-9_-])" + re.escape(tok) + r"(?![A-Za-z0-9_-])", s):
+            if re.search(r"(?<![A-Za-z0-9_-])" + re.escape(tok) + r"(?![A-Za-z0-9_-])", s, re.IGNORECASE):
                 found.append(f"id {tok!r}")
         norm = normalize(s)
         for p in phrases:
@@ -388,9 +405,9 @@ def reconcile(intent, receipt, rec, head=None):
     rp, cp = receipt["provenance"], rec["provenance"]
     if rec["reviewer"]["role_id"] != receipt["role_id"] or rec["reviewer"]["identity"] != rp["identity"]:
         raise Refused("forged reviewer identity: the reconciliation's reviewer does not match the sealed receipt")
-    if cp["identity"] == rp["identity"] or rec["role_id"] == receipt["role_id"]:
+    if same_party(cp["identity"], rp["identity"]) or same_party(rec["role_id"], receipt["role_id"]):
         raise Refused("same identity: the reconciler must not be the blind reviewer")
-    same_session = cp["session"] == rp["session"]
+    same_session = same_party(cp["session"], rp["session"])
     if same_session and (cp["separation"] != "simulated" or rp["separation"] != "simulated"):
         raise Refused("one session claimed as independent: label separation 'simulated'")
 
@@ -425,7 +442,7 @@ def reconcile(intent, receipt, rec, head=None):
         for j, ref in enumerate(o["evidence"]):
             evidence_ref(ref, f"{w}.evidence[{j}]")
         for fid in o["observed_findings"]:
-            if fid not in findings:
+            if not isinstance(fid, str) or fid not in findings:
                 raise Refused(f"{w}.observed_findings: {fid!r} is not a finding in the sealed observed spec")
             used.add(fid)
         if "note" in o:
@@ -436,7 +453,7 @@ def reconcile(intent, receipt, rec, head=None):
             backing = [fid for fid in o["observed_findings"] if findings[fid]["label"] in ("observed", "inferred")]
             if not backing:
                 raise Refused(f"{w}: {o['outcome']} must cite an observed or inferred finding from the sealed spec")
-            if tier == "high" and not any(ref.startswith("test:") for ref in o["evidence"]):
+            if tier == "high" and not any(ref.startswith("test:") and RUN_REF_RE.match(ref) for ref in o["evidence"]):
                 raise Refused(f"{w}: high risk needs requirements-first test evidence ('test:<command> -> <result>')")
         by_req[rid] = o
     missing = [rid for rid in req_ids if rid not in by_req]
@@ -453,7 +470,7 @@ def reconcile(intent, receipt, rec, head=None):
         keys(u, UNEXPECTED_KEYS, w)
         if u["outcome"] != "unexpected":
             raise Refused(f"{w}.outcome: must be 'unexpected'")
-        if u["finding_id"] not in findings:
+        if not isinstance(u["finding_id"], str) or u["finding_id"] not in findings:
             raise Refused(f"{w}.finding_id: {u['finding_id']!r} is not a finding in the sealed observed spec")
         text(u["note"], f"{w}.note")
         flagged.add(u["finding_id"])
@@ -543,9 +560,13 @@ def main(argv=None):
             out = json.dumps(sealed, indent=2, ensure_ascii=False) + "\n"
             if args.out:
                 target = Path(args.out)
-                if target.exists():
+                try:
+                    with open(target, "x", encoding="utf-8") as f:
+                        f.write(out)
+                except FileExistsError:
                     raise Refused(f"{args.out}: already exists; a seal never overwrites a file")
-                target.write_text(out, encoding="utf-8")
+                except OSError as exc:
+                    raise Refused(f"{args.out}: cannot write ({exc})")
                 print(f"SEALED {sealed['seal']['digest']} at {sealed['seal']['sealed_at']} -> {args.out}")
             else:
                 sys.stdout.write(out)
@@ -556,6 +577,9 @@ def main(argv=None):
             return 0 if eligible else 3
     except Refused as exc:
         print(f"REFUSED {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # fail closed: an unexpected error is a refusal, never a pass
+        print(f"REFUSED internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     return 0
 

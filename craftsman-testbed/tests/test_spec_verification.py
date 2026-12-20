@@ -233,6 +233,17 @@ class ScriptCommands(Case):
         self.assertEqual(code, 0, out)
         self.assertIn('"seal"', out)
 
+    def test_malformed_input_is_refused_not_crashed(self):
+        with tempfile.TemporaryDirectory() as d:
+            deep = Path(d) / "deep.json"
+            deep.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+            dup = Path(d) / "dup.json"
+            dup.write_text('{"schema": "a", "schema": "b"}', encoding="utf-8")
+            for path in (deep, dup):
+                code, out = self.cli("validate-intent", str(path))
+                self.assertEqual(code, 2, out)
+                self.assertIn("REFUSED", out)
+
     def test_unreadable_input_is_refused(self):
         bad = self.dir / "bad.json"
         bad.write_text("{not json", encoding="utf-8")
