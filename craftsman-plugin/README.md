@@ -12,7 +12,7 @@
 </p>
 
 A Claude Code plugin that makes engineering discipline the default: the smallest correct change,
-no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, seventeen
+no fix without a root cause, and an honest report of what was actually verified. Fifteen agents, eighteen
 skills, eleven slash commands, and a cross-platform hook system. Agents run on Claude by default,
 with opt-in Fable, other providers behind a gateway, or an export to Codex CLI (see *Models and providers*).
 
@@ -54,7 +54,7 @@ craftsman-plugin/
 ├── .claude-plugin/plugin.json    Plugin manifest
 ├── .mcp.json                     Bundled MCP servers (see MCP servers)
 ├── agents/                       Fifteen agents (see Agents reference)
-├── skills/                       Seventeen skills (see Skills reference)
+├── skills/                       Eighteen skills (see Skills reference)
 ├── commands/
 │   ├── init.md                   /craftsman:init — project scaffolder
 │   ├── orchestrate.md            /craftsman:orchestrate — full pipeline, end to end
@@ -155,7 +155,7 @@ Or from inside a session: `/plugin marketplace add kartikjain-dev/craftsman` the
 `/plugin install craftsman@craftsman`.
 
 Restart Claude Code (or start a new session) after installing. Verify with `claude plugin list`
-and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 17 skill files + 11 command files = 28 under the skills heading, and 4 hook events
+and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 18 skill files + 11 command files = 29 under the skills heading, and 4 hook events
 (SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (roughly 1.2k tokens per session); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
 
 ### Option C — install from a local marketplace checkout

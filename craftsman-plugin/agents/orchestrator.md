@@ -281,6 +281,12 @@ findings (see the gate table).
 | `researcher` | Answer is sourced and does not contradict the project's declared versions. |
 | `docs-writer` | No factual claims that contradict code you can verify. |
 
+**Opt-in spec verification.** Add the `spec-verification` skill's stages only when the caller opted
+in (a `--risk medium|high` flag or a risk tier in the invocation). They add a blind observed-spec
+review and a reconciliation gate (`spec_verify.py reconcile-check` exits 0) to the pipeline and
+keep every gate above; they never replace the `reviewer` gate. Without an opt-in, nothing here
+changes.
+
 ---
 
 ## Step 4 — Repair loop (max 2 per gate — and they must differ)

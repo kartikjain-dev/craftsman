@@ -50,6 +50,18 @@ findings from the `reverse-engineer` skill), test what the code **does now**, no
   against the new code.
 - A behaviour nobody observed gets no test. List it as an open question instead.
 
+## Requirements-first mode (opt-in)
+Only when the caller asks for it (the `spec-verification` skill at high risk). Write tests from the
+frozen intent manifest alone, **without reading the candidate code**: before implementation, or
+with the implementation kept out of your context.
+- Derive each test from a requirement id and its acceptance criteria, and name the test after the
+  id. Add targeted negative cases (rejected input, out-of-scope behaviour that must not happen).
+- Touch only the test paths the caller names. Do not read source files under test, the diff or the
+  builder's notes; if an interface is unknown, write the test against the interface the intent
+  states and list the assumption.
+- The tests may fail until the feature exists; report them as designed, not as passing. Hand back
+  the test commands; the assertions stay out of the builder's prompt.
+
 ## Do not
 - Rewrite or restructure production code to make it easier to test — surface the need instead.
 - Write tests that trivially pass without exercising real behavior (e.g., testing getters/setters).

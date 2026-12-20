@@ -1,6 +1,6 @@
 ---
 description: Run the full craftsman pipeline on a task — classify it, select the minimal agent set, dispatch specialists, gate each stage on fresh evidence, and report.
-argument-hint: <the multi-step task to run end to end>
+argument-hint: [--risk low|medium|high] <the multi-step task to run end to end>
 ---
 
 The user wants a multi-step task handled end to end by the craftsman pipeline. This runs the
@@ -87,6 +87,14 @@ with the deviations noted above. The operational spine:
 
 8. **Report** using the `## Orchestrator Report` template, including the `Files changed` and
    `Verification run` lines and the closing Status / Caveats sections.
+
+**Opt-in spec verification (`--risk`).** Only when the request starts with `--risk medium` or
+`--risk high`, load the `craftsman:spec-verification` skill and add its stages: freeze the intent
+before planning; at `high`, requirements-first tests before implementation; after the build, a
+blind observed-spec review, seal, reveal and `reconcile-check` against the current head. These run
+in addition to the normal `tester`, `reviewer` and security gates, never instead of them, and a
+failing stage uses the repair limits in step 7. `--risk low` means the normal pipeline. Without the
+flag, the pipeline is unchanged.
 
 Constraints: never write or edit code yourself — delegate to `coder` / `ui-designer` /
 `refactor-agent`. Never commit, push, branch, or open a PR unless the user explicitly asked;

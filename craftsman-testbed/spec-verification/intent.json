@@ -1,0 +1,26 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "TICKET-101",
+  "title": "Export the filtered report rows as a CSV download",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "The reports page lets a user download the rows currently shown as a CSV file",
+      "acceptance_criteria": [
+        "Choosing Export on the reports page downloads a file named report.csv",
+        "The file holds one header line and exactly the rows the current filter shows"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "Cell values that contain commas, double quotes or line breaks survive the round trip",
+      "acceptance_criteria": [
+        "Values with special characters are quoted as RFC 4180 describes"
+      ]
+    }
+  ],
+  "constraints": ["Use the language's standard CSV writer, no new dependency"],
+  "non_goals": ["Spreadsheet or PDF formats are out of scope"],
+  "approved_scope": ["src/reports/", "tests/reports/"],
+  "risk_tier": "medium"
+}

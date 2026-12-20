@@ -22,6 +22,8 @@ Goal: $ARGUMENTS
    the handoff block, fresh-evidence gates and an independent review. Where those steps say to stop
    and ask (the ideation gate, a repair that runs out, an L2 escalation), the brief answers or the
    piece is parked, as the skill describes.
+   If the approved brief names a risk tier (`medium` or `high`), pass it to each piece as
+   `/craftsman:orchestrate --risk <tier>` so the `craftsman:spec-verification` stages run too.
 3. **Merge, deploy, database.** The brief never approves these. Ask the owner in the conversation
    when one is due; a no, or no answer, parks the piece. A push to the base branch, and any push
    or pull request on a public repository, counts as a merge.
