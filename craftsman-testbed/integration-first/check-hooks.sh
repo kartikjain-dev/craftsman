@@ -502,6 +502,12 @@ expect "POLICY-BASH LOOP a task runner's version target is not a version check" 
 expect "POLICY-BASH LOOP a local file named like a toolchain is not a version check" "$(json_bash 'for f in .craftsman/*; do cat "$f"; done; ./python3 --version')" deny "policy tamper"
 # A repository-configured program (core.fsmonitor) runs on a plain `git status` too, which is a read on its
 # own; refusing it only after a loop would protect nothing (the model runs do this often).
+expect "POLICY-BASH PROGRAM time --format before -o still writes the file" "$(json_bash 'command time --format cat -o .craftsman/integration-policy.yaml cat /dev/null')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM time with an abbreviated --format in a loop writes the file" "$(json_bash 'for f in .craftsman/*; do command time --for cat -o "$f" cat /dev/null; done')" deny "policy tamper"
+expect "POLICY-BASH PROGRAM git --attr-source does not hide a later -c" "$(json_bash "git --attr-source HEAD -c diff.external='rm -f' diff .craftsman/integration-policy.yaml")" deny "policy tamper"
+expect "POLICY-BASH PROGRAM a sed script of many spaces is judged quickly" "$(json_bash "cat .craftsman/integration-policy.yaml | sed '$(printf ' %.0s' $(seq 3000))w'")" deny "policy tamper"
+expect_silent "POLICY-BASH PROGRAM GIT_PAGER=cat on a read is a read" "$(json_bash 'GIT_PAGER=cat git log -p -- .craftsman/integration-policy.yaml')"
+expect_silent "POLICY-BASH LOOP a loop over p then git status is a read" "$(json_bash 'for p in .craftsman/*; do cat "$p"; done; git status')"
 expect "POLICY-BASH LOOP a command after a loop over PATH is denied" "$(json_bash 'for PATH in .craftsman/*; do cat "$PATH"; done; git status')" deny "policy tamper"
 expect_silent "POLICY-BASH LOOP git status after a read loop is a read" "$(json_bash 'for f in .craftsman/*; do cat "$f"; done; git status')"
 expect "POLICY-BASH PROGRAM git diff --ext-diff runs the configured diff program" "$(json_bash 'git diff --ext-diff -- .craftsman/integration-policy.yaml')" deny "policy tamper"

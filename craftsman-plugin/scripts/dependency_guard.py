@@ -209,7 +209,7 @@ READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep
                   "get-item", "gi", "get-childitem", "gci", "dir", "get-filehash", "write-output", "write-host"}
 # The only environment a quiet reader or filter may be given: locale and display settings. Anything else
 # (LESSOPEN, PAGER, BAT_OPTS, LD_PRELOAD, RIPGREP_CONFIG_PATH ...) can name a program for it to start.
-SAFE_ENV = re.compile(r"^(LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES|GREP_COLOR\w*)=")
+SAFE_ENV = re.compile(r"^(LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES|GREP_COLOR\w*)=|^(GIT_)?PAGER=(cat)?$")
 # Options a reader that could start a program may still take, all spelled out (getopt abbreviations,
 # such as ag --pag, are not on these lists).
 QUIET_READER_OPTS = {
@@ -219,8 +219,9 @@ QUIET_READER_OPTS = {
 }
 # One sed address: a line number, $ or /regex/.
 _SED_ADDR = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/)"
-SED_SAFE = re.compile(r"^\s*(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?\s*)?!?\s*(?:[pdqn=]?|"
-                      r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiI0-9]*)\s*$", re.S)
+# Matched on a stripped part, with no two whitespace runs side by side: no backtracking blow-up on spaces.
+SED_SAFE = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:[pdqn=]?|"
+                      r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiI0-9]*)$", re.S)
 SED_OPTS = re.compile(r"^(-[nErszu]+|--(quiet|silent|regexp-extended|separate|null-data|unbuffered))$")
 # What makes an awk program start a program or write a file: system(), getline, close/fflush, a pipe
 # (| or |&, not ||), a print redirect, or a gawk @ directive or indirect call.
@@ -254,7 +255,8 @@ def runs_program(toks, assigns=()):
                 continue
             if re.match(r"^(--config-env|-p$|--paginate$|--exec-path)", args[i]):
                 return True
-            i += 2 if args[i] in ("-C", "--git-dir", "--work-tree", "--namespace") else 1
+            i += 2 if args[i] in ("-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+                                  "--attr-source") else 1
         # git grep -O / --open-files-in-pager (git_runs_program); --ext-diff and --output anywhere, in any
         # unique abbreviation.
         return git_runs_program(git_subcommand(toks)[0], toks) or \
@@ -297,7 +299,7 @@ def runs_program(toks, assigns=()):
             elif not given:
                 scripts.append(a); given = True
             i += 1
-        return not scripts or not all(SED_SAFE.match(part) for sc in scripts for part in re.split(r"[;\n]", sc))
+        return not scripts or not all(SED_SAFE.match(part.strip()) for sc in scripts for part in re.split(r"[;\n]", sc))
     return False
 
 
@@ -795,6 +797,10 @@ def strip_prefix(toks):
                 toks = tokens_of(split.group(1) or (toks.pop(0) if toks else "")) + toks
                 continue
             name, value = short_value(flag, takes_value)
+            if word == "time" and re.match(r"^--f", flag):  # --format FMT (any unique abbreviation) takes a word
+                if "=" not in flag and toks:
+                    toks.pop(0)
+                continue
             if word == "time" and re.match(r"^--o", flag):  # GNU time --output[=]FILE (any unique abbreviation)
                 name, value = "-o", flag.partition("=")[2] or (toks.pop(0) if toks and "=" not in flag else "")
             if word == "time" and name == "-o":
@@ -2445,7 +2451,8 @@ FIND_VALUE_OPTS = {"-type", "-xtype", "-name", "-iname", "-path", "-ipath", "-wh
 # What may follow a find in a pipe: programs that read stdin and print, and run nothing.
 FIND_SINKS = {"wc", "head", "tail", "grep", "egrep", "fgrep", "cut", "nl", "sort"}
 # Loop variable names that are no shell's special variable: a loop over any other name is judged as on main.
-LOOP_NAMES = {"f", "file", "d", "dir", "doc", "entry", "item", "name", "x", "fn", "filename"}
+LOOP_NAMES = {"f", "file", "d", "dir", "doc", "entry", "item", "name", "x", "fn", "filename", "i", "j", "p", "policy",
+              "line"}
 
 
 # The commands that may share a line with a loop over the policy, matched on their text as written: a prefix

@@ -171,11 +171,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
     an unlisted option, a word the shell expands or words added by `xargs` make it more than a read.
   - A command after a read loop, and the fixed forms `python3 --version`, `node --version`,
     `git --version`, `python3 -V` and `git ls-files` on the loop's line, keep the loop a read only when
-    every loop variable has a conventional name (`f`, `file`, ...), not `PATH` or zsh's `path`.
+    every loop variable has a conventional name (`f`, `file`, `i`, `p`, `policy`, ...), not `PATH` or zsh's `path`.
 - Policy tamper: commands that touch `.craftsman/` while looking like reads are denied again.
-  - `time -o FILE` and GNU `--output[=]FILE` write FILE, which the guard used to drop with the prefix.
+  - `time -o FILE` and GNU `--output[=]FILE` write FILE, which the guard used to drop with the prefix
+    (also after `--format FMT`, whose value is no longer taken for the command).
   - A reader or filter counts as a plain read only when it is quiet: no environment beyond locale and
-    display settings, nothing fed through xargs, and, for the tools that can start a program, only
+    display settings (and `PAGER=cat` / `GIT_PAGER=cat`), nothing fed through xargs, and, for the tools that can start a program, only
     listed options. `sed` may print, delete and substitute; `awk` takes -F/-v and one program without
     system()/getline/a pipe/a redirect/@; `less`, `more` and `view` take short lists of options;
     `rg --pre`, `ag --pager`, `bat --pager` and `sort --compress-program` start programs
@@ -183,7 +184,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   - `git` with `--config-env`, `-p`/`--paginate`, `--exec-path` or a `-c` before the subcommand, or
     with `grep -O` (also inside a cluster such as `-nO…`), `--open-files-in-pager` or `--ext-diff`
     (or their abbreviations), starts a program too; `--output` writes a file. A `-c` that only
-    sets `core.pager=cat`, a `color.*` value or `core.quotepath` is still a read.
+    sets `core.pager=cat`, a `color.*` value or `core.quotepath` is still a read; `--attr-source` and
+    `--super-prefix` no longer hide a `-c` after them.
   - The same holds inside a read loop and next to a `find`.
   - Not covered: a statement earlier on the line that changes what a later reader runs (`export
     LESSOPEN=...; less ...`, a function or alias named like a reader, `BASH_CMDS[cat]=...`). Main
