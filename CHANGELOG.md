@@ -194,7 +194,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   - A reader or filter counts as a plain read only when it is quiet: no environment beyond locale and
     display settings (and `PAGER=cat` / `GIT_PAGER=cat`), nothing fed through xargs, and, for the tools that can start a program, only
     listed options. `sed` may print, delete and substitute; `awk` takes -F/-v and one program without
-    system()/getline/a pipe/a redirect/@; `less`, `more` and `view` take short lists of options;
+    system()/getline/a pipe/a redirect (a `>` after a `print`)/@; `less`, `more` and `view` take short lists of options;
     `rg --pre`, `ag --pager`, `bat --pager` and `sort --compress-program` start programs
     (`bat --paging` and `ag --passthrough` do not).
   - `git` with `--config-env`, `-p`/`--paginate`, `--exec-path` or a `-c` before the subcommand, or

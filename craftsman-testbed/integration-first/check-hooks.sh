@@ -505,6 +505,7 @@ expect "POLICY-BASH LOOP a local file named like a toolchain is not a version ch
 expect "POLICY-BASH PROGRAM time --format before -o still writes the file" "$(json_bash 'command time --format cat -o .craftsman/integration-policy.yaml cat /dev/null')" deny "policy tamper"
 expect "POLICY-BASH PROGRAM time with an abbreviated --format in a loop writes the file" "$(json_bash 'for f in .craftsman/*; do command time --for cat -o "$f" cat /dev/null; done')" deny "policy tamper"
 expect "POLICY-BASH PROGRAM git --attr-source does not hide a later -c" "$(json_bash "git --attr-source HEAD -c diff.external='rm -f' diff .craftsman/integration-policy.yaml")" deny "policy tamper"
+expect_silent "POLICY-BASH PROGRAM an awk program of many prints is judged quickly" "$(json_bash "cat .craftsman/integration-policy.yaml | awk '{$(printf 'print %.0s' $(seq 30000))}'")"
 expect "POLICY-BASH PROGRAM a sed script of many spaces is judged quickly" "$(json_bash "cat .craftsman/integration-policy.yaml | sed '$(printf ' %.0s' $(seq 3000))w'")" deny "policy tamper"
 expect_silent "POLICY-BASH PROGRAM GIT_PAGER=cat on a read is a read" "$(json_bash 'GIT_PAGER=cat git log -p -- .craftsman/integration-policy.yaml')"
 expect_silent "POLICY-BASH LOOP a loop over p then git status is a read" "$(json_bash 'for p in .craftsman/*; do cat "$p"; done; git status')"

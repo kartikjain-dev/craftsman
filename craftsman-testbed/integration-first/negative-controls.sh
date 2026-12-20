@@ -429,6 +429,7 @@ py_mutant "time --format's value read as the command (PROGRAM)" "PROGRAM" '"    
 py_mutant "git --attr-source's value read as the subcommand (PROGRAM)" "PROGRAM" '"                                  \"--attr-source\") else 1"' '"                                  \"--x\") else 1"'
 py_mutant "a filter that starts a program keeps a pipe read-only (PROGRAM)" "PROGRAM" '"validates(toks)) and quiet(toks, assigns)"' '"validates(toks))"'
 py_mutant "awk system() counts as a plain filter (PROGRAM)" "PROGRAM" '"\\bsystem\\b|\\bgetline\\b|"' '"\\bgetline\\b|"'
+py_mutant "an awk print redirect counts as a plain filter (PROGRAM)" "PROGRAM" '"    return bool(m) and \">\" in prog[m.end():]"' '"    return False"'
 py_mutant "any sed script counts as print-only (PROGRAM)" "PROGRAM" '"all(SED_SAFE.match(part.strip())"' '"all(True or SED_SAFE.match(part.strip())"'
 py_mutant "any environment on a reader counts as quiet (PROGRAM)" "PROGRAM" '"return all(SAFE_ENV.match(a) for a in assigns) and"' '"return"'
 py_mutant "any sed option counts as quiet (PROGRAM)" "PROGRAM" '"                if not SED_OPTS.match(a):"' '"                if False:"'
