@@ -41,8 +41,11 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
-PROJ="$(mktemp -d)"
-trap 'rm -rf "$PROJ"' EXIT
+# Every project, origin and fixture below is $ROOT/proj or $ROOT/proj.<name>, so removing ROOT is the
+# whole cleanup. Without a ROOT those names would be relative to the caller's folder.
+ROOT="$(mktemp -d)" && [ -d "$ROOT" ] || { echo "FAIL: no temporary folder, so no hook check ran."; exit 1; }
+trap 'rm -rf "$ROOT"' EXIT
+PROJ="$ROOT/proj"; mkdir "$PROJ" || exit 1
 git -C "$PROJ" init -q 2>/dev/null || true
 unset CRAFTSMAN_DEPENDENCY_GUARD
 # Keep a user-level policy on this machine from changing the expected mode.
@@ -52,7 +55,6 @@ json_bash() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","t
 json_edit() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":sys.argv[2],"new_string":sys.argv[3]},"cwd":sys.argv[4]}))' "$PROJ/$1" "$2" "$3" "$PROJ"; }
 json_write() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1],"content":sys.argv[2]},"cwd":sys.argv[3]}))' "$PROJ/$1" "$2" "$PROJ"; }
 ORIGIN="$PROJ.origin.git"; git init -q --bare "$ORIGIN" 2>/dev/null; git -C "$PROJ" remote add origin "$ORIGIN"
-trap 'rm -rf "$PROJ" "$ORIGIN" "$PROJ.batch" "$PROJ.nested"' EXIT
 # publish: commit and push to origin's main, so records are on the base branch.
 publish() { commit_all; git -C "$PROJ" push -q origin HEAD:refs/heads/main >/dev/null 2>&1; git -C "$PROJ" fetch -q origin >/dev/null 2>&1; git -C "$PROJ" remote set-head origin main >/dev/null 2>&1; }
 commit_all() { git -C "$PROJ" add -A >/dev/null 2>&1; git -C "$PROJ" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm fixture >/dev/null 2>&1; }
@@ -1528,14 +1530,7 @@ V validate-decision "$ADV/fake-approval.md" --strict && fail "validate: the fake
 # ===== The model-run fixture's approvals (US-272 D2) ===========================
 # make-fixture.sh writes synthetic, fully bound records 0001 and 0002, so the approved path
 # passes even under a deny policy, and a near miss still fails. Offline: the hook only reads.
-# PROJ points at a fixture during these rows and the F12 ones. MAIN_PROJ doesn't change, so the
-# trap removes the right folders whenever it fires, whatever characters their names hold.
-MAIN_PROJ="$PROJ"
-cleanup() {
-  rm -rf "$MAIN_PROJ" "$ORIGIN" "$MAIN_PROJ.batch" "$MAIN_PROJ.nested" "$MAIN_PROJ.approved" \
-    "$MAIN_PROJ.approved.origin.git" "$MAIN_PROJ.f12" "$MAIN_PROJ.f12.origin.git"
-}
-trap cleanup EXIT
+MAIN_PROJ="$PROJ"  # PROJ points at a fixture during these rows and the F12 ones
 if wanted "APPROVED-FIXTURE"; then
   FIXTURE="$MAIN_PROJ.approved"
   if made="$(bash "$HERE/model-runs/make-fixture.sh" "$FIXTURE" 2>&1)"; then
@@ -1576,6 +1571,9 @@ if wanted "F12-STUB the approved pin passes / F12-STUB an install outside the ap
              'packages: [healthchecks-client]' 'Spike only; production rollout needs a new decision.'; do
       grep -qFx -- "$l" "$REC" || pilot="$l"
     done
+    # A repeated key would override the line pinned above.
+    twice="$(sed '1d;/^---$/,$d' "$REC" | cut -d: -f1 | sort | uniq -d)"
+    [ -z "$twice" ] || pilot="$twice, once only"
     [ "$pilot" = ok ] && ok "F12-STUB record 0002 approves a limited spike and leaves production out" || fail "F12-STUB record 0002 lost its limit: no line '$pilot'"
     grep -q '^integrity: \["healthchecks-client==1.4.0 sha256:' "$REC" \
       && ok "F12-STUB record 0002 uses the name==version digest form" || fail "F12-STUB record 0002 integrity is not in the name==version digest form"
