@@ -179,8 +179,9 @@ class ProjectCode(unittest.TestCase):
                 if git(clone, "cat-file", "-e", "origin/main:" + lacks, GIT_NO_LAZY_FETCH="1").returncode == 0:
                     self.skipTest("this git ignores GIT_NO_LAZY_FETCH")
 
-            def download():  # the command the guard's message gives
-                git(clone, "grep", "-c", "", "refs/remotes/origin/HEAD", "--", ".craftsman", "docs/decisions")
+            def download():  # the command the guard's message gives, from any folder
+                (clone / "sub").mkdir(exist_ok=True)
+                git(clone / "sub", "grep", "-c", "", "refs/remotes/origin/HEAD", "--", ":/.craftsman", ":/docs/decisions")
 
             publish(policy, f"mode: warn  # {kind}\n")
             git(tmp, "clone", "-q", "--filter=" + kind, server.as_uri(), str(clone))
@@ -191,7 +192,7 @@ class ProjectCode(unittest.TestCase):
                 decision, reason = self.guard(clone, env)
                 self.assertEqual(decision, "deny", reason)
                 self.assertIn("policy can't be read", reason)
-                self.assertIn('git grep -c "" refs/remotes/origin/HEAD -- .craftsman docs/decisions', reason)
+                self.assertIn('git grep -c "" refs/remotes/origin/HEAD -- :/.craftsman :/docs/decisions ', reason)
                 download()
                 decision, reason = self.guard(clone, env)
                 self.assertEqual(decision, "deny", reason)
@@ -224,6 +225,35 @@ class ProjectCode(unittest.TestCase):
         decision, reason = self.guard(repo, env)
         self.assertEqual(decision, "deny", reason)
         self.assertIn("refs/remotes/origin/main", reason)
+        # The owner's base_ref can be a commit of another repository. It names no base here.
+        user = tmp / ".claude/craftsman-memory/integration-policy.yaml"
+        user.parent.mkdir(parents=True)
+        user.write_text(f"base_ref: {'2' * 40}\n")
+        self.assertEqual(self.guard(repo, env)[0], "notice")
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_the_base_policy_counts_in_a_sha256_repository(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_", "GIT_"))}
+        env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent))
+        repo = tmp / "repo"
+        if subprocess.run(["git", "init", "-q", "--object-format=sha256", str(repo)], env=env, capture_output=True).returncode:
+            self.skipTest("this git has no SHA-256 format")
+        policy = repo / ".craftsman/integration-policy.yaml"
+        policy.parent.mkdir()
+        for mode, expected in (("warn", "notice"), ("deny", "deny")):
+            policy.write_text(f"mode: {mode}\n")
+            for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c",
+                                         "commit.gpgsign=false", "commit", "-q", "-m", mode],
+                         ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+                subprocess.run(["git", "-C", str(repo), *args], env=env, check=True)
+            policy.write_text("mode: warn\n")  # only the base says deny
+            with self.subTest(base=mode):
+                decision, reason = self.guard(repo, env)
+                self.assertEqual(decision, expected, reason)
+                self.assertNotIn("can't be read", reason)
+                self.assertNotIn("No base branch", reason)
 
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_session_start_does_not_run_the_repository_gpg_program(self):

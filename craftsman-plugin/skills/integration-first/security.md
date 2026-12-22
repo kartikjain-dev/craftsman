@@ -184,7 +184,7 @@ PowerShell tools. In every mode, warn and off included:
   clone may lack one. The guard doesn't download it, because the repository's configuration names the
   program that would. A base policy that can't be read counts as `deny`; when a decision record can't be
   read, no approval counts and the guard asks;
-- ask (deny under `deny`): other policy edits, an unreadable or malformed policy file, writing an
+- ask (deny under `deny`): other policy edits, a malformed policy file or an unreadable one that isn't the base's, writing an
   approved state into a decision record, Bash changes under `docs/decisions/`, changing `origin` with
   `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
   lookalike names, private names from a public index, non-default registries, direct URL installs,

@@ -19,6 +19,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - **A base branch the guard can't read no longer loosens its answer.** If the policy at the base commit can't be
   read, for example after `git fetch` in a partial clone, it counts as `deny`. If a decision record there can't
   be read, no approval counts and the guard asks. The message gives the command that downloads what is missing.
+- **The base policy and approvals now count in a repository that uses git's SHA-256 format.** Before, the guard
+  took it for a repository without a base branch.
 
 ## [0.15.0] - 2026-12-23
 
