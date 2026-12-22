@@ -7,6 +7,7 @@ tools:
   - Grep
   - WebSearch
   - WebFetch
+  - Skill
 model: haiku  # tier: fast
 effort: low
 ---

@@ -22,6 +22,23 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - **The base policy and approvals now count in a repository that uses git's SHA-256 format.** Before, the guard
   took it for a repository without a base branch.
 
+### Changed
+- **Fewer reminders.** The prompt router only names the `integration-first` check, on requests for new
+  functionality. The stop hook asks for Status and Caveats once per session instead of after every round of
+  edits. Session start no longer lists the skills, and its rule on unrequested additions now has a scope.
+
+### Removed
+- The hooks that repeated a hint on every search, file read, commit and push (`pretooluse-graphify-bash`,
+  `pretooluse-graphify-read`, `pretooluse-git-guard`), and the note on editing a test file.
+
+### Fixed
+- The security agent's scan of git history and its tracked-file check now run in bash, and a scan that fails is
+  reported as not done. Its token patterns cover more kinds of keys.
+- Seven agents were told to use skills without having the Skill tool. They have it now.
+- Contradictions in agent instructions: `coder` and `ui-designer` may run the `git show` they are told to run,
+  `refactor-agent` never leaves the build red, and the orchestrator no longer pairs two agents that both write,
+  or release-prep with the security check that must come first.
+
 ## [0.15.0] - 2026-12-23
 
 ### Breaking

@@ -10,7 +10,7 @@ body:
         - Agent (orchestrator, coder, debugger, ...)
         - Skill (smallest-change-first, commit-craft, ...)
         - Command (/craftsman:init, /craftsman:quick)
-        - Hooks (session-start, graphify hints, run-hook.cmd)
+        - Hooks (session-start, guards, run-hook.cmd)
         - Installation / marketplace
         - Documentation
         - Not sure

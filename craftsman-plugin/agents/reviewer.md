@@ -5,6 +5,7 @@ tools:
   - Read
   - Glob
   - Grep
+  - Skill
 model: sonnet  # tier: balanced
 effort: medium
 ---

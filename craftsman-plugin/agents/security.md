@@ -25,9 +25,9 @@ Credential keywords:
   (password|passwd|pwd)\s*[=:]\s*["'][^"']{4,}["']
 
 Provider token shapes:
-  ghp_[A-Za-z0-9]{36}
+  gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}
   AKIA[0-9A-Z]{16}
-  sk-[A-Za-z0-9]{48}
+  sk-[A-Za-z0-9_\-]{20,}
   AIza[A-Za-z0-9_\-]{35}
 
 Android signing in Gradle:
@@ -43,11 +43,11 @@ File types to scan: `*.kt`, `*.java`, `*.xml`, `*.json`, `*.yml`, `*.yaml`, `*.p
 Use Bash to check for secrets that were committed then deleted — the history still contains them:
 
 ```bash
-git log --all --oneline --diff-filter=A -- "*.env" "local.properties" "*.keystore" "*.jks" "*.pem" "*.p12" 2>$null | head -20
-git log --all -p --follow -- local.properties 2>$null | Select-String "(password|api_key|secret|token)" | Select-Object -First 30
+git log --all --oneline --diff-filter=A -- "*.env" "local.properties" "*.keystore" "*.jks" "*.pem" "*.p12" | head -20
+git log --all -p -- local.properties | grep -iE "password|api_key|secret|token" | head -30
 ```
 
-If git is unavailable, note it — do not fail the audit.
+If git or a command here fails, report the history scan as not done. An error is not a clean result.
 
 ---
 
@@ -155,7 +155,7 @@ application-secrets.properties
 
 For each: check `.gitignore`, then run:
 ```bash
-git ls-files --error-unmatch <filename> 2>$null
+git ls-files --error-unmatch <filename>
 ```
 If the command exits 0, the file IS tracked — flag it.
 

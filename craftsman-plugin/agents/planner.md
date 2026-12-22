@@ -5,6 +5,7 @@ tools:
   - Read
   - Glob
   - Grep
+  - Skill
 model: opus  # tier: deep
 effort: high
 ---

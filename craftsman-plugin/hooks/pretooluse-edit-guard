@@ -63,8 +63,6 @@ low="$(printf '%s' "$file_path" | tr '[:upper:]' '[:lower:]' | tr '\\' '/')"
 case "$low" in
   *known_issues.md)
     note="Editing KNOWN_ISSUES.md — follow craftsman:logging-tradeoffs: one entry per documented shortcut with symptom, why, and the known-good fix." ;;
-  *.test.*|*.spec.*|*_test.*|*/test/*|*/tests/*|*/__tests__/*)
-    note="Editing a test file — this is the tester agent domain: keep production code untouched, add or adjust coverage only, and run the suite to verify." ;;
   */.github/workflows/*)
     note="Editing a CI workflow — a local pass does not guarantee CI passes. If chasing a CI failure, root-cause with the cicd-debugger agent before editing YAML." ;;
 esac

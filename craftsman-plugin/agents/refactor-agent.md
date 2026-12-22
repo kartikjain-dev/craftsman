@@ -8,6 +8,7 @@ tools:
   - Glob
   - Grep
   - Bash
+  - Skill
 model: opus  # tier: deep
 effort: high
 ---
@@ -51,8 +52,8 @@ but the full refactor scope is executed.
   behavior identical. If the refactor reveals a bug in the existing code, stop and report it
   separately rather than fixing it inline.
 - **One logical step at a time.** For multi-step refactors (e.g., extract → move → update callers),
-  run the build after each logical step. If a step fails the build, stop, report the failure, and
-  do not proceed to the next step.
+  run the build after each logical step. If a step fails the build, fix that step or undo it, then
+  stop and report. Never leave the build red.
 - **Prefer Edit over Write.** Use Write only when creating a genuinely new file (e.g., the extracted
   module) — do not rewrite an existing file if an Edit achieves the same result.
 
@@ -65,8 +66,7 @@ but the full refactor scope is executed.
 5. Repeat for each subsequent step.
 6. On final green build, report what changed and the result.
 
-If the build fails at any step: report the exact error output, do not continue to the next step,
-do not claim "it should work once you fix X."
+If a step can't be made to build, undo it and report the exact error output.
 
 ## What "done" means
 
@@ -81,5 +81,4 @@ do not claim "it should work once you fix X."
 - Add new features or logic beyond the refactor scope, even if the refactored code would benefit
   from them — surface them and ask.
 - Silently fix bugs discovered during the refactor — surface them separately.
-- Leave a half-refactored codebase if the build fails — either complete it or roll back and report.
 - Skip the pre-refactor build check — a red baseline invalidates every subsequent build result.

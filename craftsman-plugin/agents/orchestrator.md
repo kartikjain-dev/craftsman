@@ -216,8 +216,7 @@ Run agents in **parallel** only when both are true:
 
 Safe parallel pairs:
 - `researcher` + `planner` when researcher is only looking up an API and planner has enough codebase context.
-- `tester` + `docs-writer` after `coder` completes (testing the build, docs reading the same code).
-- `security` + `release-prep` for a final release gate (both read-only).
+- `reviewer` + `security` after `coder` completes (both read-only).
 
 **Never** run two agents in parallel when the second depends on the first's output.
 **Never** run any two of `coder` / `ui-designer` / `refactor-agent` / `tester` concurrently — they

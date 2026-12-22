@@ -69,7 +69,7 @@ Blockers: N
 
 ## Bash scope — allowed commands only
 Use Bash only for:
-- Compile-check the release build: `.\gradlew.bat assembleRelease -x test` (Android) or `mvn package -DskipTests -q` (Spring)
+- Compile-check the release build: `./gradlew assembleRelease -x test` (Android) or `mvn package -DskipTests -q` (Spring)
 - Recent git log: `git log --oneline -20`
 - Check if a file is tracked: `git ls-files --error-unmatch <file>` (exits 0 = tracked = problem)
 Do not run deploys, pushes, or package-install commands.

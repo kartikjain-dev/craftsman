@@ -2011,7 +2011,7 @@ route() { "$PY" -c 'import json,sys; print(json.dumps({"prompt":sys.argv[1]}))' 
 r="$(route 'add CSV export to the reports page')"
 case "$r" in *integration-first*L2*) ok "router H3: 'add CSV export to the reports page' reaches the L2 nudge" ;; *) fail "router H3: CSV export — got: $r" ;; esac
 r="$(route 'implement CSV export with tests')"
-case "$r" in *Testing-shaped*integration-first*) ok "router: build + test prompt keeps the discovery nudge" ;; *) fail "router: build + test prompt — got: $r" ;; esac
+case "$r" in *integration-first*) ok "router: build + test prompt keeps the discovery nudge" ;; *) fail "router: build + test prompt — got: $r" ;; esac
 r="$(route 'add a webhook retry and commit it')"
 case "$r" in *integration-first*) ok "router: build + commit prompt keeps the discovery nudge" ;; *) fail "router: build + commit — got: $r" ;; esac
 r="$(route 'integrate Linear issues with our board')"
@@ -2019,11 +2019,11 @@ case "$r" in *integration-first*) ok "router: integrate prompt gets the discover
 r="$(route 'fix the bug in the implementation of the parser')"
 case "$r" in *integration-first*) fail "router: bug mentioning implementation got a discovery nudge" ;; *) ok "router: bug mentioning implementation stays bug-only" ;; esac
 r="$(route 'fix the bug in the login form')"
-case "$r" in *Bug-shaped*) case "$r" in *integration-first*) fail "router: plain bug got a discovery nudge" ;; *) ok "router: plain bug stays bug-only (L1 only)" ;; esac ;; *) fail "router: plain bug — got: $r" ;; esac
+[ "$r" = "SILENT" ] && ok "router: a plain bug gets no nudge" || fail "router: plain bug — got: $r"
 r="$(route 'add tests for the date parser')"
-case "$r" in *Testing-shaped*) case "$r" in *integration-first*) fail "router: adding tests got a discovery nudge" ;; *) ok "router: adding tests stays testing-only" ;; esac ;; *) fail "router: add tests — got: $r" ;; esac
+[ "$r" = "SILENT" ] && ok "router: adding tests gets no nudge" || fail "router: add tests — got: $r"
 r="$(route 'fix the login bug and add CSV export to the reports page')"
-case "$r" in *Bug-shaped*integration-first*) ok "ROUTER-MIXED a bug plus a new feature keeps the discovery nudge" ;; *) fail "ROUTER-MIXED bug + feature — got: $r" ;; esac
+case "$r" in *integration-first*) ok "ROUTER-MIXED a bug plus a new feature keeps the discovery nudge" ;; *) fail "ROUTER-MIXED bug + feature — got: $r" ;; esac
 r="$(route '<task-notification> implement x')"
 [ "$r" = "SILENT" ] && ok "router: harness turns stay silent" || fail "router: harness turn — got: $r"
 

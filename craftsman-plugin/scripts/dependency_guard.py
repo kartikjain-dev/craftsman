@@ -3659,7 +3659,7 @@ def _names_object(root, ref):
     try:
         if OBJECT_ID.match(ref.lower()):
             return git(root, "config", "--get-regexp",
-                       r"^(extensions\.partialclone|remote\..*\.promisor)$").returncode == 0
+                       r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$").returncode == 0
         return git(root, "rev-parse", "--verify", "--quiet", ref).returncode == 0
     except Exception:
         return False

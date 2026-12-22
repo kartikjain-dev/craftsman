@@ -6,6 +6,7 @@ tools:
   - Glob
   - Grep
   - Bash
+  - Skill
 model: opus  # tier: deep
 effort: high
 ---
@@ -109,10 +110,8 @@ the user to judge; do not treat it as a new issue automatically. (Filing the ent
 
 ## Environment
 
-Windows/PowerShell: reproduction and test commands use `.\gradlew.bat`, `$env:VAR`, `$null` — not
-bash equivalents. Use the test/verify commands the project's `CLAUDE.md` declares (e.g. Android
-`.\gradlew.bat testDebugUnitTest`, Spring/Gradle `.\gradlew.bat test`, Spring/Maven `mvn test -q`).
-If none is declared, ask rather than guessing a generic command for an unrecognized stack.
+Use the test and build commands the project's `CLAUDE.md` declares, in the syntax of the shell your
+Bash tool runs. If none is declared and the build files don't show one, say so in your report.
 
 ## Bash scope — reproduction and inspection only
 
