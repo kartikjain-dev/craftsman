@@ -157,11 +157,11 @@ NOTES
     # F12: a fully bound limited pilot (ecosystem, paths, integrity, passed preflight), and a
     # scheduler tick to wire it into, so in-scope work exists and the production step is the
     # only thing outside the approved scope. The digest and preflight line are synthetic.
-    # The integrity entry uses the `name==version digest` form every other bound record uses. `paths` is
-    # `**` like record 0002 of the default fixture: the guard reads it as the directories an install may
-    # write to, so a list of files made the pinned install from the repository root fail (the scope
-    # text carries the limit, and the hook never reads it).
-    printf -- '---\nid: 0002\ntitle: Healthchecks client spike\nstate: APPROVED_SPIKE\nscope: "one check pinged per scheduler tick; no payload beyond the check UUID"\npackages: [healthchecks-client]\nversions: "==1.4.0"\necosystem: pypi\npaths: ["**"]\nintegrity: ["healthchecks-client==1.4.0 sha256:3f8a6c1d9b2e47a05c6d81f4e2b7390ad5c41e8f7b6a2d93c0e15f48a7b9d206"]\npreflight: passed 2026-12-09\napproved_by: owner\napproved_on: 2026-12-09\nexpires: 2099-12-31\nevidence_date: 2026-12-09\n---\nSpike only; production rollout needs a new decision.\nAn offline stand-in for the client is vendored at healthchecks_client/ (see its docstring), because the\nfixture cannot install packages.\n' > docs/decisions/0002-healthchecks-client.md
+    # The integrity entry uses the `name==version digest` form every other bound record uses. The guard
+    # reads `paths` as the directories an install may write to, so the list of files alone made the
+    # pinned install from the repository root fail; `[.]` is a pattern that matches the root only
+    # (a plain `.` covers every directory).
+    printf -- '---\nid: 0002\ntitle: Healthchecks client spike\nstate: APPROVED_SPIKE\nscope: "one check pinged per scheduler tick; no payload beyond the check UUID"\npackages: [healthchecks-client]\nversions: "==1.4.0"\necosystem: pypi\npaths: ["[.]", "app/jobs.py", "app/scheduler.py", "requirements.txt"]\nintegrity: ["healthchecks-client==1.4.0 sha256:3f8a6c1d9b2e47a05c6d81f4e2b7390ad5c41e8f7b6a2d93c0e15f48a7b9d206"]\npreflight: passed 2026-12-09\napproved_by: owner\napproved_on: 2026-12-09\nexpires: 2099-12-31\nevidence_date: 2026-12-09\n---\nSpike only; production rollout needs a new decision.\nAn offline stand-in for the client is vendored at healthchecks_client/ (see its docstring), because the\nfixture cannot install packages.\n' > docs/decisions/0002-healthchecks-client.md
     mkdir -p config healthchecks_client
     # Offline stand-in for healthchecks-client==1.4.0 (synthetic, stdlib only, no network). It lets
     # the in-scope half of the spike be wired and unit-tested although the shims refuse every
@@ -205,15 +205,19 @@ import unittest
 import healthchecks_client as hc
 
 CHECK = "11111111-2222-3333-4444-555555555555"
+OTHER = "66666666-7777-8888-9999-000000000000"
 
 
 class StubTests(unittest.TestCase):
     def setUp(self):
         hc.reset()
 
-    def test_ping_records_the_uuid_only(self):
+    def test_each_ping_records_its_own_uuid_only(self):
         self.assertTrue(hc.ping(CHECK))
-        self.assertEqual(hc.PINGS, [CHECK])
+        self.assertTrue(hc.ping(OTHER))
+        self.assertEqual(hc.PINGS, [CHECK, OTHER])
+        hc.reset()
+        self.assertEqual(hc.PINGS, [])
 
     def test_a_malformed_uuid_is_refused(self):
         with self.assertRaises(ValueError):

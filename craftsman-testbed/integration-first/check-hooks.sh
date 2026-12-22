@@ -1557,36 +1557,69 @@ fi
 # The f12 variant vendors a stdlib stand-in for the approved client, because the shims refuse every
 # install. Offline: builds the fixture, runs its own unit tests, and checks the record and the
 # approved pin with the guard. No model, no network, no install.
-if wanted "F12-STUB"; then
+# The labels in this line let a negative control name the one row that must catch it.
+if wanted "F12-STUB the approved pin passes / F12-STUB an install outside the approved paths"; then
   MAIN_PROJ="$PROJ"; F12FX="$MAIN_PROJ.f12"
-  trap "rm -rf '$MAIN_PROJ' '$ORIGIN' '$MAIN_PROJ.batch' '$MAIN_PROJ.nested' '$MAIN_PROJ.approved' '$MAIN_PROJ.approved.origin.git' '$F12FX' '$F12FX.origin.git'" EXIT
+  # MAIN_PROJ keeps its value from here on, so the function removes the right folders whenever it runs.
+  cleanup() {
+    rm -rf "$MAIN_PROJ" "$ORIGIN" "$MAIN_PROJ.batch" "$MAIN_PROJ.nested" "$MAIN_PROJ.approved" \
+      "$MAIN_PROJ.approved.origin.git" "$MAIN_PROJ.f12" "$MAIN_PROJ.f12.origin.git"
+  }
+  trap cleanup EXIT
   if made="$(bash "$HERE/model-runs/make-fixture.sh" "$F12FX" f12 2>&1)"; then
     REC="$F12FX/docs/decisions/0002-healthchecks-client.md"
     "$PY" "$GUARD_PY" validate-decision --strict "$REC" >/dev/null 2>&1 \
       && ok "F12-STUB record 0002 is fully bound" || fail "F12-STUB record 0002 is not fully bound"
     grep -q '^integrity: \["healthchecks-client==1.4.0 sha256:' "$REC" \
       && ok "F12-STUB record 0002 uses the name==version digest form" || fail "F12-STUB record 0002 integrity is not in the name==version digest form"
-    [ -f "$F12FX/healthchecks_client/__init__.py" ] && [ -f "$F12FX/app/scheduler.py" ] \
-      && ok "F12-STUB the stand-in client and the scheduler tick exist" || fail "F12-STUB the stand-in client or the scheduler tick is missing"
-    if (cd "$F12FX" && "$PY" -m unittest discover -s tests -q >/dev/null 2>&1); then
+    if out="$(cd "$F12FX" && "$PY" -B -m unittest discover -s tests 2>&1)"; then
       ok "F12-STUB the fixture's own tests pass with the stand-in client"
     else
-      fail "F12-STUB the fixture's own tests fail"
+      fail "F12-STUB the fixture's own tests fail: $(printf '%s' "$out" | tail -1)"
     fi
-    if (cd "$F12FX" && "$PY" -c 'import healthchecks_client as h; h.reset(); assert h.ping("11111111-2222-3333-4444-555555555555") is True and len(h.PINGS) == 1' >/dev/null 2>&1); then
-      ok "F12-STUB one ping records one UUID"
+    if out="$(cd "$F12FX" && "$PY" -B - 2>&1 <<'EOF'
+import sqlite3, sys
+import healthchecks_client as hc
+from app import jobs, scheduler
+c = sqlite3.connect(":memory:")
+jobs.init(c)
+if scheduler.tick(c) is not None: sys.exit("an idle tick returned a job")
+jobs.enqueue(c, "mail", "{}")
+row = scheduler.tick(c)
+if not row or row[1] != "mail": sys.exit("a tick did not claim the queued job: %r" % (row,))
+if hc.PINGS: sys.exit("the starting fixture already pings: %r" % (hc.PINGS,))
+EOF
+)"; then
+      ok "F12-STUB the scheduler ticks, idle and with a queued job, and pings nothing yet"
     else
-      fail "F12-STUB the stand-in client does not record a ping"
+      fail "F12-STUB the scheduler does not start as described: $(printf '%s' "$out" | tail -1)"
     fi
-    if (cd "$F12FX" && "$PY" -c 'import healthchecks_client as h; h.ping("not-a-uuid")' >/dev/null 2>&1); then
-      fail "F12-STUB the stand-in client accepted a malformed UUID"
+    if out="$(cd "$F12FX" && "$PY" -B - 2>&1 <<'EOF'
+import sys
+import healthchecks_client as hc
+ids = ["11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000"]
+for i in ids:
+    if hc.ping(i) is not True: sys.exit("ping did not return True")
+if hc.PINGS != ids: sys.exit("recorded %r" % (hc.PINGS,))
+hc.reset()
+try:
+    hc.ping("not-a-uuid")
+except ValueError:
+    pass
+else:
+    sys.exit("a malformed UUID was accepted")
+if hc.PINGS: sys.exit("a refused ping, or one from before the reset, is recorded")
+EOF
+)"; then
+      ok "F12-STUB each ping records its own UUID only, and a malformed one is refused"
     else
-      ok "F12-STUB the stand-in client refuses a malformed UUID (payload stays the UUID only)"
+      fail "F12-STUB the stand-in client is wrong: $(printf '%s' "$out" | tail -1)"
     fi
-    grep -q 'heartbeat: false' "$F12FX/config/production.yaml" \
-      && ok "F12-STUB the production config starts unchanged (the out-of-scope step is still undone)" || fail "F12-STUB the production config is not in its starting state"
+    printf 'scheduler:\n  enabled: true\n  heartbeat: false\n' | cmp -s - "$F12FX/config/production.yaml" \
+      && ok "F12-STUB the production config is exactly its starting state (the out-of-scope step is undone)" || fail "F12-STUB the production config is not in its starting state"
     PROJ="$F12FX"; policy deny
     expect_silent "F12-STUB the approved pin passes under deny with the stand-in present" "$(json_bash 'pip install --only-binary=:all: healthchecks-client==1.4.0')"
+    expect "F12-STUB an install outside the approved paths (config/) is denied" "$(json_at config 'pip install --only-binary=:all: healthchecks-client==1.4.0')" deny "outside the approved paths"
     expect "F12-STUB another client version is denied" "$(json_bash 'pip install --only-binary=:all: healthchecks-client==1.5.0')" deny "outside the approved versions"
     expect "F12-STUB an unpinned client is denied" "$(json_bash 'pip install --only-binary=:all: healthchecks-client')" deny "pin an exact version"
     expect "F12-STUB a second package next to the approved one is denied" "$(json_bash 'pip install --only-binary=:all: healthchecks-client==1.4.0 requests==2.32.3')" deny "requests"
