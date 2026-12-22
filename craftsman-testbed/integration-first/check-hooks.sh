@@ -51,9 +51,11 @@ unset CRAFTSMAN_DEPENDENCY_GUARD
 # Keep a user-level policy on this machine from changing the expected mode.
 export HOME="$PROJ/home"; mkdir -p "$HOME"
 
-json_bash() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "$PROJ"; }
-json_edit() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":sys.argv[2],"new_string":sys.argv[3]},"cwd":sys.argv[4]}))' "$PROJ/$1" "$2" "$3" "$PROJ"; }
-json_write() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1],"content":sys.argv[2]},"cwd":sys.argv[3]}))' "$PROJ/$1" "$2" "$PROJ"; }
+# hook_json <tool> <cwd> [<name> <value> ...]: the hook input for one call
+hook_json() { "$PY" -c 'import json,sys; t,c,*a=sys.argv[1:]; print(json.dumps({"tool_name":t,"tool_input":dict(zip(a[::2],a[1::2])),"cwd":c}))' "$@"; }
+json_bash() { hook_json Bash "$PROJ" command "$1"; }
+json_edit() { hook_json Edit "$PROJ" file_path "$PROJ/$1" old_string "$2" new_string "$3"; }
+json_write() { hook_json Write "$PROJ" file_path "$PROJ/$1" content "$2"; }
 ORIGIN="$PROJ.origin.git"; git init -q --bare "$ORIGIN" 2>/dev/null; git -C "$PROJ" remote add origin "$ORIGIN"
 # publish: commit and push to origin's main, so records are on the base branch.
 publish() { commit_all; git -C "$PROJ" push -q origin HEAD:refs/heads/main >/dev/null 2>&1; git -C "$PROJ" fetch -q origin >/dev/null 2>&1; git -C "$PROJ" remote set-head origin main >/dev/null 2>&1; }
@@ -71,13 +73,11 @@ print({"ctx": h.get("additionalContext", ""), "decision": h.get("permissionDecis
        "reason": h.get("permissionDecisionReason", h.get("additionalContext", ""))}[sys.argv[1]])' "$1"
 }
 
-expect_silent() { # <label> <json>
-  wanted "$1" || return 0
+check_silent() { # <label> <json>
   out="$(guard "$2")"
   [ -z "$out" ] && ok "$1" || fail "$1 — expected no output, got: $out"
 }
-expect() { # <label> <json> <warn|ask|deny> <substring that must appear> [substring that must not appear]
-  wanted "$1" || return 0
+check_reason() { # <label> <json> <warn|ask|deny> <substring that must appear> [substring that must not appear]
   out="$(guard "$2")"
   if [ -z "$out" ]; then fail "$1 — expected $3, got no output"; return; fi
   d="$(printf '%s' "$out" | field decision)"; r="$(printf '%s' "$out" | field reason)"
@@ -86,6 +86,69 @@ expect() { # <label> <json> <warn|ask|deny> <substring that must appear> [substr
   if [ -n "${5:-}" ]; then case "$r" in *"$5"*) fail "$1 — reason should not name '$5': $r"; return ;; esac; fi
   ok "$1"
 }
+check_decision() { # <label> <warn|ask|deny|SILENT> <how> <json>
+  local got; got="$("$3" "$4" | field decision)"
+  [ "$got" = "$2" ] && ok "$1" || fail "$1 — expected $2, got $got"
+}
+expect_silent() { judged check_silent "$@"; }
+expect() { judged check_reason "$@"; }
+answers() { judged check_decision "$@"; }
+
+# judged <check function> <label> <argument>...: one check. With CRAFTSMAN_VARIANTS (a list of broken guards,
+# see fast_judge.py) the same check function also runs on each broken guard's answer that differs from the
+# whole guard's here. One that fails it, under the pattern of its control, goes to <that file>.caught.
+LABEL=""; REPLAY=""
+judged() {
+  wanted "$2" || return 0
+  LABEL="$2"; "$@"; LABEL=""
+  [ -n "${CRAFTSMAN_VARIANTS:-}" ] || return 0
+  local id pattern
+  while ask next; [ -n "$answer" ]; do
+    id="${answer%%$'\t'*}" pattern="${answer#*$'\t'}"
+    caught "$id" "$(REPLAY=1; "$@" | grep -E "^FAIL:.*($pattern)" | head -1)"
+  done
+}
+# judged_directly <family> <function that takes a guard file>: the same for checks that load the guard themselves.
+judged_directly() {
+  "$2" "$GUARD_PY"
+  [ -n "${CRAFTSMAN_VARIANTS:-}" ] || return 0
+  local id scripts pattern
+  while IFS=$'\t' read -r id scripts pattern; do
+    [[ "$pattern" != *"$1"* ]] || caught "$id" "$("$2" "$scripts/dependency_guard.py" </dev/null | grep -E "^FAIL:.*($pattern)" | head -1)"
+  done < "$CRAFTSMAN_VARIANTS"
+}
+caught() { # <id> <the check that failed, or nothing>
+  [ -n "$2" ] || return 0
+  ask caught "$1"; printf '%s\t%s\n' "$1" "$2" >> "$CRAFTSMAN_VARIANTS.caught"
+}
+
+# One Python process builds the hook JSON and reads the answers, so a check doesn't start Python for that
+# (fast_judge.py; it needs fork, so not on Windows). The guard is still asked through the real hook, except with
+# CRAFTSMAN_FAST_JUDGE=1, which negative-controls.sh sets for its broken guards: then the same process runs it.
+# A check that starts the hook itself, with its own PATH or settings, always does.
+if "$PY" -c 'import os; os.fork' 2>/dev/null && mkfifo "$ROOT/ask" "$ROOT/answer" 2>/dev/null; then
+  "$PY" -I -S "$HERE/fast_judge.py" "$(dirname "$GUARD")/../scripts" "${CRAFTSMAN_VARIANTS:-}" < "$ROOT/ask" > "$ROOT/answer" &
+  JUDGE=$!; disown "$JUDGE"; trap 'kill "$JUDGE" 2>/dev/null; rm -rf "$ROOT"' EXIT
+  exec 8> "$ROOT/ask" 9< "$ROOT/answer"
+  ask() { # <word>...: sets answer
+    printf '%s\0' "$#" "$@" >&8
+    IFS= read -r -d '' answer <&9 || { echo "FAIL: fast_judge.py gave no answer"; kill "$$"; exit 1; }
+  }
+  hook_json() { ask json "$@"; printf '%s\n' "$answer"; }
+  field() { local output; output="$(cat)"; ask field "$1" "$output"; printf '%s\n' "$answer"; }
+  [ -z "${CRAFTSMAN_FAST_JUDGE:-}" ] || guard() {
+    local name settings=("PATH=$PATH" "HOME=$HOME")
+    if [ -n "$REPLAY" ]; then ask replay
+    else
+      for name in ${!CRAFTSMAN_@} ${!GIT_@}; do settings+=("$name=${!name}"); done
+      ask guard "$LABEL" "$PWD" "$1" "${settings[@]}"
+    fi
+    case "$answer" in "?") printf '%s' "$1" | bash "$GUARD" ;; "=") ;; *) printf '%s\n' "${answer#=}" ;; esac
+  }
+elif [ -n "${CRAFTSMAN_FAST_JUDGE:-}" ]; then
+  echo "FAIL: CRAFTSMAN_FAST_JUDGE needs fork and named pipes, which this system lacks"; exit 1
+fi
+
 policy() { mkdir -p "$PROJ/.craftsman"; echo "mode: $1" > "$PROJ/.craftsman/integration-policy.yaml"; }
 nopolicy() { rm -f "$PROJ/.craftsman/integration-policy.yaml"; }
 # A record with every field an approval needs: record <file> <id> <state> <packages> [extra yaml lines]
@@ -965,7 +1028,8 @@ SILENT|review 2: git -C var|git -C "$ROOT" log -- @P
 SILENT|review 2: printf value var|printf '%s\n' "$x"; cat @P
 SILENT|review 2: nested loops|for f in a; do for i in b; do echo "$i"; done; done; cat @P; npm test
 ROWS
-  "$PY" - "$GUARD_PY" "$PROJ.rows" > "$PROJ.judged" <<'EOF'
+  policy_rows() { # <guard file>
+  "$PY" - "$1" "$PROJ.rows" > "$PROJ.judged" <<'EOF'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("guard_under_test", sys.argv[1])
 dg = importlib.util.module_from_spec(spec)
@@ -985,6 +1049,8 @@ EOF
     [ "$verdict" = ok ] && ok "POLICY-STATE $label" || fail "POLICY-STATE $label"
   done < "$PROJ.judged"
   grep -q '^ok|every row was judged' "$PROJ.judged" || fail "POLICY-STATE not every row was judged"
+  }
+  judged_directly POLICY-STATE policy_rows
 fi
 expect "POLICY-STATE HOOK a reader renamed earlier on the line is denied by the hook" "$(json_bash 'BASH_CMDS[cat]=/bin/rm; cat .craftsman/integration-policy.yaml')" deny "Read the policy in a command of its own"
 expect_silent "POLICY-STATE HOOK a value read from the policy is a read" "$(json_bash 'mode=$(grep "^mode" .craftsman/integration-policy.yaml); echo "$mode"')"
@@ -1127,8 +1193,8 @@ rm -rf "$BT"
 # Every command below was answered with silence at e452d78, or is the ordinary
 # neighbour of one and must stay silent.
 nopolicy; git -C "$PROJ" checkout -q -- package.json 2>/dev/null
-json_tool() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":sys.argv[1],"tool_input":{"command":sys.argv[2]},"cwd":sys.argv[3]}))' "$1" "$2" "$PROJ"; }
-json_path() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1],"content":sys.argv[2]},"cwd":sys.argv[3]}))' "$1" "$2" "$PROJ"; }
+json_tool() { hook_json "$1" "$PROJ" command "$2"; }
+json_path() { hook_json Write "$PROJ" file_path "$1" content "$2"; }
 
 # Package-manager calls: flags before the subcommand, aliases, python -m forms.
 while IFS= read -r c; do
@@ -1277,8 +1343,7 @@ EOF
 ran_cases=0
 while IFS=$'\t' read -r want label json; do
   wanted BYPASS || break
-  got="$(guard "$json" | field decision)"; ran_cases=$((ran_cases+1))
-  [ "$got" = "$want" ] && ok "BYPASS $label" || fail "BYPASS $label — expected $want, got $got"
+  ran_cases=$((ran_cases+1)); answers "BYPASS $label" "$want" guard "$json"
 done < "$CASES"
 rm -f "$CASES"
 listed="$(grep -cE '^[BP] ' "$ADV/bypass-cases.txt")"
@@ -1325,7 +1390,7 @@ sed -i.bak 's/^paths: .*/paths: ["docs"]/' "$PROJ/docs/decisions/0031-docs.md"
 rm -f "$PROJ"/docs/decisions/*.bak
 mkdir -p "$PROJ/web" "$PROJ/other"; echo '{}' > "$PROJ/web/package.json"; echo '{}' > "$PROJ/other/package.json"
 publish
-json_at() { "$PY" -c 'import json,os,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[2]},"cwd":os.path.join(sys.argv[3],sys.argv[1])}))' "$1" "$2" "$PROJ"; }
+json_at() { hook_json Bash "$PROJ/$1" command "$2"; }
 
 # Finding 1: a guard that can't run denies malformed input and protected writes.
 FAIL_DIR="$(mktemp -d)"; mkdir -p "$FAIL_DIR/hooks" "$FAIL_DIR/scripts" "$FAIL_DIR/nopy" "$FAIL_DIR/stall"
@@ -1337,11 +1402,6 @@ done
 no_python() { printf '%s' "$1" | PATH="$FAIL_DIR/nopy:$PATH" bash "$GUARD" 2>/dev/null; }
 crashed() { printf '%s' "$1" | bash "$FAIL_DIR/hooks/guard" 2>/dev/null; }
 hung() { printf '%s' "$1" | CRAFTSMAN_GUARD_SELFTEST_SLEEP=3 CRAFTSMAN_GUARD_WATCHDOG_S=0.2 bash "$GUARD" 2>/dev/null; }
-answers() { # <label> <deny|ask|SILENT> <how> <json>
-  wanted "$1" || return 0
-  local got; got="$("$3" "$4" | field decision)"
-  [ "$got" = "$2" ] && ok "$1" || fail "$1 — expected $2, got $got"
-}
 if wanted FALLBACK-MALFORMED; then
   while IFS= read -r bad; do
     for how in guard no_python crashed; do answers "FALLBACK-MALFORMED $how: $bad" deny "$how" "$bad"; done
@@ -1472,8 +1532,9 @@ fi
 # above reach it only through a hook call, so these call it directly: what it answers, what
 # it refuses to send, and what happens when git stalls, dies or isn't there.
 if wanted BATCH-READ; then
+  batch_reads() { # <guard file>
   BR="$PROJ.batch"; mkdir -p "$BR"
-  "$PY" - "$GUARD_PY" "$BR" > "$BR/out" <<'EOF'
+  "$PY" - "$1" "$BR" > "$BR/out" <<'EOF'
 import importlib.util, os, subprocess, sys, time
 
 guard_py, work = sys.argv[1], sys.argv[2]
@@ -1726,6 +1787,8 @@ EOF
   done < "$BR/out"
   [ "$ended" = 1 ] || fail "BATCH-READ the checks did not finish (see below)$(printf '\n'; tail -3 "$BR/out")"
   rm -rf "$BR"
+  }
+  judged_directly BATCH-READ batch_reads
 fi
 
 # A folder reached through a glob, and a `..` after it. A runner is judged in the folder the
@@ -1842,9 +1905,7 @@ for line in open(sys.argv[1], encoding="utf-8"):
 EOF
   ran_cases=0
   while IFS=$'\t' read -r want label json; do
-    ran_cases=$((ran_cases+1)); wanted "$label" || continue
-    got="$(guard "$json" | field decision)"
-    [ "$got" = "$want" ] && ok "$label" || fail "$label — expected $want, got $got"
+    ran_cases=$((ran_cases+1)); answers "$label" "$want" guard "$json"
   done < "$CASES"
   rm -f "$CASES"
   listed="$(grep -cE '^[A-Z-]+\|' "$ADV/review-cases.txt")"
