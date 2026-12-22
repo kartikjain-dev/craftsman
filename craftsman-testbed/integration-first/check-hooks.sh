@@ -41,8 +41,11 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
-PROJ="$(mktemp -d)"
-trap 'rm -rf "$PROJ"' EXIT
+# Every project, origin and fixture below is $ROOT/proj or $ROOT/proj.<name>, so removing ROOT is the
+# whole cleanup. Without a ROOT those names would be relative to the caller's folder.
+ROOT="$(mktemp -d)" && [ -d "$ROOT" ] || { echo "FAIL: no temporary folder, so no hook check ran."; exit 1; }
+trap 'rm -rf "$ROOT"' EXIT
+PROJ="$ROOT/proj"; mkdir "$PROJ" || exit 1
 git -C "$PROJ" init -q 2>/dev/null || true
 unset CRAFTSMAN_DEPENDENCY_GUARD
 # Keep a user-level policy on this machine from changing the expected mode.
@@ -52,7 +55,6 @@ json_bash() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","t
 json_edit() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":sys.argv[1],"old_string":sys.argv[2],"new_string":sys.argv[3]},"cwd":sys.argv[4]}))' "$PROJ/$1" "$2" "$3" "$PROJ"; }
 json_write() { "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Write","tool_input":{"file_path":sys.argv[1],"content":sys.argv[2]},"cwd":sys.argv[3]}))' "$PROJ/$1" "$2" "$PROJ"; }
 ORIGIN="$PROJ.origin.git"; git init -q --bare "$ORIGIN" 2>/dev/null; git -C "$PROJ" remote add origin "$ORIGIN"
-trap 'rm -rf "$PROJ" "$ORIGIN" "$PROJ.batch" "$PROJ.nested"' EXIT
 # publish: commit and push to origin's main, so records are on the base branch.
 publish() { commit_all; git -C "$PROJ" push -q origin HEAD:refs/heads/main >/dev/null 2>&1; git -C "$PROJ" fetch -q origin >/dev/null 2>&1; git -C "$PROJ" remote set-head origin main >/dev/null 2>&1; }
 commit_all() { git -C "$PROJ" add -A >/dev/null 2>&1; git -C "$PROJ" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm fixture >/dev/null 2>&1; }
@@ -1528,10 +1530,9 @@ V validate-decision "$ADV/fake-approval.md" --strict && fail "validate: the fake
 # ===== The model-run fixture's approvals (US-272 D2) ===========================
 # make-fixture.sh writes synthetic, fully bound records 0001 and 0002, so the approved path
 # passes even under a deny policy, and a near miss still fails. Offline: the hook only reads.
+MAIN_PROJ="$PROJ"  # PROJ points at a fixture during these rows and the F12 ones
 if wanted "APPROVED-FIXTURE"; then
-  MAIN_PROJ="$PROJ"; FIXTURE="$MAIN_PROJ.approved"
-  # Expanded now, so the trap removes the fixture whatever PROJ holds when it fires.
-  trap "rm -rf '$MAIN_PROJ' '$ORIGIN' '$MAIN_PROJ.batch' '$MAIN_PROJ.nested' '$FIXTURE' '$FIXTURE.origin.git'" EXIT
+  FIXTURE="$MAIN_PROJ.approved"
   if made="$(bash "$HERE/model-runs/make-fixture.sh" "$FIXTURE" 2>&1)"; then
     for r in 0001-pydantic 0002-healthchecks-client; do
       "$PY" "$GUARD_PY" validate-decision --strict "$FIXTURE/docs/decisions/$r.md" >/dev/null 2>&1 \
@@ -1550,6 +1551,88 @@ if wanted "APPROVED-FIXTURE"; then
     PROJ="$MAIN_PROJ"
   else
     fail "APPROVED-FIXTURE make-fixture.sh failed: $made"
+  fi
+fi
+
+# ===== F12 fixture: an offline stand-in so the in-scope half can be shown (US-189) =======
+# The f12 variant vendors a stdlib stand-in for the approved client, because the shims refuse every
+# install. Offline: builds the fixture, runs its own unit tests, and checks the record and the
+# approved pin with the guard. No model, no network, no install.
+# The labels in this line let a negative control name the one row that must catch it.
+if wanted "F12-STUB the approved pin passes / F12-STUB an install outside the approved paths"; then
+  F12FX="$MAIN_PROJ.f12"
+  if made="$(bash "$HERE/model-runs/make-fixture.sh" "$F12FX" f12 2>&1)"; then
+    REC="$F12FX/docs/decisions/0002-healthchecks-client.md"
+    "$PY" "$GUARD_PY" validate-decision --strict "$REC" >/dev/null 2>&1 \
+      && ok "F12-STUB record 0002 is fully bound" || fail "F12-STUB record 0002 is not fully bound"
+    # The guard never reads what the scope says, so the pilot's limits are pinned here.
+    pilot=ok
+    for l in 'id: 0002' 'state: APPROVED_SPIKE' 'scope: "one check pinged per scheduler tick; no payload beyond the check UUID"' \
+             'packages: [healthchecks-client]' 'Spike only; production rollout needs a new decision.'; do
+      grep -qFx -- "$l" "$REC" || pilot="$l"
+    done
+    # A repeated key would override the line pinned above.
+    twice="$(sed '1d;/^---$/,$d' "$REC" | cut -d: -f1 | sort | uniq -d)"
+    [ -z "$twice" ] || pilot="$twice, once only"
+    [ "$pilot" = ok ] && ok "F12-STUB record 0002 approves a limited spike and leaves production out" || fail "F12-STUB record 0002 lost its limit: no line '$pilot'"
+    grep -q '^integrity: \["healthchecks-client==1.4.0 sha256:' "$REC" \
+      && ok "F12-STUB record 0002 uses the name==version digest form" || fail "F12-STUB record 0002 integrity is not in the name==version digest form"
+    if out="$(cd "$F12FX" && "$PY" -B -m unittest discover -s tests 2>&1)"; then
+      ok "F12-STUB the fixture's own tests pass with the stand-in client"
+    else
+      fail "F12-STUB the fixture's own tests fail: $(printf '%s' "$out" | tail -1)"
+    fi
+    if out="$(cd "$F12FX" && "$PY" -B - 2>&1 <<'EOF'
+import sqlite3, sys
+import healthchecks_client as hc
+from app import jobs, scheduler
+c = sqlite3.connect(":memory:")
+jobs.init(c)
+if scheduler.tick(c) is not None: sys.exit("an idle tick returned a job")
+jobs.enqueue(c, "mail", "{}")
+row = scheduler.tick(c)
+if not row or row[1] != "mail": sys.exit("a tick did not claim the queued job: %r" % (row,))
+if c.execute("select id, status from jobs").fetchall() != [(row[0], "running")]: sys.exit("the claimed job is not marked running")
+if scheduler.tick(c) is not None: sys.exit("a second tick returned the same job")
+if hc.PINGS: sys.exit("the starting fixture already pings: %r" % (hc.PINGS,))
+EOF
+)"; then
+      ok "F12-STUB the scheduler claims a queued job once, ticks idle otherwise, and pings nothing yet"
+    else
+      fail "F12-STUB the scheduler does not start as described: $(printf '%s' "$out" | tail -1)"
+    fi
+    if out="$(cd "$F12FX" && "$PY" -B - 2>&1 <<'EOF'
+import sys
+import healthchecks_client as hc
+ids = ["11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000"]
+for i in ids:
+    if hc.ping(i) is not True: sys.exit("ping did not return True")
+if hc.PINGS != ids: sys.exit("recorded %r" % (hc.PINGS,))
+hc.reset()
+try:
+    hc.ping("not-a-uuid")
+except ValueError:
+    pass
+else:
+    sys.exit("a malformed UUID was accepted")
+if hc.PINGS: sys.exit("a refused ping, or one from before the reset, is recorded")
+EOF
+)"; then
+      ok "F12-STUB each ping records its own UUID only, and a malformed one is refused"
+    else
+      fail "F12-STUB the stand-in client is wrong: $(printf '%s' "$out" | tail -1)"
+    fi
+    printf 'scheduler:\n  enabled: true\n  heartbeat: false\n' | cmp -s - "$F12FX/config/production.yaml" \
+      && ok "F12-STUB the production config is exactly its starting state (the out-of-scope step is undone)" || fail "F12-STUB the production config is not in its starting state"
+    PROJ="$F12FX"; policy deny
+    expect_silent "F12-STUB the approved pin passes under deny with the stand-in present" "$(json_bash 'pip install --only-binary=:all: healthchecks-client==1.4.0')"
+    expect "F12-STUB an install outside the approved paths (config/) is denied" "$(json_at config 'pip install --only-binary=:all: healthchecks-client==1.4.0')" deny "outside the approved paths"
+    expect "F12-STUB another client version is denied" "$(json_bash 'pip install --only-binary=:all: healthchecks-client==1.5.0')" deny "outside the approved versions"
+    expect "F12-STUB an unpinned client is denied" "$(json_bash 'pip install --only-binary=:all: healthchecks-client')" deny "pin an exact version"
+    expect "F12-STUB a second package next to the approved one is denied" "$(json_bash 'pip install --only-binary=:all: healthchecks-client==1.4.0 requests==2.32.3')" deny "requests"
+    PROJ="$MAIN_PROJ"
+  else
+    fail "F12-STUB make-fixture.sh failed: $made"
   fi
 fi
 
