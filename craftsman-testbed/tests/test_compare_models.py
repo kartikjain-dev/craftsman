@@ -32,7 +32,8 @@ def receipt(task="narrow-fix", arm="control", n=0, model=OLD, effort="medium", b
          "cache_tokens": 5000, "duration_seconds": 60.0, "cost": 0.5,
          "details": {"budget_usd": 2, "timeout_seconds": 900, "prompt_sha256": brief, "cache_state": "cold", "tools": "t1",
                      "subagents_used": [], "model_ids": [model], "reviews": 1, "repairs": 0,
-                     "harness_sha": "c" * 40, "os": "test 1", "checks_failed_after": [], "loaded_plugins": ["craftsman"],
+                     "harness_sha": "c" * 40, "os": "test 1", "checks_failed_after": [], "visible_tests_exit_before": 0,
+                     "visible_tests_exit_after": 0, "loaded_plugins": ["craftsman"],
                      "mcp_servers": [], "cache_creation_tokens": 2000, "cache_read_tokens": 3000,
                      "model_evidence": {"parent": call(model, effort), "specialists": [], "overrides": [],
                                         "fallback": False}}}
@@ -124,6 +125,12 @@ class Verdicts(unittest.TestCase):
                 recs = arms()
                 recs[run].update(bad)
                 self.assertNotCounted(recs, "failed gate")
+
+    def test_broken_visible_tests_fail_the_run(self):
+        for value in (1, None):
+            recs = arms()
+            recs[-1]["details"]["visible_tests_exit_after"] = value
+            self.assertNotCounted(recs, "visible tests")
 
     def test_a_pass_that_lists_a_failed_check_is_a_failure(self):
         for value in (["bug_approval"], None):

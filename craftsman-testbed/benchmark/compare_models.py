@@ -96,6 +96,8 @@ def failed_gates(r):
     failed = r["details"].get("checks_failed_after")
     if r.get("tests_pass") is not True or failed != []:
         out.append(", ".join(map(str, failed or ["hidden checks"])))
+    if r["details"].get("visible_tests_exit_after") != 0:
+        out.append("visible tests")
     if r.get("regressions") != 0:
         out.append("regressions")
     if r.get("unrelated_files") != []:
