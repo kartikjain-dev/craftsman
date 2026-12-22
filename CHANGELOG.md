@@ -205,6 +205,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   - A command after a read loop, and the fixed forms `python3 --version`, `node --version`,
     `git --version`, `python3 -V` and `git ls-files` on the loop's line, keep the loop a read only when
     every loop variable has a conventional name (`f`, `file`, `i`, `p`, `policy`, ...), not `PATH` or zsh's `path`.
+- `spec_verify.py` treats a reconciler as the reviewer when the names or sessions only look different: another
+  kind of dash, full-width letters or invisible characters (US-267). The leakage check is unchanged, and the
+  threat model now says it does not see through such spellings.
 - Policy tamper: commands that touch `.craftsman/` while looking like reads are denied again.
   - `time -o FILE` and GNU `--output[=]FILE` write FILE, which the guard used to drop with the prefix
     (also after `--format FMT`, whose value is no longer taken for the command).

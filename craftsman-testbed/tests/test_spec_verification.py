@@ -125,6 +125,18 @@ class HappyPath(Case):
         self.assertIn("REASON REQ-2 is partial", out)
 
 
+class SameParty(unittest.TestCase):
+    def test_different_names_stay_different(self):
+        for other in ("reviewer-agent-b", "reviewer-agent-a2", "reviewer agent a", "revieweragent-a", "reviewer-agent-\u0430"):
+            self.assertFalse(spec_verify.same_party("reviewer-agent-a", other), other)
+        self.assertFalse(spec_verify.same_party("code reviewer", "codereviewer"))
+
+    def test_names_that_read_the_same_are_one_party(self):
+        for other in ("REVIEWER\u2011AGENT-A", "reviewer\u2053agent-a", "reviewer\u2e5dagent-a", "reviewer-agent-a\ufff0"):
+            self.assertTrue(spec_verify.same_party("reviewer-agent-a", other), ascii(other))
+        self.assertTrue(spec_verify.same_party("code reviewer", "code\t reviewer\n"))
+
+
 class NegativeFixtures(Case):
     def test_every_negative_case(self):
         cases = fixture("negative-cases.json")["cases"]
@@ -254,7 +266,8 @@ class ScriptCommands(Case):
     def test_stdlib_only_and_no_side_effects(self):
         source = SCRIPT.read_text(encoding="utf-8")
         imports = set(re.findall(r"^(?:import|from) (\w+)", source, re.M))
-        self.assertLessEqual(imports, {"argparse", "datetime", "hashlib", "json", "re", "sys", "pathlib"})
+        self.assertLessEqual(imports, {"argparse", "datetime", "hashlib", "json", "re", "sys", "pathlib",
+                                       "unicodedata"})
         for word in ("subprocess", "urllib", "socket", "os.system", "http"):
             self.assertNotIn(word, source)
 
