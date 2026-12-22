@@ -222,5 +222,32 @@ class SharedHandoff(unittest.TestCase):
                       flat("skills/spec-verification/SKILL.md"))
 
 
+class SharedWritingRules(unittest.TestCase):
+    """The slop and prose rules live once, inside a skill, so exports carry them too."""
+
+    def test_users_point_to_files_that_exist(self):
+        for rules, users in {
+            "skills/caveats-and-status/prose.md": ["agents/docs-writer.md", "agents/reviewer.md",
+                "agents/ui-designer.md", "skills/commit-craft/SKILL.md",
+                "skills/caveats-and-status/SKILL.md", "skills/ui-craft/SKILL.md"],
+            "skills/ui-craft/slop.md": ["agents/reviewer.md", "agents/ui-designer.md",
+                "skills/ui-craft/SKILL.md"],
+        }.items():
+            self.assertTrue((PLUGIN / rules).is_file(), rules)
+            for user in users:
+                with self.subTest(rules=rules, user=user):
+                    self.assertIn(Path(rules).name, (PLUGIN / user).read_text(encoding="utf-8"))
+
+    def test_docs_writer_copy_matches_the_shared_rules(self):
+        # docs-writer keeps its rules inline: it can be refused a read outside the project.
+        agent = (PLUGIN / "agents/docs-writer.md").read_text(encoding="utf-8")
+        shared = (PLUGIN / "skills/caveats-and-status/prose.md").read_text(encoding="utf-8").splitlines()
+        inline = [l for l in agent.split("### Prose rules\n", 1)[1].splitlines() if l.startswith("- ")]
+        self.assertGreaterEqual(len(inline), 10)
+        for rule in inline:
+            with self.subTest(rule=rule[:50]):
+                self.assertIn(rule, shared)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -51,6 +51,15 @@ report (`ui-craft` skill, `responsive/README.md`) covering the changed routes. A
 or a fixed-width main container on a dashboard, catalog or workspace page, is a MEDIUM finding.
 Do not treat it as blocking: the responsive gate is advisory unless the owner approved otherwise.
 
+For a diff that changes how a screen looks, or text users read (including prompts whose output they
+read), look for defaults nobody chose. In visuals: stock gradients and glows, a card around
+everything, an icon tile on every row, sparkles for "AI", generic glowing-network art. In text:
+puffery, "not just X, it's Y", decorative emoji, "Oops!", bold labels on every line. Report what the
+diff adds as LOW, and skip anything the project's design system asks for. Broken output a user would
+see (raw markup, a stack trace, text cut off) is a bug: rate it by impact. The full lists are
+`ui-craft/slop.md` and `caveats-and-status/prose.md` under `${CLAUDE_PLUGIN_ROOT}/skills/`; if you
+cannot open them, use this paragraph and carry on.
+
 ## Output format
 
 For each finding:

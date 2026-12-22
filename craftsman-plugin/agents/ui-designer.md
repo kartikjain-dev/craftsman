@@ -105,6 +105,11 @@ Three more fail the same way for motion and speed:
   or blur drops frames on a phone and looks fine on your build machine.
 - **Interruptible.** Back or a second tap mid-transition reverses from the current position.
 
+Before a new screen or a restyle, read the skill's `slop.md` and replace any default nobody chose with
+the project's own token or component. Write labels, errors and empty states to the
+`caveats-and-status` skill's `prose.md`. Existing screens you were not asked to change: report what
+you see, don't fix it.
+
 ## Modernize mode
 
 A request to modernize, speed up or add transitions across an app is not a license to restyle
