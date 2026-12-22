@@ -52,13 +52,13 @@ class Record(unittest.TestCase):
     """one_run() with a fake `claude`; returns the record."""
     maxDiff = None
 
-    def record(self, events, arm="craftsman", model=OPUS, effort="medium", label=None, env=None):
+    def record(self, events, arm="craftsman", model=OPUS, effort="medium", label=None, env=None, also="true"):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "events").write_text("".join(json.dumps(e) + "\n" for e in events))
             fake = tmp / "claude"
             fake.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '9.9.9 (fake)'; exit 0; }}\ncp -R '{BENCH}/tasks/bug-narrow-discount/hidden/solution/.' .\n"
-                            f"printf '%s\\n' \"$@\" > '{tmp}/argv'\ncat '{tmp}/events'\n")
+                            f"printf '%s\\n' \"$@\" > '{tmp}/argv'\n{also}\ncat '{tmp}/events'\n")
             fake.chmod(0o755)
             argv = ["run_bench.py", "--live", "--task", "bug-narrow-discount", "--arm", arm, "--model", model, "--claude", str(fake),
                     "--out", str(tmp / "out")] + (["--effort", effort] if effort else []) + (["--label", label] if label else [])
@@ -127,6 +127,28 @@ class Record(unittest.TestCase):
             self.assertIn("~", self.transcript)
             self.assertNotIn(home, self.transcript, odd)
             self.assertNotIn(home, json.dumps(r))
+            self.assertEqual(r["exit_status"], "ok", odd)
+
+    def test_a_failure_after_the_agent_run_still_redacts(self):
+        home = str(Path.home())
+        for step in ("run_hidden", "run_visible_tests", "diff_stats", "parse_transcript"):
+            real, calls = getattr(rb, step), []
+
+            def broken(*a, **k):
+                calls.append(1)
+                if len(calls) == 2 or step in ("diff_stats", "parse_transcript"):  # the call after the agent run
+                    raise OSError(home)
+                return real(*a, **k)
+            with self.subTest(step=step), mock.patch.object(rb, step, broken):
+                r = self.record(stream(message(OPUS, {"type": "text", "text": home})))
+                self.assertEqual(r["exit_status"], "harness_error")
+                self.assertIn("~", self.transcript)
+                self.assertNotIn(home, self.transcript + json.dumps(r))
+
+    def test_a_file_that_is_not_utf8_does_not_lose_the_run(self):
+        r = self.record(stream(message(OPUS, TEXT)), also="printf 'caf\\351\\n' > notes.txt")
+        self.assertEqual((r["exit_status"], r["tests_pass"]), ("ok", True))
+        self.assertIn("notes.txt", r["changed_files"])
 
     def test_parent_only(self):
         r = self.record(stream(message(OPUS, TEXT)))

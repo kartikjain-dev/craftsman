@@ -58,7 +58,8 @@ PARENT_SESSION_ENV = re.compile(
 
 def git(cwd, *args, check=True):
     env = dict(os.environ, **FIXED_GIT_ENV)
-    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env, check=check)
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="replace",
+                          env=env, check=check)
 
 
 def load_task(task_id):
@@ -114,7 +115,7 @@ def run_hidden(task, work, root, label):
     shutil.copytree(task["dir"] / "hidden", checkdir)
     try:
         out = subprocess.run([sys.executable, "-I", "-B", str(checkdir / "check.py"), str(work)],
-                             cwd=checkdir, capture_output=True, text=True, timeout=120)
+                             cwd=checkdir, capture_output=True, text=True, errors="replace", timeout=120)
         lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
         return json.loads(lines[-1]), out.stderr
     except Exception as e:  # crash, timeout or no JSON: every check fails
@@ -123,8 +124,8 @@ def run_hidden(task, work, root, label):
 
 def run_visible_tests(task, work):
     try:
-        out = subprocess.run(task["test_cmd"], shell=True, cwd=work, capture_output=True, text=True, timeout=120,
-                             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        out = subprocess.run(task["test_cmd"], shell=True, cwd=work, capture_output=True, text=True,
+                             errors="replace", timeout=120, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         return out.returncode
     except subprocess.TimeoutExpired:
         return "timeout"
@@ -312,12 +313,10 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
         after, check_err = run_hidden(task, work, root, "after")
         visible_after = run_visible_tests(task, work)
         added, deleted, files, unrelated = diff_stats(work, base_sha, art, task["relevant_files"])
-    finally:
+        info = parse_transcript(art / "transcript.jsonl")
+    finally:  # whatever failed, the saved files must not keep private paths
         if not args.keep:
             shutil.rmtree(root, ignore_errors=True)
-    try:
-        info = parse_transcript(art / "transcript.jsonl")
-    finally:  # a stream that can't be parsed must not leave private paths in the saved files
         for name in ("transcript.jsonl", "stderr.txt", "patch.diff"):
             p = art / name
             if p.is_file():
