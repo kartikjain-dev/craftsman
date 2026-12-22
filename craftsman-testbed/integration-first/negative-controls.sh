@@ -451,6 +451,26 @@ py_mutant "an extra of an approved pip package counts as approved (US-272)" "APP
 py_mutant "an approval whose paths are ** covers no install directory (US-189)" "APPROVED-FIXTURE" '"        if g in (\"**\", \"*\", \".\", \"./\", \"/\") or fnmatch.fnmatch(where, g):"' '"        if fnmatch.fnmatch(where, g) and g != \"**\":"'
 py_mutant "an approval's paths cover every install directory (US-189 F12 fixture)" "F12-STUB an install outside the approved paths" '"        if g in (\"**\", \"*\", \".\", \"./\", \"/\") or fnmatch.fnmatch(where, g):"' '"        if True:"'
 py_mutant "a record's integrity entry for name==version is not matched (US-189 F12 fixture)" "F12-STUB the approved pin passes" '"n, v = who.split(\"==\", 1)"' '"n, v = who, \"\""'
+# A policy read and what else its line does: one control for each part of the allow-list (US-286).
+py_mutant "a policy read ignores what else is on the line (US-286)" "POLICY-STATE" '"    if refs_policy and read_only and not scan.steady:"' '"    if False:"'
+py_mutant "a command's own text decides only that command (US-286)" "POLICY-STATE (alias|path assign|hash -p)" '"loops or all(steady(*part, depth) for part in parsed))"' '"True)"'
+py_mutant "the raw text is not searched for hidden setters (US-286)" "POLICY-STATE (assign expansion|assign in arith)" '"    return steady_text(cmd) and all(quoted"' '"    return True or all(quoted"'
+py_mutant "a heredoc body's expansions are not checked (US-286)" "POLICY-STATE heredoc expansion" '"all(quoted or steady_text(body) for _, quoted, body in docs)"' '"True"'
+py_mutant "a nested body starts clean (US-286)" "POLICY-STATE (eval body|substitution inherits|bash -c after)" '"    if not loops:\n        scan.steady = outer_steady and raw_steady"' '"    if not loops:\n        scan.steady = raw_steady"'
+py_mutant "a loop is judged in order only (US-286)" "POLICY-STATE loop sets later" '"    loops = not powershell and bool(LOOP_WORDS.search(cmd))"' '"    loops = False"'
+py_mutant "any assignment may stand before a policy read (US-286)" "POLICY-STATE (lessopen assign|path assign)" '"SAFE_ENV.match(a) or a.partition(\"=\")[0] in STEADY_NAMES and"' '"True or"'
+py_mutant "any loop variable may stand before a policy read (US-286)" "POLICY-STATE for (PATH|path)" '"all(name in LOOP_NAMES for name in args[:args.index(\"in\")]) and \\\n            not any"' '"True and \\\n            not any"'
+py_mutant "read may set any variable (US-286)" "POLICY-STATE read" '"all(a == \"-r\" or a in LOOP_NAMES for a in args)"' '"True"'
+py_mutant "export may set any variable (US-286)" "POLICY-STATE (lessopen export|builtin export)" '"        return all(SAFE_ENV.match(a) for a in args)\n    if cmd == \"printf\""' '"        return True\n    if cmd == \"printf\""'
+py_mutant "an unknown command counts as harmless (US-286)" "POLICY-STATE (alias|vared|trap|emulate)" '"or _after_reads(toks) or reads_only(toks, text) or harmless(text)\n\n\ndef steady_line"' '"or True\n\n\ndef steady_line"'
+py_mutant "a child shell may do anything (US-286)" "POLICY-STATE stdin shell" '"return how == \"code\" and steady_line(body, depth + 1)"' '"return True"'
+py_mutant "eval counts as harmless (US-286)" "POLICY-STATE eval sets" '"        return steady_line(\" \".join(args), depth + 1)"' '"        return True"'
+py_mutant "a reader's option may come from an expansion (US-286)" "POLICY-STATE (option in|option from|awk program|sed program)" '"or hides_program(toks, text):"' '"or False:"'
+py_mutant "printf -v and %d count as printing (US-286)" "POLICY-STATE printf" '"        return bool(args) and not args[0].startswith(\"-\") and bool(PLAIN_FORMAT.match(args[0]))"' '"        return True"'
+py_mutant "a numeric test counts as a plain test (US-286)" "POLICY-STATE (numeric test|test -v)" '"        return not {\"-v\", \"-R\"} & set(args) and all("' '"        return True or all("'
+py_mutant "a prefix option's value is taken for the command (US-286)" "POLICY-STATE prefix" '", \"-a\", \"--argv0\", \"-P\"}"' '"}"'
+py_mutant "uniq and wait take any argument (US-286)" "POLICY-STATE (uniq writes|wait -p)" '"    if cmd in (\"uniq\", \"wait\"):"' '"    if False:"'
+py_mutant "an assignment from a substitution is read as a command (US-286)" "POLICY-STATE (mode=|out=|HOOK a value)" '"    if whole and text.strip() =="' '"    if False and text.strip() =="'
 # The climb refusal's negative controls are the NESTED-CLIMB mutants after the BATCH-READ ones: a nested
 # repository is where reading a `..` one level too high changes the verdict.
 # Mutants started in the background: wait, then print and count their results in order.

@@ -78,7 +78,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
     `mode` included), Bash commands that may write the policy, remote-tracking ref rewrites and
     guard failure (a crash, non-zero exit, bad output or timeout denies a mandatory-class call
     and asks otherwise). It asks (denies under `deny`) on other policy edits, an unreadable or
-    malformed policy, self-approval in a decision record, `origin` changes, same-ecosystem
+    malformed policy, `origin` changes, same-ecosystem
     lookalikes (calibrated against real near-name pairs), private names from a public index,
     non-default registries, direct URL installs, new `package.json` lifecycle scripts and
     outbound uploads.
@@ -191,6 +191,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- A read of the integration policy no longer passes when another part of the command can change what it
+  runs (US-286): a variable, function or alias set before it (`LESSOPEN=…; less …`, `alias cat=…`,
+  `BASH_CMDS[cat]=…`), a setter in a loop, `eval`, nested shell or `${x:=…}`, or an option or program held in
+  a variable (`rg $x`, `awk "$x"`). The rule is an allow-list: any command it doesn't know, such as
+  `npm test; cat <policy>`, is refused with the advice to read the policy in a command of its own.
+  `mode=$(grep … <policy>)` was refused by mistake and now passes. The values of `sudo -r`, `-t`, `--role`
+  and `--type` and of `env -a`, `--argv0` and `-P` are no longer taken for the command.
 - The benchmark runner counted only the main agent's tokens, because the CLI's `usage` leaves out
   subagents. It now sums `modelUsage`, so an arm that delegates no longer looks cheaper than it is, and
   a count the CLI does not report is null instead of 0. No result was ever published from it.
