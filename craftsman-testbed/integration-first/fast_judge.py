@@ -41,7 +41,7 @@ def text(raw):
 def share_git(module, file, record):
     """Git's answers to the whole guard, reused by the broken guards for the same call: the same question, in the
     same environment and project state. Only the whole guard records. A guard whose git code is the broken part
-    gets the right answers here, so no shared run catches it and it is run by itself."""
+    may get the right answers here; then no shared run catches it and it is run by itself."""
     known = {}
     file.seek(0)
     while not record:
@@ -150,10 +150,10 @@ def field(name, output):
         return "SILENT"
     try:
         h = json.loads(output)["hookSpecificOutput"]
-    except (ValueError, KeyError, TypeError):
+        return {"ctx": h.get("additionalContext", ""), "decision": h.get("permissionDecision", "warn"),
+                "reason": h.get("permissionDecisionReason", h.get("additionalContext", ""))}[name]
+    except (ValueError, KeyError, TypeError, AttributeError):
         return ""  # not a hook's answer: this check fails, the others go on
-    return {"ctx": h.get("additionalContext", ""), "decision": h.get("permissionDecision", "warn"),
-            "reason": h.get("permissionDecisionReason", h.get("additionalContext", ""))}[name]
 
 
 def main():
