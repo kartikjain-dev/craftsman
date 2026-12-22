@@ -206,6 +206,8 @@
     {"name": "a head result after a stale one", "reconciliation": [{"op": "set", "path": ["outcomes", 0, "evidence"], "value": ["test:make test @bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -> exit 0 @9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07 -> exit 0"]}], "exit": 2, "expect": "evidence must be"},
     {"name": "matched on a finding that records a failed test", "observed": [{"op": "append", "path": ["observed_spec", "findings", 1, "evidence"], "value": "test:make test @9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07 -> exit 1"}], "exit": 2, "expect": "a cited test failed"},
     {"name": "changed file outside the scope that no finding mentions", "also_changed": [".github/workflows/deploy.yml"], "exit": 2, "expect": "unexpected scope not reported: the change touches .github/workflows/deploy.yml"},
-    {"name": "unverifiable on a file the change does not touch", "reconciliation": [{"op": "set", "path": ["outcomes", 1, "outcome"], "value": "unverifiable"}, {"op": "set", "path": ["outcomes", 1, "evidence"], "value": ["src/nowhere.py:3"]}], "exit": 2, "expect": "is not in the pinned diff"}
+    {"name": "unverifiable on a file the change does not touch", "reconciliation": [{"op": "set", "path": ["outcomes", 1, "outcome"], "value": "unverifiable"}, {"op": "set", "path": ["outcomes", 1, "evidence"], "value": ["src/nowhere.py:3"]}], "exit": 2, "expect": "is not in the pinned diff"},
+    {"name": "a result with a short commit before the real one", "reconciliation": [{"op": "set", "path": ["outcomes", 0, "evidence"], "value": ["test:make test @9a8b7c6 -> exit 1, then @9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07 -> exit 0"]}], "exit": 2, "expect": "evidence must be"},
+    {"name": "a result without a commit before the real one", "reconciliation": [{"op": "set", "path": ["outcomes", 0, "evidence"], "value": ["test:make test -> exit 1 @9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07 -> exit 0"]}], "exit": 2, "expect": "evidence must be"}
   ]
 }

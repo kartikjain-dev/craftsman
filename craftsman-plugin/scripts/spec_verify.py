@@ -58,7 +58,7 @@ PATH_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:.*/)?\.\.?(?:/|\Z))[^\s\\]+\Z")
 RUN_REF_RE = re.compile(r"^runtime:\S.*? -> \S.*\Z")
 # A test result names the commit it ran on and its exit code. The command can't hold a result itself,
 # so a second one can't stand in for the first.
-TEST_REF_RE = re.compile(r"^test:(\S(?:(?! @(?:[0-9a-f]{40}|[0-9a-f]{64}) -> exit ).)*) @([0-9a-f]{40}|[0-9a-f]{64}) -> exit ([0-9]{1,3})(?:: \S.*)?\Z")
+TEST_REF_RE = re.compile(r"^test:(\S(?:(?!-> exit ).)*) @([0-9a-f]{40}|[0-9a-f]{64}) -> exit ([0-9]{1,3})(?:: \S.*)?\Z")
 HUNK_RE = re.compile(rb"^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@")
 DIFF_META = (b"index ", b"old mode ", b"new mode ", b"deleted file mode ", b"new file mode ", b"similarity index ",
              b"dissimilarity index ", b"copy from ", b"Binary files ")
@@ -239,6 +239,11 @@ def changed_paths(data):
     if not lines or not lines[0].startswith(b"diff --git "):
         raise Refused("diff: must be the output of git diff, starting with 'diff --git'")
     paths, old, new = set(), 0, 0
+    section = None  # where the current file's part starts, and how many paths were known then
+
+    def named():
+        if section and not section[1]:
+            raise Refused(f"diff: the change at line {section[0]} names no file; use git's default prefixes")
     for number, line in enumerate(lines, 1):
         if line.startswith(b"\\ "):
             continue  # "No newline at end of file"
@@ -255,22 +260,28 @@ def changed_paths(data):
         if hunk:
             old, new = (1 if n is None else int(n) for n in hunk.groups())
         elif line.startswith(b"diff --git "):
+            named()
+            section = [number, False]
             rest = line[len(b"diff --git "):]
             half = len(rest) // 2
             left, right = rest[:half], rest[half + 1:]
             quote = b'"' if left.startswith(b'"') else b""
             if left.startswith(quote + b"a/") and right == quote + b"b/" + left[len(quote) + 2:]:
+                section[1] = True
                 paths.add(_git_path(left, b"a/"))  # the only line that names a mode-only or binary change
         elif line.startswith((b"--- ", b"+++ ")):
             name = line[4:].rstrip(b"\t")
             if name != b"/dev/null":
+                section[1] = True
                 paths.add(_git_path(name, b"a/" if line.startswith(b"-") else b"b/"))
         elif line.startswith((b"rename from ", b"rename to ", b"copy to ")):
+            section[1] = True
             paths.add(_git_path(line.split(b" ", 2)[2]))
         elif not line.startswith(DIFF_META):
             raise Refused(f"diff: line {number} is not part of a plain git diff")
     if old or new:
         raise Refused("diff: ends inside a hunk")
+    named()
     return paths
 
 

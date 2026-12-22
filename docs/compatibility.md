@@ -31,7 +31,7 @@ The third row was read on 2026-12-22 in the documentation of [OpenCode](https://
 python3 craftsman-testbed/smoke_install.py
 ~~~
 
-It installs your checkout into the real command-line tools in a temporary home folder, compares what they list with what the repository ships, uninstalls, and checks that Craftsman is no longer listed and that no exported file is left. It runs on macOS and Linux. It needs no login and calls no model. A tool that is missing counts as a failure; name the tools you have to check only those, for example `smoke_install.py claude`.
+It installs your checkout into the real command-line tools in a temporary home folder, compares what they list with what the repository ships, uninstalls, and checks that Craftsman is no longer listed and that no exported file is left. It is written for macOS and Linux, and has been run on macOS. It needs no login and calls no model. A tool that is missing counts as a failure; name the tools you have to check only those, for example `smoke_install.py claude`.
 
 ## What a release must pass
 

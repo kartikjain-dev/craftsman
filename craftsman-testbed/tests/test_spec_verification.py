@@ -325,7 +325,8 @@ class PinnedDiff(Case):
                                                            "caf\u00e9.txt", "pic.bin", "body.sql"})
 
     def test_not_a_plain_diff_is_refused(self):
-        for name, data in {"empty": b"", "prose": b"The change adds an export.\n", "cut off": DIFF.rsplit(b"\n", 2)[0],
+        for name, data in {"empty": b"", "prose": b"The change adds an export.\n", "section without a name": DIFF + b"diff --git x.sh x.sh\nold mode 100644\nnew mode 100755\n",
+                           "cut off": DIFF.rsplit(b"\n", 2)[0],
                            "extra text": DIFF + b"+++ hello\n", "no prefix": DIFF.replace(b" b/", b" ").replace(b" a/", b" "),
                            }.items():
             with self.subTest(name):

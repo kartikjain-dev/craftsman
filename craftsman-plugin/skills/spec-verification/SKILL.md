@@ -52,12 +52,13 @@ cannot run (no second agent, no tests), report the tier as not met; lowering it 
    assertions. It writes a test design (below); run `verify seal tests.json --out tests.sealed.json`
    before the build starts. Keep the test files outside the repository until the observed spec is
    sealed, because their names and contents would tell the blind reviewer the intent. To run them,
-   copy them into a separate checkout of the head.
+   copy them into a separate checkout of the head. Add them to the repository in a later change:
+   committing them here would move the head and void the receipts.
 3. **Build** through the normal pipeline. Record who built it, in which session, and when it started.
 4. **Blind observed-spec review.** Pin the base and head SHAs. Dispatch `reviewer` in blind mode
    with only the repository path, the two SHAs and the opaque requirement hash: no request, ticket,
    PR text, builder notes or memory. Save the diff once, with
-   `git diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ <base>...<head> > change.diff`,
+   `git diff --no-color --no-ext-diff --no-textconv --no-relative --ignore-submodules=none --src-prefix=a/ --dst-prefix=b/ <base>...<head> > change.diff`,
    have the reviewer read that
    file, and take `input_snapshot_hash` from `verify hash-input change.diff`. It writes a review
    receipt (below) whose findings carry the `reverse-engineer` skill's grades, with one change: `guessed` is written `unknown` and needs a
@@ -95,7 +96,7 @@ holds the observed spec only, never requirement text or ids.
 Each finding: `id`, `claim`, `label` (`observed`, `inferred` or `unknown`), `evidence`,
 `confidence`, and `check` for an unknown. Evidence is `path:line`, `path:start-end`,
 `runtime:<command> -> <result>` or `test:<command> @<full head SHA> -> exit <code>`, optionally
-followed by `: <summary>`. File paths with spaces cannot be cited. A path must be in the pinned diff, and a test result must come from the
+followed by `: <summary>`. File paths with spaces cannot be cited, so a changed file with such a name outside the scope is refused. A path must be in the pinned diff, and a test result must come from the
 reviewed head. For `matched` and `partial` a path must also be in the approved scope, and a
 failed test, cited by the reconciler or by a finding it relies on, cannot support `matched`. Results
 are self-reported, and so is the link between the diff file and the two SHAs: the script runs neither
