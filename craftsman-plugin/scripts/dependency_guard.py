@@ -659,7 +659,8 @@ def shell_parts(cmd, powershell=False, state=None):
             cur.append(c)
             i += 1
             continue
-        if c == "#" and (not cur or last().isspace()) and not re.match(r"[^\s;&|(){}!]\(", cmd[max(0, i - 2):i]):  # zsh: *(#q...)
+        qualifier = not powershell and cmd[i:i + 2] == "#q" and re.match(r"[^\s;&|(){}!=]\(", cmd[max(0, i - 2):i])
+        if c == "#" and (not cur or last().isspace()) and not qualifier:  # zsh: *(#q...) is no comment
             j = cmd.find("\n", i)
             i = n if j < 0 else j
             continue
