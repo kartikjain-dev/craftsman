@@ -238,9 +238,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   a repository that contained one ran its code at session start, without a permission prompt. Versions up to
   and including 0.14.0 are affected. The session-start hook also no longer starts a program that the
   repository's git configuration names for signatures or for fetching missing commits.
-  Older git versions ignore the setting that stops the fetch. One case is left: if the dependency guard
-  has already failed and `PYTHONPATH` has an empty or relative entry, its last check can still load a file
-  from the project.
+  Older git versions ignore the setting that stops the fetch. Two cases are left, both in the
+  dependency guard: its git calls can still start a program that the repository's git configuration names for
+  fetching missing commits, and if it has already failed and `PYTHONPATH` has an empty or relative entry,
+  its last check can still load a file from the project.
 - The hooks other than the dependency guard read their input as UTF-8 on every system, so a non-ASCII file
   name no longer makes them skip.
 - The Chrome DevTools MCP server is pinned to 1.17.0. It used to install the latest version at every start.
