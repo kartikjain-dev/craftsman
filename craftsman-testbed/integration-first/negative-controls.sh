@@ -49,7 +49,7 @@ EOF
 # expect_caught <name> <dir> <family substring> — the family's checks must fail
 expect_caught() {
   local out fails t0=$SECONDS
-  out="$(CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$3" CRAFTSMAN_GUARD_UNDER_TEST="$2/hooks/pretooluse-dependency-guard" CRAFTSMAN_GUARD_PY_UNDER_TEST="$2/scripts/dependency_guard.py" bash "$HERE/check-hooks.sh" 2>&1)"
+  out="$(CRAFTSMAN_FAST_JUDGE="" CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$3" CRAFTSMAN_GUARD_UNDER_TEST="$2/hooks/pretooluse-dependency-guard" CRAFTSMAN_GUARD_PY_UNDER_TEST="$2/scripts/dependency_guard.py" bash "$HERE/check-hooks.sh" 2>&1)"
   fails="$(printf '%s\n' "$out" | grep -cE '^FAIL:.*('"$3"')')"
   if [ "$fails" -gt 0 ]; then ok "$1 is caught by a '$3' check ($((SECONDS - t0))s)"; else fail "$1 is NOT caught by any '$3' check ($((SECONDS - t0))s)"; fi
 }
@@ -87,14 +87,17 @@ build_shared() { # <guard> <name> <family> <old> <new>
   else fail "$2: the mutant was not built — $(printf '%s' "$err" | tail -1)" > "$WORK/r$MUTANTS"; fi
 }
 shared_run() { # <n>: the broken guards listed in s<n>
-  local v="$WORK/s$1" id scripts family check
-  : > "$v.caught"
-  CRAFTSMAN_FAST_JUDGE=1 CRAFTSMAN_VARIANTS="$v" CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$(cut -f3 "$v" | sort -u | paste -sd'|' -)" \
+  local v="$WORK/s$1" id scripts family check all
+  all="$(cut -f3 "$v" | sort -u | paste -sd'|' -)"
+  # Last in the list, a whole copy of the guard: it must never be caught, or one broken guard's run touched the next.
+  { cat "$v"; printf 'whole\t%s\t%s\n' "$PLUGIN/scripts" "$all"; } > "$v.asked"; : > "$v.asked.caught"
+  CRAFTSMAN_FAST_JUDGE=1 CRAFTSMAN_VARIANTS="$v.asked" CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$all" \
     bash "$HERE/check-hooks.sh" > "$v.log" 2>&1 ||
-    { : > "$v.caught"; echo "NOTE: the unbroken guard failed a shared run, so its broken guards run one by one: $(grep '^FAIL' "$v.log" | head -1)"; }
+    { : > "$v.asked.caught"; echo "NOTE: the unbroken guard failed a shared run, so its broken guards run one by one: $(grep '^FAIL' "$v.log" | head -1)"; }
+  if grep "^whole"$'\t' "$v.asked.caught" > "$v.leak"; then : > "$v.asked.caught"; else rm "$v.leak"; fi
   while IFS=$'\t' read -r id scripts family; do
-    check="$(grep "^$id"$'\t' "$v.caught" | cut -f2- | head -1)"
-    if [ -n "$check" ]; then ok "$(cat "$WORK/m$id/name") is caught by a '$family' check (shared run)"
+    check="$(grep "^$id"$'\t' "$v.asked.caught" | cut -f2- | head -1)"
+    if [ -n "$check" ]; then ok "$(cat "$WORK/m$id/name") is caught by a '$family' check (shared run) — ${check:6:110}"
     else expect_caught "$(cat "$WORK/m$id/name")" "$WORK/m$id" "$family"; fi > "$WORK/r$id"
   done < "$v"
 }
@@ -537,9 +540,13 @@ py_mutant "every heredoc body belongs to the first command (US-286)" "POLICY-STA
 # Mutants started in the background: wait, start the shared runs, then print and count the results in order.
 wait
 if cat "$WORK"/m*/variant 2>/dev/null | sort -t "$(printf '\t')" -k3 > "$WORK/variants" && [ -s "$WORK/variants" ]; then
-  split -l $(( ($(wc -l < "$WORK/variants") + JOBS - 1) / JOBS )) "$WORK/variants" "$WORK/s"
-  for v in "$WORK"/s??; do shared_run "${v#"$WORK/s"}" & done
+  # Every family is dealt out over the runs, so none of them gets all of a slow one.
+  awk -v jobs="$JOBS" -v out="$WORK/s" '{ print > (out (NR - 1) % jobs) }' "$WORK/variants"
+  for v in "$WORK"/s[0-9]*; do shared_run "${v#"$WORK/s"}" & done
   wait
+  for v in "$WORK"/s[0-9]*.leak; do
+    [ ! -f "$v" ] || { echo "FAIL: a shared run caught the whole guard — $(cut -f2- "$v" | head -1)"; FAIL=$((FAIL+1)); }
+  done
 fi
 for ((n = 1; n <= MUTANTS; n++)); do
   [ -f "$WORK/r$n" ] || continue

@@ -21,9 +21,11 @@ Every guard request runs in a fresh fork: the import is shared, but no cache or 
 import importlib.util
 import json
 import os
+import pickle
 import re
 import select
 import signal
+import subprocess  # noqa: F401  imported once here, not in every fork
 import sys
 import tempfile
 import time
@@ -36,7 +38,33 @@ def text(raw):
     return raw.decode("utf-8", "surrogateescape")
 
 
-def run_guard(module, folder, call, settings):
+def share_git(module, file, record):
+    """Git's answers to the whole guard, reused by the broken guards for the same call: the same question, in the
+    same environment and project state. Only the whole guard records. A guard whose git code is the broken part
+    gets the right answers here, so no shared run catches it and it is run by itself."""
+    known = {}
+    file.seek(0)
+    while not record:
+        try:
+            known.update([pickle.load(file)])
+        except EOFError:
+            break
+
+    def shared(name, real):
+        def ask(root, *args, **options):
+            key = repr((name, root, args, sorted(options.items()), sorted(module._git_env().items())))
+            if key not in known:
+                answer = real(root, *args, **options)
+                if not record:
+                    return answer
+                known[key] = answer
+                os.write(file.fileno(), pickle.dumps((key, answer)))
+            return known[key]
+        return ask
+    module.git, module._Batch.ask = shared("git", module.git), shared("ask", module._Batch.ask)
+
+
+def run_guard(module, folder, call, settings, git_answers=None, record=False):
     """The guard's output for one call, or None when only the real hook can say (it failed, stalled or
     printed something that is not hook JSON)."""
     out_r, out_w = os.pipe()
@@ -53,6 +81,8 @@ def run_guard(module, folder, call, settings):
                 for name in [n for n in os.environ if n.startswith(("CRAFTSMAN_", "GIT_"))]:
                     del os.environ[name]
                 os.environ.update(s.split("=", 1) for s in settings)
+                if git_answers:
+                    share_git(module, git_answers, record)
                 module.entry([])
             finally:
                 os._exit(70)
@@ -92,14 +122,17 @@ class Variants:
             name, scripts, pattern = line.split("\t")
             self.waiting[name] = scripts, re.compile(pattern)
 
-    def ask(self, label, call, whole):
+    def concerned(self, label):
+        return bool(label) and any(pattern.search(label) for _, pattern in self.waiting.values())
+
+    def ask(self, label, call, whole, git_answers):
         """Ask every broken guard that this label concerns; keep the answers that differ from the whole guard's."""
         self.different = []
         for name, (scripts, pattern) in self.waiting.items() if label else ():
             if pattern.search(label):
                 if name not in self.modules:
                     self.modules[name] = load(scripts)
-                out = self.modules[name] and run_guard(self.modules[name], *call)
+                out = self.modules[name] and run_guard(self.modules[name], *call, git_answers)
                 if out is not None and out != whole:
                     self.different.append((name, out))
 
@@ -113,37 +146,35 @@ def hook_json(tool, cwd, *pairs):
 
 
 def field(name, output):
-    output = output.strip()
-    if not output:
+    if not output.strip():
         return "SILENT"
-    h = json.loads(output)["hookSpecificOutput"]
+    try:
+        h = json.loads(output)["hookSpecificOutput"]
+    except (ValueError, KeyError, TypeError):
+        return ""  # not a hook's answer: this check fails, the others go on
     return {"ctx": h.get("additionalContext", ""), "decision": h.get("permissionDecision", "warn"),
             "reason": h.get("permissionDecisionReason", h.get("additionalContext", ""))}[name]
 
 
 def main():
-    requests, answers = os.fdopen(os.dup(0), "rb"), os.dup(1)
+    requests, answers = os.dup(0), os.dup(1)
     whole, variants = None, Variants(sys.argv[2])
 
     def words():
-        while True:
-            word = bytearray()
-            while True:
-                c = requests.read1(1)
-                if not c:
-                    return
-                if c == b"\0":
-                    break
-                word += c
-            yield bytes(word)
+        rest = b""
+        for chunk in iter(lambda: os.read(requests, 65536), b""):
+            *whole_words, rest = (rest + chunk).split(b"\0")
+            yield from whole_words
     stream = words()
     for count in stream:
         kind, *args = [next(stream) for _ in range(int(count))]
         if kind == b"guard":
             call = text(args[1]), args[2], [text(a) for a in args[3:]]
             whole = whole or load(sys.argv[1])
-            out = run_guard(whole, *call) if whole and args[2] else None
-            variants.ask(text(args[0]) if out is not None else "", call, out)
+            with tempfile.TemporaryFile() as git_answers:
+                shared = git_answers if variants.concerned(text(args[0])) else None
+                out = run_guard(whole, *call, shared, True) if whole and args[2].strip(b"\n") else None
+                variants.ask(text(args[0]) if out is not None else "", call, out, git_answers)
             answer = b"?" if out is None else b"=" + out
         elif kind == b"next":
             answer = variants.next()

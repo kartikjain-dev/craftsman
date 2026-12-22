@@ -145,7 +145,7 @@ else
   fail "integration-first: scenarios.md missing"
 fi
 IF_LOG="$(mktemp)"
-if bash "$TESTBED/integration-first/check-hooks.sh" >"$IF_LOG" 2>&1; then
+if CRAFTSMAN_FAST_JUDGE="" bash "$TESTBED/integration-first/check-hooks.sh" >"$IF_LOG" 2>&1; then
   if grep -q '^SKIP' "$IF_LOG"; then
     echo "SKIP: integration-first hook checks — $(grep '^SKIP' "$IF_LOG" | head -1)"
   else

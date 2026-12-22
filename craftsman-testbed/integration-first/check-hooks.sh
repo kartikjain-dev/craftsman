@@ -114,7 +114,9 @@ judged_directly() {
   [ -n "${CRAFTSMAN_VARIANTS:-}" ] || return 0
   local id scripts pattern
   while IFS=$'\t' read -r id scripts pattern; do
-    [[ "$pattern" != *"$1"* ]] || caught "$id" "$("$2" "$scripts/dependency_guard.py" </dev/null | grep -E "^FAIL:.*($pattern)" | head -1)"
+    [[ "$pattern" == *"$1"* ]] || continue
+    # Its own pattern, so it goes on to the row it is meant to fail.
+    caught "$id" "$(CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$pattern"; "$2" "$scripts/dependency_guard.py" </dev/null | grep -E "^FAIL:.*($pattern)" | head -1)"
   done < "$CRAFTSMAN_VARIANTS"
 }
 caught() { # <id> <the check that failed, or nothing>
@@ -1533,7 +1535,7 @@ fi
 # it refuses to send, and what happens when git stalls, dies or isn't there.
 if wanted BATCH-READ; then
   batch_reads() { # <guard file>
-  BR="$PROJ.batch"; mkdir -p "$BR"
+  BR="$PROJ.batch"; rm -rf "$BR"; mkdir -p "$BR"  # a broken guard's run ends at its first failure, before the cleanup
   "$PY" - "$1" "$BR" > "$BR/out" <<'EOF'
 import importlib.util, os, subprocess, sys, time
 
