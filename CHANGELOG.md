@@ -75,10 +75,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
     `uv run <URL>` included; only a binary already in `node_modules/.bin` counts as local), named or unnamed installs that would run lifecycle or
     build scripts (`npm ci`, `pip install -r`, `uv sync` … unless a real flag turns scripts off),
     remote or decoded code piped to an interpreter, policy downgrades (deleting the file or its
-    `mode` included), Bash commands that may write the policy, remote-tracking ref rewrites and
+    `mode` included), Bash commands that may write the policy, self-approval in a decision record,
+    remote-tracking ref rewrites and
     guard failure (a crash, non-zero exit, bad output or timeout denies a mandatory-class call
     and asks otherwise). It asks (denies under `deny`) on other policy edits, an unreadable or
-    malformed policy, self-approval in a decision record, `origin` changes, same-ecosystem
+    malformed policy, `origin` changes, same-ecosystem
     lookalikes (calibrated against real near-name pairs), private names from a public index,
     non-default registries, direct URL installs, new `package.json` lifecycle scripts and
     outbound uploads.
@@ -191,6 +192,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- A read of the integration policy is refused when the guard can't tell that the rest of the command leaves
+  it alone (US-286), for example after a variable, function or alias set before it (`LESSOPEN=…; less …`, `alias cat=…`,
+  `BASH_CMDS[cat]=…`), a setter in a loop, `eval`, nested shell or `${x:=…}`, or with an option or program
+  that a variable, brace or `$'\x2d…'` spells (`rg $x`, `awk "$x"`). The rule is an allow-list: any command it doesn't know, such as
+  `npm test; cat <policy>`, is refused with the advice to read the policy in a command of its own.
+  `mode=$(grep … <policy>)` was refused by mistake and now passes. The values of `sudo -r`, `-t`, `--role`
+  and `--type`, of `env -a`, `--argv0` and `-P`, of `arch -d` and `-e`, and of long options written short
+  (`sudo --prom`) are no longer taken for the command. PowerShell commands are not covered.
 - The benchmark runner counted only the main agent's tokens, because the CLI's `usage` leaves out
   subagents. It now sums `modelUsage`, so an arm that delegates no longer looks cheaper than it is, and
   a count the CLI does not report is null instead of 0. No result was ever published from it.
