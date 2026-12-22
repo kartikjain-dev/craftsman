@@ -9,6 +9,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Changed
+- The negative controls take minutes instead of over an hour. The broken guards share runs of the hook checks,
+  judged in one process, and only one that no shared run catches gets a run of its own.
+  `check-hooks.sh` still sends each of its checks through the real hook.
+
 ## [0.15.0] - 2026-12-23
 
 ### Breaking
