@@ -233,11 +233,8 @@ without concurrent dispatch, the pipeline is simply ordered — see **Harness ad
 
 For each agent:
 
-1. **Write a self-contained prompt.** Each agent starts cold — include:
-   - The exact task and relevant file paths.
-   - Any plan, error output, or prior agent output the agent needs.
-   - Project-specific constraints from CLAUDE.md (read it once before starting).
-   - The project's shell-syntax note (see Hard constraints) when the agent runs builds.
+1. **Write a self-contained prompt**: the brief and the return block from the **Handoff contract**
+   below. Read CLAUDE.md once before starting; its constraints go under `LIMITS`.
 
 2. **Dispatch the agent** — `Agent` tool + `subagent_type` in Claude Code; your harness's
    equivalent otherwise (see **Harness adaptation**).
@@ -247,6 +244,32 @@ For each agent:
 4. **Check the gate** (see table below). Only proceed if the gate passes.
 
 ### Handoff contract
+
+This is the only copy; `/craftsman:orchestrate` uses it too. Each specialist starts cold, so send
+this brief, each point once. Write "none" where a line doesn't apply.
+
+> ```
+> GOAL: <the task in one sentence, and this role's part of it>
+> ACCEPTANCE CHECK: <what must be true at the end, and the command that shows it>
+> PATHS: <files to read or change; the base and head SHA for a diff>
+> INPUT: <what this role needs from earlier roles: plan, diagnosis, findings, error output>
+> LIMITS: <project constraints, approved scope, what not to touch, shell syntax for builds>
+> EVIDENCE NEEDED: <what this role's gate below asks for>
+> ```
+
+- Name a file or diff the role can open instead of pasting it. Don't restate what the agent's own
+  definition says, but keep the instructions this file adds for a role (the L1 block, the
+  `debugger` prompt).
+- Pass these on word for word: the owner's approval or exception with its id and scope, the Scope
+  brief or spec path, exact error output with the command that failed, and a diagnosis or finding
+  the role must act on.
+- Work the owner already approved goes ahead within its scope: pass the approval on and
+  don't ask for it again. Anything outside its scope still stops.
+- A repair is a new dispatch: send the brief again with what Step 4 adds.
+
+**Blind review and requirements-first tests are the exception.** A blind reviewer gets only what the
+`spec-verification` skill lists: the repository path, the two SHAs and the opaque requirement hash. It gets
+no brief, ticket or builder output. A requirements-first `tester` gets the frozen intent only.
 
 Gates are only as good as what comes back. End every dispatch prompt with:
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Guards the text Craftsman adds to every session: agent descriptions and the SessionStart hook.
+Also guards the handoff text the orchestrate command and the orchestrator share.
 
     python3 craftsman-testbed/tests/test_startup_text.py
 
@@ -149,6 +150,54 @@ class StartupText(unittest.TestCase):
             self.assertLess(len(text), 620, name)
         self.assertLess(sum(map(len, descriptions().values())), 4600)
         self.assertLess(len(reminder()), 1900)
+
+
+def flat(path):
+    return " ".join((PLUGIN / path).read_text(encoding="utf-8").replace("\n>", "\n").split())
+
+
+class SharedHandoff(unittest.TestCase):
+    """One handoff contract, kept in the orchestrator, used by the command too."""
+
+    BRIEF = ["GOAL:", "ACCEPTANCE CHECK:", "PATHS:", "INPUT:", "LIMITS:", "EVIDENCE NEEDED:"]
+    BLOCK = ["STATUS: PASS | FAIL | BLOCKED", "FILES CHANGED:", "VERIFIED BY:", "EVIDENCE:", "CAVEATS:"]
+
+    def contract(self):
+        text = (PLUGIN / "agents/orchestrator.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("\n### Handoff contract\n"), 1)
+        return text.split("\n### Handoff contract\n", 1)[1].split("\n### ", 1)[0]
+
+    def test_there_is_one_copy(self):
+        for line in ("STATUS: PASS | FAIL | BLOCKED", "ACCEPTANCE CHECK: <"):
+            found = [path.relative_to(PLUGIN).as_posix() for path in sorted(PLUGIN.rglob("*.md"))
+                     for _ in range(path.read_text(encoding="utf-8").count(line))]
+            self.assertEqual(found, ["agents/orchestrator.md"], line)
+
+    def test_the_brief_and_the_block_keep_their_fields(self):
+        lines = [line[2:] for line in self.contract().splitlines() if line.startswith("> ")]
+        fields = [next((f for f in self.BRIEF + self.BLOCK if line.startswith(f)), None) for line in lines]
+        self.assertEqual([f for f in fields if f], self.BRIEF + self.BLOCK)
+
+    def test_the_command_uses_the_shared_copy(self):
+        step = flat("commands/orchestrate.md").split("5. **Dispatch each specialist**", 1)[1].split("6. **Gate", 1)[0]
+        for text in ("**Handoff contract**", "${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md", "blind"):
+            self.assertIn(text, step)
+
+    def test_what_must_not_be_shortened(self):
+        text = " ".join(self.contract().split())
+        for rule in ("word for word", "owner's approval or exception", "exact error output", "Scope brief",
+                     "don't ask for it again", "outside its scope still stops", "gate failure"):
+            self.assertIn(rule, text)
+        self.assertIn("Maximum 2 repairs per gate", flat("agents/orchestrator.md"))
+        self.assertIn("Repair at most twice per gate", flat("commands/orchestrate.md"))
+
+    def test_a_blind_reviewer_gets_no_brief(self):
+        text = " ".join(self.contract().split())
+        blind = text.split("**Blind review", 1)[1].split("**", 2)[1]
+        for only in ("repository path", "two SHAs", "requirement hash"):
+            self.assertIn(only, blind)
+            self.assertIn(only, flat("skills/spec-verification/SKILL.md"))
+        self.assertIn("no brief, ticket or builder output", blind)
 
 
 if __name__ == "__main__":
