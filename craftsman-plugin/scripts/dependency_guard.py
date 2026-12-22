@@ -568,7 +568,9 @@ def shell_parts(cmd, powershell=False, state=None):
     ands, joined, closed, piped = [], False, False, False
     groups, group, standing, opened, wheres = [], (), (), 0, []
     cases, pattern = 0, False  # open case statements; True while a pattern is being read
-    odd = set()  # pipelines with a ( after a word (a function, arithmetic, a zsh glob) or a $'\\x2d' the text hides
+    # Pipelines with ((, an expanding case pattern before them, a ( after a word (a function, a zsh glob)
+    # or a $'\\x2d' the text hides.
+    odd = set()
     braces, braced = [], set()  # open { } groups: True for one that is a later part of a pipeline
 
     def last():
@@ -657,7 +659,7 @@ def shell_parts(cmd, powershell=False, state=None):
             cur.append(c)
             i += 1
             continue
-        if c == "#" and (not cur or last().isspace()):
+        if c == "#" and (not cur or last().isspace()) and not re.match(r"[^\s;&|(){}!]\(", cmd[max(0, i - 2):i]):  # zsh: *(#q...)
             j = cmd.find("\n", i)
             i = n if j < 0 else j
             continue
@@ -672,6 +674,8 @@ def shell_parts(cmd, powershell=False, state=None):
             continue
         if c == ")" and in_pattern():  # a case pattern ends: what came before it is not a command
             head = CASE_HEAD.match("".join(cur).strip())
+            if re.search(r"[$`]", "".join(cur)[head.end(1) if head else 0:]):  # and the shell expands it
+                odd.add(len(pipelines))
             cur[:] = [head.group(1)] if head else []
             flush_pipe()
             pattern = False
@@ -703,9 +707,11 @@ def shell_parts(cmd, powershell=False, state=None):
             continue
         if c == "(":  # a subshell keeps its pipeline; after a word it starts a new command
             if "".join(cur).strip():
-                if "".join(cur).split()[-1] not in GROUP_WORDS:
+                if set("".join(cur).split()) - GROUP_WORDS:
                     odd.add(len(pipelines))
                 flush_pipe()
+            if re.compile(r"(?:\\\n)*\(").match(cmd, i + 1):  # ((...)) calculates, and can assign
+                odd.add(len(pipelines))
             opened += 1
             group += (opened,)
             i += 1
@@ -2325,7 +2331,6 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             scan.floor("ask", OUTBOUND)
     else:
         cmd, docs = split_heredocs(cmd)
-        bodies_steady = steady_docs(docs, depth)
         moves = re.search(r"\b(cd|chdir|pushd|popd)\b", cmd) or TARGET_SET.search(cmd)
         everything = list(all_pipes(cmd)) if docs else []
         # A body runs where the command that reads it stands: the one with its << on it, after
@@ -2378,8 +2383,12 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                          for parsed in pipes for _, _, toks, assigns, _ in parsed):
         scan.floor("ask", "approval-source change: GIT_CONFIG_* variables can point origin, and so every owner "
                           "approval, somewhere else")
-    scan.steady = outer_steady and (powershell or bodies_steady and not state["open"])
+    scan.steady = outer_steady and (powershell or not state["open"])
     calm = [powershell or i not in state["odd"] and all(steady(*part, depth) for part in parsed) for i, parsed in enumerate(pipes)]
+    if not powershell and docs and pipes:  # the nth body is expanded by the pipeline with the nth <<
+        opens = [i for i, parsed in enumerate(pipes) for part in parsed for _ in re.findall(re.escape(OP) + r"<<(?!<)", part[0])]
+        for k, doc in enumerate(docs):
+            calm[opens[k] if len(opens) == len(docs) else 0] &= steady_docs([doc], depth)
     rounds = {} if powershell else loop_rounds(pipes)
     for i, (parsed, after, row) in enumerate(zip(pipes, state["and"], rows)):
         kinds = []
@@ -2591,7 +2600,9 @@ def raw_words(text, nested=()):
     a $, ` or { left in a word is one the shell expands, and `splits` marks a word that an unquoted expansion can turn
     into several. The bodies of substitutions, judged on their own, are cut out first."""
     for body in nested:
-        text = text.replace("$(" + body + ")", "$()", 1).replace("`" + body + "`", "$()", 1)
+        if not body.startswith("("):  # $((...)) stays for plain_text()
+            text = text.replace("$(" + body + ")", "$()", 1).replace("`" + body + "`", "$()", 1)
+    text = re.sub(r"\$(?=\s|$)", "q", text)  # with nothing after it, a $ is only a letter
     words, word, splits = [], None, False
     for piece in PIECE.findall(text) + [" "]:
         if piece.isspace():
@@ -2623,7 +2634,7 @@ def plain_text(text, words):
     calculate, `name[...]=`, `name+=`, `{name}<file`, or an option spelled with backslashes that tokens_of() takes for a
     Windows path."""
     live = " ".join(w for w, _ in words)
-    if live.count("${") != len(PLAIN_EXPANSION.findall(live)) or re.search(r"\$[^\s\w]{0,2}[\w@*?]*\[", live):
+    if "$((" in live or live.count("${") != len(PLAIN_EXPANSION.findall(live)) or re.search(r"\$[^\s\w]{0,2}[\w@*?]*\[", live):
         return False
     bare = "".join('""' if x[0] in "'\"" else x for x in PIECE.findall(text))
     subscript = re.search(r"""[\w"]\[""", bare)
@@ -2662,7 +2673,7 @@ def steady(text, nested, toks, assigns, redirs, depth):
     if not toks:
         return all(SAFE_ENV.match(a) or a.partition("=")[0] in STEADY_NAMES for a in assigns)
     cmd, args = toks[0], toks[1:]
-    at = next((k for k, (w, _) in enumerate(words) if cmd_name(w.lstrip("({")) == cmd), None)
+    at = next((k for k, (w, _) in enumerate(words) if cmd_name(w.lstrip("({")) == cmd and not re.match(r"\w+=", w)), None)
     if at is None:
         return False
     words = words[at + 1:]
@@ -2676,7 +2687,7 @@ def steady(text, nested, toks, assigns, redirs, depth):
     if cmd in OPTION_RISK:
         plain = [w for w, _ in words]
         ends = plain.index("--") if "--" in plain else len(words)
-        if any(may_be_option(*w) and not (cmd == "git" and k and plain[k - 1] == "-C" and not w[1])
+        if any(may_be_option(*w) and not (cmd == "git" and k == 1 and plain[0] == "-C" and not w[1])
                for k, w in enumerate(words[:ends])):
             return False
     if cmd in ("bash", "sh", "zsh", "dash", "ksh", "eval", "pwsh", "powershell", "cmd"):
@@ -2700,11 +2711,12 @@ def steady(text, nested, toks, assigns, redirs, depth):
     if cmd == "export":
         return all(SAFE_ENV.match(a) for a in args) and not any(splits for _, splits in words)
     if cmd == "printf":  # -v sets a variable; %d and * evaluate their argument as arithmetic in some shells
-        return bool(args) and not args[0].startswith("-") and not may_be_option(*words[0]) and bool(PLAIN_FORMAT.match(args[0]))
+        return bool(args) and args[0][:1] not in ("-", "$", "`") and not may_be_option(*words[0]) and \
+            not any(w.startswith("{") for w, _ in words) and bool(PLAIN_FORMAT.match(args[0]))
     if cmd in ("test", "[", "[["):
         return steady_test(cmd, args, words)
     if cmd in ("uniq", "wait"):  # uniq's second operand is a file it writes; wait -p NAME sets a variable
-        return all(re.match(r"-[^p]*$", a) for a in args)
+        return all(re.match(r"-[^p]*$", a) for a in args) and not any(splits for _, splits in words)
     if cmd in ("sort", "gsort"):
         return not any(re.match(r"-[^-]*[oT]|--(o|c|t)", a) for a in args)
     if cmd == "git":  # quiet() has judged its options: -c color.ui= is fine
@@ -2716,8 +2728,8 @@ def steady(text, nested, toks, assigns, redirs, depth):
 @functools.lru_cache(maxsize=4096)
 def steady_line(cmd, depth):
     """Every command of a whole text is steady()."""
-    if depth > MAX_DEPTH:
-        return False
+    if depth > MAX_DEPTH or re.search(r"(?<![\w-])case\s", cmd) and not re.search(r"(?<![\w-])esac(?![\w-])", cmd):
+        return False  # the ) of a case pattern was taken for the end of a $(...)
     state, (cmd, docs) = {}, split_heredocs(cmd)
     pipes = shell_parts(cmd, False, state)
     return not state["open"] and not state["odd"] and steady_docs(docs, depth) and all(
@@ -2749,7 +2761,7 @@ def loop_rounds(pipes):
                     start = i
                     rounds[i] = len(pipes)
                 level += 1
-            elif toks and toks[0] == "done" and level:
+            elif re.match(r"done(?!\S)", text.strip()) and level:  # a quoted "done" is a command
                 level -= 1
                 if not level:
                     rounds[start] = i

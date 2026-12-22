@@ -235,8 +235,9 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **What the shell already carries when the call starts:** an alias, function, `PATH` or `LESSOPEN` from the
   user's profile, a program given by its path (`/tmp/x/cat`), and a reader that writes through an option
   the guard doesn't list (`yq -s`, `file -C`, `bat cache --build`). Also a file whose name is an option,
-  picked up by a glob (`rg *`), and git configuration in another folder (`git -C <dir>`). In PowerShell the
-  rest of the command is not checked at all (`Set-Alias gc Remove-Item; gc <policy>`). Control: the
+  picked up by a glob (`rg *`), and git configuration in another folder (`git -C <dir>`). In PowerShell, and
+  in text handed to `pwsh`, `powershell` or `cmd /c`, the rest of the command is not checked at all
+  (`Set-Alias gc Remove-Item; gc <policy>`). Control: the
   sandbox's write rules.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.

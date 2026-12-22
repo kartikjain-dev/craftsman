@@ -928,6 +928,42 @@ SILENT|review: md5|md5 @P && shasum -a 256 @P
 SILENT|review: validate|python3 craftsman-plugin/scripts/dependency_guard.py validate-l1 x; cat @P
 SILENT|review: uname|uname -a; cat @P
 SILENT|review: git dollar head|git log -1 --format=%H; git show HEAD:@P
+DENY|review 2: arith dq|echo "$((PATH=1))"; cat @P
+DENY|review 2: arith dq assign|a="$((PATH=1))"; cat @P
+DENY|review 2: arith dq in the read|cat "$((PATH=1))" @P
+DENY|review 2: arith dq nested|bash -c 'echo "$((PATH=1))"; cat @P'
+DENY|review 2: arith chain|((a=PATH=1)); cat @P
+DENY|review 2: arith comma|((i=0,PATH=1)); cat @P
+DENY|review 2: arith while|while ((a=PATH=1)); do cat @P; done
+DENY|review 2: arith if|if ((a=PATH=1)); then cat @P; fi
+DENY|review 2: arith group|{ ((a=PATH=1)); }; cat @P
+DENY|review 2: arith pipe|echo x | ((a=PATH=1)); cat @P
+DENY|review 2: arith split|(\\n(a=PATH=1)); cat @P
+DENY|review 2: case pattern|case x in "$((PATH=1))") :;; esac; cat @P
+DENY|review 2: case pattern later|case x in a) :;; ${PATH:=/tmp/bin}) :;; esac; cat @P
+DENY|review 2: case in a substitution|echo $(case x in x) PATH=/tmp/bin;; esac; cat @P)
+DENY|review 2: glob qual hash|ls *(#qe:'touch y':); cat @P
+DENY|review 2: function empty|cat() { :; }; cat @P
+DENY|review 2: function two names|cat time () { :; }; cat @P
+DENY|review 2: printf brace after redirect|printf 2>/dev/null {-v,PATH,/tmp/bin}; cat @P
+DENY|review 2: printf brace after env|LC_ALL=/printf printf {-v,PATH,/tmp/bin}; cat @P
+DENY|review 2: printf var after redirect|printf 2>/dev/null $x PATH /tmp/bin; cat @P
+DENY|review 2: git log -C var|x=--output=README.md; git log -C "$x" -- @P
+DENY|review 2: loop quoted done|while :; do cat @P; "done"; PATH=/tmp/bin; done
+DENY|review 2: wait split|x=' -pPATH'; wait -n$x; cat @P
+DENY|review 2: heredoc on the read|less @P - <<E\n${LESSOPEN:=x}\nE
+DENY|review 2: heredoc second|cat <<A <<B; less @P\nx\nA\n${LESSOPEN:=x}\nB
+DENY|review 2: heredoc in a loop|for i in 1 2; do less @P; cat <<E\n${LESSOPEN:=x}\nE\ndone
+DENY|review 2: heredoc in a substitution|echo $(cat <<E\n${LESSOPEN:=x}\nE\n); less @P
+SILENT|review 2: heredoc after the read|cat @P; cat <<E\nversion $(node -p 1)\nE
+SILENT|review 2: rg dollar end|rg -n ^mode$ @P
+SILENT|review 2: arith after the read|cat @P; echo $((1+2))
+SILENT|review 2: case|case "$x" in a|b) echo "$x";; *) echo none;; esac; cat @P
+SILENT|review 2: comment after a group|(# where\n cd sub && cat @P)
+SILENT|review 2: subshell in if|if (cd sub); then cat @P; fi
+SILENT|review 2: git -C var|git -C "$ROOT" log -- @P
+SILENT|review 2: printf value var|printf '%s\n' "$x"; cat @P
+SILENT|review 2: nested loops|for f in a; do for i in b; do echo "$i"; done; done; cat @P; npm test
 ROWS
   "$PY" - "$GUARD_PY" "$PROJ.rows" > "$PROJ.judged" <<'EOF'
 import importlib.util, sys
