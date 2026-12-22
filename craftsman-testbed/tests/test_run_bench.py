@@ -258,7 +258,7 @@ class Interrupted(unittest.TestCase):
                     time.sleep(0.5)
                     self.assertIsNone(runner.poll(), "nohup must keep the run going")
                 runner.send_signal(sig)
-                self.assertNotEqual(runner.wait(timeout=30), 0)
+                self.assertEqual(runner.wait(timeout=30), 128 + sig)  # its own handler ran
                 time.sleep(1.2)  # longer than the agent waits before its late line
                 left = [p for p in pids if self.alive(p)]
                 saved = "".join(p.read_text(errors="replace") for p in (tmp / "out").rglob("transcript.jsonl"))
