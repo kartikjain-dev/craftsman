@@ -4,7 +4,7 @@ title: Use cases
 
 # Use cases
 
-Five worked scenarios showing when each part of craftsman earns its keep. Component details are
+Six worked scenarios showing when each part of craftsman earns its keep. Component details are
 in the [plugin reference](https://github.com/kartikjain-dev/craftsman/blob/main/craftsman-plugin/README.md).
 
 ## 1. "Every fix comes back with a bonus refactor"
@@ -105,3 +105,20 @@ Findings
 It is read-only: fixes go to `debugger` or `coder`. For a client with dozens of busy flags, its
 `busy_flags.py` helper lists where each flag is set and reset, and whether anything guards it.
 
+
+## 6. "It learned that yesterday, and forgot"
+
+**Symptom:** on Windows, `python3 script.py` prints nothing and does no work, because `python3` is
+the Microsoft Store placeholder. The agent tries three other ways before it finds that `python`
+works. The next day, in another project, it starts again from the first failure.
+
+**With craftsman:** the `environment-memory` skill keeps one plain text file for all your projects,
+`~/.claude/craftsman-memory/environment-quirks.md`. Once the cause is known, it adds a line:
+
+```
+python3 exits silently on Windows → it is the Store placeholder, use python (discovered: 2026-03-02, context: running a script)
+```
+
+Before a failed command is tried a second time, in any project, the agent reads that file and goes
+straight to the fix. It asks before creating the file the first time. A bug in one project does not
+belong there; that goes in the project's `KNOWN_ISSUES.md`.

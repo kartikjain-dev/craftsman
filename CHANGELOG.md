@@ -9,7 +9,19 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Changed
+- `spec-verification` checks what the evidence says, not only its form. `reconcile-check` recomputes
+  the hash of the diff the reviewer read (`--diff`), refuses paths that are not in that diff or, for a
+  matched or partial requirement, outside the approved scope, and refuses test results from another
+  commit or a failed test behind `matched`. High risk needs a test design sealed before the build
+  (`--tests`, `--test-root`) by someone other than the builder and the blind reviewer. The
+  reconciliation names the builder. Digests are now 64 hex characters without `sha256:`, and
+  `sealed-text` prints the text a seal covers. Files written for the earlier draft are refused.
+
 ### Added
+- [Compatibility and releases](docs/compatibility.md): the tools and systems tested, what is unknown,
+  what a release must pass and how to go back. `craftsman-testbed/smoke_install.py` installs a checkout
+  into the real Claude Code and Codex CLIs in a throwaway home, without a login or a model call.
 - `benchmark/compare_models.py`: offline comparison of two benchmark arms that differ in one variable
   (model, effort or brief). It labels each run's models parent-only, mixed, overridden or unknown, and
   counts nothing with a failed gate, missing attribution or an unmatched control. Tested on synthetic

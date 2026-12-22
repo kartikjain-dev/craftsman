@@ -69,6 +69,8 @@ Bash, use `cmd.exe //c '...'` (double slash — a single `/c` gets mangled by MS
 
 ## Versioning and changelog
 
+[What a release must pass](docs/compatibility.md#what-a-release-must-pass) lists the checks.
+
 - Bump `version` in `craftsman-plugin/.claude-plugin/plugin.json` **and** the matching entry in
   `.claude-plugin/marketplace.json` — CI fails if they drift.
 - Add a [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) entry to `CHANGELOG.md` under the
