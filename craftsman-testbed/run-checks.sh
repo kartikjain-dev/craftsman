@@ -384,6 +384,22 @@ else
   fail "spec verification: no working Python"
 fi
 
+# ---------------------------------------------------------------------------
+# benchmark/compare_models.py, on synthetic records only (no model)
+# Proves: failed gates, unknown or overridden models, unmatched controls and
+# missing runs are never counted as an improvement
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if compare_out=$("$pybin" -B "$TESTBED/tests/test_compare_models.py" 2>&1); then
+    ok "benchmark comparison: model evidence and matching tests ($(printf '%s\n' "$compare_out" | grep -E '^Ran '))"
+  else
+    printf '%s\n' "$compare_out" | tail -40
+    fail "benchmark comparison: model evidence and matching tests"
+  fi
+else
+  fail "benchmark comparison: no working Python"
+fi
+
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed in ${SECONDS}s."
 [[ $FAIL -eq 0 ]]

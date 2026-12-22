@@ -5,8 +5,9 @@ with no plugin (`baseline`) against the same CLI and model with `--plugin-dir ./
 (`craftsman`) on small, deterministic fixtures. It produces no results by itself, and none are
 published in `docs/results.md` until a reviewed pilot exists.
 
-CI does not run this. `run-checks.sh` and `validate.yml` never call it, and a real run needs a
-logged-in `claude` CLI and costs money.
+CI does not run the benchmark. `run-checks.sh` and `validate.yml` never call the runner, and a real run
+needs a logged-in `claude` CLI and costs money. `run-checks.sh` only tests `compare_models.py`, on
+synthetic records.
 
 ## Tasks
 
@@ -92,6 +93,22 @@ counts, visible test exit codes before and after, and the failed checks.
 - `cost` is the CLI's `total_cost_usd`. That is an API-price estimate; on a subscription plan the
   actual charge differs.
 - `effort` is `cli-default` when `--effort` is not passed.
+
+### Comparing models, effort or briefs
+
+`compare_models.py` compares two arms in which one variable changed, for example a newer model with the
+same brief, or a shorter brief on the same model. It is offline and descriptive:
+
+```bash
+python3 compare_models.py results/runs.jsonl --control A --candidate B --vary model   # or effort, brief
+```
+
+Per task it prints `LOWER`, `NOT LOWER` or `NOT COUNTED` for tokens per accepted run. Failed control runs
+stay in the control's total. A task is `NOT COUNTED`, with every reason listed, when a candidate run fails
+a gate, a run is missing, another setting differs or was not recorded, or the models that ran are
+`unknown` or `overridden`. Runs are labelled `parent-only` or `mixed` otherwise. The runner does not
+record per-agent models, brief variants, cache state or the tool set yet, so its records are not counted
+until it does; aggregate `modelUsage` can't show which specialist used which model.
 
 ## Cost and limits
 

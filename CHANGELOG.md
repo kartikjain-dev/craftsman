@@ -10,6 +10,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
+- `benchmark/compare_models.py`: offline comparison of two benchmark arms that differ in one variable
+  (model, effort or brief). It labels each run's models parent-only, mixed, overridden or unknown, and
+  counts nothing with a failed gate, missing attribution or an unmatched control. Tested on synthetic
+  records; no model was run and no result is claimed.
 - Opt-in `spec-verification` skill and `scripts/spec_verify.py` (standard library, offline):
   bidirectional specification verification as an experiment, not a proven improvement. A frozen
   intent manifest (requirement ids, acceptance criteria, constraints, non-goals, approved scope,
