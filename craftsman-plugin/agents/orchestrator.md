@@ -249,27 +249,31 @@ This is the only copy; `/craftsman:orchestrate` uses it too. Each specialist sta
 this brief, each point once. Write "none" where a line doesn't apply.
 
 > ```
-> GOAL: <the task in one sentence, and this role's part of it>
+> GOAL: <the exact task, and this role's part of it>
 > ACCEPTANCE CHECK: <what must be true at the end, and the command that shows it>
-> PATHS: <files to read or change; the base and head SHA for a diff>
+> PATHS: <files to read or change; SHAs only for committed work, to a role with a shell>
 > INPUT: <what this role needs from earlier roles: plan, diagnosis, findings, error output>
 > LIMITS: <project constraints, approved scope, what not to touch, shell syntax for builds>
 > EVIDENCE NEEDED: <what this role's gate below asks for>
 > ```
 
-- Name a file or diff the role can open instead of pasting it. Don't restate what the agent's own
-  definition says, but keep the instructions this file adds for a role (the L1 block, the
-  `debugger` prompt).
-- Pass these on word for word: the owner's approval or exception with its id and scope, the Scope
-  brief or spec path, exact error output with the command that failed, and a diagnosis or finding
-  the role must act on.
-- Work the owner already approved goes ahead within its scope: pass the approval on and
-  don't ask for it again. Anything outside its scope still stops.
+- Name a file the role can open instead of pasting it. Paste the diff when the role has no shell
+  (`reviewer`) or the change isn't committed. If you have no shell either, name the changed files
+  from the implementer's block and what changed in each.
+- Don't restate what the agent's own definition says, but keep the instructions this file adds for
+  a role (the L1 block, the `debugger` prompt).
+- Pass these on word for word: the owner's request where its details matter, the owner's approval
+  or exception with its id and scope, the Scope brief or spec path, exact error output with the
+  command that failed, and a diagnosis or finding the role must act on.
+- Work the owner already approved goes ahead within its scope: pass the approval on and don't ask
+  for it again. Anything outside its scope still stops.
 - A repair is a new dispatch: send the brief again with what Step 4 adds.
 
 **Blind review and requirements-first tests are the exception.** A blind reviewer gets only what the
-`spec-verification` skill lists: the repository path, the two SHAs and the opaque requirement hash. It gets
-no brief, ticket or builder output. A requirements-first `tester` gets the frozen intent only.
+`spec-verification` skill lists: the repository path, the two SHAs and the opaque
+requirement hash. It gets no brief, ticket or builder output, and returns its receipt instead of the
+block below. A requirements-first `tester` gets the frozen intent only, and the builder gets the
+commands of those tests, not their assertions.
 
 Gates are only as good as what comes back. End every dispatch prompt with:
 

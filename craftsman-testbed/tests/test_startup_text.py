@@ -178,26 +178,48 @@ class SharedHandoff(unittest.TestCase):
         fields = [next((f for f in self.BRIEF + self.BLOCK if line.startswith(f)), None) for line in lines]
         self.assertEqual([f for f in fields if f], self.BRIEF + self.BLOCK)
 
+    def test_the_brief_asks_for_the_exact_task_and_a_diff_the_role_can_read(self):
+        text = " ".join(self.contract().replace("\n>", "\n").split())
+        for line in ("GOAL: <the exact task, and this role's part of it>",
+                     "PATHS: <files to read or change; SHAs only for committed work, to a role with a shell>",
+                     "LIMITS: <project constraints, approved scope, what not to touch, shell syntax for builds>",
+                     "Paste the diff when the role has no shell (`reviewer`) or the change isn't committed. "
+                     "If you have no shell either, name the changed files from the implementer's block"):
+            self.assertIn(line, text)
+
     def test_the_command_uses_the_shared_copy(self):
         step = flat("commands/orchestrate.md").split("5. **Dispatch each specialist**", 1)[1].split("6. **Gate", 1)[0]
-        for text in ("**Handoff contract**", "${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md", "blind"):
-            self.assertIn(text, step)
+        for rule in ("with the brief and the return block from the **Handoff contract** section",
+                     "${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md",
+                     "read it before the first dispatch and don't write it from memory",
+                     "a blind reviewer gets no brief."):
+            self.assertIn(rule, step)
 
-    def test_what_must_not_be_shortened(self):
+    def test_what_must_not_be_weakened(self):
         text = " ".join(self.contract().split())
-        for rule in ("word for word", "owner's approval or exception", "exact error output", "Scope brief",
-                     "don't ask for it again", "outside its scope still stops", "gate failure"):
+        for rule in ("Pass these on word for word: the owner's request where its details matter, the owner's approval or "
+                     "exception with its id and scope, the Scope brief or spec path, exact error output with the command "
+                     "that failed, and a diagnosis or finding the role must act on.",
+                     "keep the instructions this file adds for a role (the L1 block, the `debugger` prompt)",
+                     "pass the approval on and don't ask for it again. Anything outside its scope still stops.",
+                     "A repair is a new dispatch: send the brief again with what Step 4 adds.",
+                     "End every dispatch prompt with:",
+                     "reconstructed-from-memory block is a **gate failure**, not a pass"):
             self.assertIn(rule, text)
+        self.assertIn("(max 2 per gate — and they must differ)", flat("agents/orchestrator.md"))
         self.assertIn("Maximum 2 repairs per gate", flat("agents/orchestrator.md"))
         self.assertIn("Repair at most twice per gate", flat("commands/orchestrate.md"))
 
-    def test_a_blind_reviewer_gets_no_brief(self):
+    def test_blind_roles_get_nothing_else(self):
         text = " ".join(self.contract().split())
-        blind = text.split("**Blind review", 1)[1].split("**", 2)[1]
-        for only in ("repository path", "two SHAs", "requirement hash"):
-            self.assertIn(only, blind)
-            self.assertIn(only, flat("skills/spec-verification/SKILL.md"))
-        self.assertIn("no brief, ticket or builder output", blind)
+        for rule in ("A blind reviewer gets only what the `spec-verification` skill lists: the repository path, the two "
+                     "SHAs and the opaque requirement hash. It gets no brief, ticket or builder output, and returns its "
+                     "receipt instead of the block below.",
+                     "A requirements-first `tester` gets the frozen intent only, and the builder gets the commands of "
+                     "those tests, not their assertions."):
+            self.assertIn(rule, text)
+        self.assertIn("with only the repository path, the two SHAs and the opaque requirement hash",
+                      flat("skills/spec-verification/SKILL.md"))
 
 
 if __name__ == "__main__":

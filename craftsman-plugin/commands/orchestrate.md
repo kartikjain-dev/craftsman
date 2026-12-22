@@ -57,7 +57,8 @@ with the deviations noted above. The operational spine:
    files**. Never run two of `coder` / `ui-designer` / `refactor-agent` / `tester` concurrently.
 
 5. **Dispatch each specialist** with the brief and the return block from the **Handoff contract**
-   section of `${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md`. That is the only copy: read it before
+   section of this plugin's `agents/orchestrator.md`
+   (`${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md`). That is the only copy: read it before
    the first dispatch and don't write it from memory. Each specialist starts cold, so the brief
    must be complete; a blind reviewer gets no brief.
 
