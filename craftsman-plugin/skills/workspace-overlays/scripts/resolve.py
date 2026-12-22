@@ -252,7 +252,7 @@ def resolve(start):
 
 def clip(value, limit=160):
     """One short line: overlay files are project text, and the index goes into every session."""
-    text = " ".join(str(value).split())
+    text = "".join(c if c.isprintable() else " " for c in " ".join(str(value).split()))
     return text if len(text) <= limit else text[:limit] + "…"
 
 
@@ -266,7 +266,7 @@ def render_index(result):
     for n, layer in enumerate(layers, 1):
         label = clip(layer.get("label") or layer["kind"])
         target = layer.get("md") or f"{layer['dir']} (settings only)"
-        title = f" — {layer['title']}" if layer.get("title") else ""
+        title = f" — {clip(layer['title'])}" if layer.get("title") else ""
         lines.append(f"{n}. {label}: {target}{title}")
     overridden = {k: v for k, v in result["sources"].items() if v != "framework defaults"}
     if overridden:
@@ -276,8 +276,10 @@ def render_index(result):
         if len(known) < len(overridden):
             parts.append(f"{len(overridden) - len(known)} more that Craftsman doesn't define (see the files)")
         lines.append("Overridden settings: " + "; ".join(parts))
-    for problem in result["conflicts"] + result["errors"]:
-        lines.append(f"Ignored: {clip(problem, 300)}")
+    problems = result["conflicts"] + result["errors"]
+    lines += [f"Ignored: {clip(problem, 300)}" for problem in problems[:5]]
+    if len(problems) > 5:
+        lines.append(f"Ignored: {len(problems) - 5} more (see the files)")
     return "\n".join(lines)
 
 

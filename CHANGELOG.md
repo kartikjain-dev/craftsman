@@ -18,7 +18,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   package that is not installed), installs that run lifecycle scripts, downloads piped to a shell, and
   edits that loosen the integration policy. So are fetching from a package registry in Bash, an agent
   approving its own decision record, and rewriting remote-tracking git refs. An approval in
-  `docs/decisions/` covers which package may be added; it doesn't lift these refusals.
+  `docs/decisions/` doesn't lift these refusals, except install scripts when the record says
+  `lifecycle_scripts: approved`.
 - **The guard blocks when it can't run.** This needs Claude Code 2.1.295 or later. Without Python it refuses
   installs, package runners and edits to manifests, the policy and decision records. On Windows without Git
   for Windows, every Bash, PowerShell, Edit and Write call is blocked.
@@ -237,10 +238,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   a repository that contained one ran its code at session start, without a permission prompt. Versions up to
   and including 0.14.0 are affected. The session-start hook also no longer starts a program that the
   repository's git configuration names for signatures or for fetching missing commits.
-- The hooks read their input as UTF-8 on every system, so a non-ASCII file name no longer makes them skip.
+  Older git versions ignore the setting that stops the fetch. One case is left: if the dependency guard
+  has already failed and `PYTHONPATH` has an empty or relative entry, its last check can still load a file
+  from the project.
+- The hooks other than the dependency guard read their input as UTF-8 on every system, so a non-ASCII file
+  name no longer makes them skip.
 - The Chrome DevTools MCP server is pinned to 1.17.0. It used to install the latest version at every start.
-- The overlay index at session start shows only settings Craftsman defines, as short single lines. It used
-  to repeat any text a repository's `overlay.json` contained.
+- The overlay index at session start no longer repeats settings Craftsman doesn't define. Titles, labels,
+  values and rejected settings are shortened to one line each, and at most five problems are listed.
 - `craftsman-export` removes only entries directly inside its two export folders. A changed manifest line
   with `..` could make it delete another folder.
 - The notes for the close-out reminder are kept in a temporary folder only the current user can open.
