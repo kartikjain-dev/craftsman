@@ -56,20 +56,13 @@ with the deviations noted above. The operational spine:
    single message, and is allowed only when the agents are independent **and at most one writes
    files**. Never run two of `coder` / `ui-designer` / `refactor-agent` / `tester` concurrently.
 
-5. **Dispatch each specialist** with a self-contained prompt — each starts cold, so include the
-   exact task, relevant file paths, prior agents' output, the project's constraints, and the
-   correct shell syntax for build commands. End every dispatch prompt with the handoff contract:
+5. **Dispatch each specialist** with the brief and the return block from the **Handoff contract**
+   section of this plugin's `agents/orchestrator.md`
+   (`${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md`). That is the only copy: read it before
+   the first dispatch and don't write it from memory. Each specialist starts cold, so the brief
+   must be complete; a blind reviewer gets no brief.
 
-   > Close your response with exactly this block:
-   > ```
-   > STATUS: PASS | FAIL | BLOCKED
-   > FILES CHANGED: <repo-relative paths, or "none">
-   > VERIFIED BY: <exact command run, or "not run — read-only">
-   > EVIDENCE: <verbatim result line, e.g. "BUILD SUCCESSFUL in 42s" / "47 tests, 0 failures">
-   > CAVEATS: <what you did not do, assumed, or could not verify>
-   > ```
-
-6. **Gate against that block, not the agent's prose.** A missing, vague, or
+6. **Gate against the return block, not the agent's prose.** A missing, vague, or
    reconstructed-from-memory block is a gate failure — an agent that cannot show what it ran did
    not verify anything. Never infer a passing build from an agent's confidence. On a `bugfix`, the
    regression test must be shown to fail before the fix and pass after; one that passes both ways

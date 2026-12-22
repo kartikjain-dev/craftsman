@@ -155,6 +155,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `skills/integration-first/security.md` section 7(d): where a review of the dependency guard stops. At
   most two rounds, and a finding that is one more spelling of a class in 7(c) is closed with a pointer
   to it instead of a new parser rule and negative control.
+- `/craftsman:orchestrate` and the `orchestrator` agent share one handoff contract instead of a copy
+  each. It adds a short brief (goal, acceptance check, paths, input, limits, evidence needed) sent once
+  per role. Requests, approvals and exact errors are passed on word for word, and a blind reviewer
+  gets no brief.
 - Prompts tuned for Claude 5-generation models. The reviewer reports every finding with a
   high/medium/low confidence, lists low ones as possible issues and ends with a `BLOCKING:` count.
   The orchestrator's review gate reads the findings and that count rather than the handoff
