@@ -56,6 +56,14 @@ toml_string() {
     printf '"%s"' "$s"
 }
 
+# True when list $1 has the line $2. Matched in bash on purpose: with `printf | grep -q`, grep quits at
+# the match, printf can then be killed, and pipefail turns the match into a miss. A here-string needs a
+# writable temp folder and is a miss without one.
+has_line() {
+    case $'\n'"$1"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; esac
+    return 1
+}
+
 render_agent() {
     local file="$1" fm name description tier model effort sandbox instructions
     fm="$(frontmatter "$file")"
@@ -71,9 +79,8 @@ render_agent() {
         *)        die "$(basename "$file"): no '# tier:' comment on its model line" ;;
     esac
     # Agents granted Edit/Write may change the workspace; everything else is read-only.
-    # No `printf | grep -q` in this script: grep quits at the match, printf can then be killed,
-    # and pipefail turns the match into a miss.
-    if grep -qE '^ *- *(Edit|Write)$' <<< "$fm"; then
+    local can_write=$'\n *- *(Edit|Write)\n'
+    if [[ $'\n'"$fm"$'\n' =~ $can_write ]]; then
         sandbox=workspace-write
     else
         sandbox=read-only
@@ -172,7 +179,7 @@ previous=""
 
 # True when a previous export wrote this path (it is in the manifest).
 ours() {
-    grep -qxF "$1" <<< "$previous"
+    has_line "$previous" "$1"
 }
 
 # True when the path exists and a previous export didn't write it.
@@ -244,7 +251,7 @@ done
 current="$(printf '%s\n' "${targets[@]}")"
 while IFS= read -r path; do
     [ -n "$path" ] || continue
-    grep -qxF "$path" <<< "$current" && continue
+    has_line "$current" "$path" && continue
     case "$path" in
         "${CODEX_DIR}/agents/craftsman_"*.toml|"${SKILLS_DIR}/"?*) ;;
         *) continue ;;

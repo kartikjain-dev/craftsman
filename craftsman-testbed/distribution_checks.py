@@ -254,16 +254,22 @@ def early_match_checks(root, env):
     def install(*args):
         result = subprocess.run([export, "codex", "--codex-home", root / "early/codex", "--skills-dir", skills, *args],
                                 env=env, encoding="utf-8", capture_output=True, timeout=120)
-        return "" if result.returncode == 0 else result.stderr[-300:]
+        return f"exit {result.returncode}: {result.stderr[-300:]}" if result.returncode else ""
 
     problems = []
-    if install():
-        problems.append("the first install failed")
+    failed = install()
+    if failed:
+        problems.append(f"the first install failed: {failed}")
     elif 'sandbox_mode = "workspace-write"' not in agent.read_text():
         problems.append("an agent with Edit was exported read-only")
-    if "was not written by craftsman-export" in install():
+    failed = install()
+    if "was not written by craftsman-export" in failed:
         problems.append("a repeated install took its own file for somebody else's")
-    install("--force")
+    elif failed:
+        problems.append(f"a repeated install failed: {failed}")
+    failed = install("--force")
+    if failed:
+        problems.append(f"a forced install failed: {failed}")
     if not agent.exists() or len(list(skills.iterdir())) != 130:
         problems.append("a repeated install removed a file it still ships")
     assert not problems, problems
