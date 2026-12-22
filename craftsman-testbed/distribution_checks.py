@@ -275,6 +275,21 @@ def early_match_checks(root, env):
     assert not problems, problems
     print("PASS: an early match in a long list still counts")
 
+    # A manifest line may name an exported entry only, never climb out of or into one.
+    victims = [skills.parent / "victim", skills / "mine" / "deep", root / "early/codex/victim.toml"]
+    for victim in victims:
+        victim.mkdir(parents=True)
+    manifest = root / "early/codex/craftsman-export.manifest"
+    bad = (f"{skills}/../victim\n{skills}/mine/deep\n{skills}/.\n{skills}/..\n"
+           f"{root}/early/codex/agents/craftsman_x/../../victim.toml\n")
+    (root / "early/codex/agents/craftsman_x").mkdir()
+    for args in ((), ("--uninstall",)):
+        manifest.write_text(manifest.read_text() + bad)
+        assert not install(*args)
+        assert all(v.is_dir() for v in victims), (args, "a manifest line removed something else")
+    assert [p.name for p in skills.iterdir()] == ["mine"]
+    print("PASS: an export manifest can't remove anything outside the exported files")
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

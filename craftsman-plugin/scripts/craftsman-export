@@ -155,15 +155,23 @@ fi
 
 MANIFEST="${CODEX_DIR}/craftsman-export.manifest"
 
+# True for an entry directly inside one of the two export directories, the only thing ever removed.
+exported_path() {
+    local entry
+    case "$1" in
+        "${CODEX_DIR}/agents/craftsman_"*.toml) entry="${1#"${CODEX_DIR}/agents/"}" ;;
+        "${SKILLS_DIR}/"?*) entry="${1#"${SKILLS_DIR}/"}" ;;
+        *) return 1 ;;
+    esac
+    case "$entry" in */*|.|..) return 1 ;; esac
+}
+
 if [ "$UNINSTALL" = yes ]; then
     [ -f "$MANIFEST" ] || die "nothing to uninstall (no ${MANIFEST})"
     while IFS= read -r path; do
         [ -n "$path" ] || continue
         # Only ever remove inside the two export directories, whatever the manifest says.
-        case "$path" in
-            "${CODEX_DIR}/agents/craftsman_"*.toml|"${SKILLS_DIR}/"?*) ;;
-            *) echo "skipped ${path} (outside the export directories)"; continue ;;
-        esac
+        exported_path "$path" || { echo "skipped ${path} (outside the export directories)"; continue; }
         if [ "$DRY_RUN" = yes ]; then echo "would remove ${path}"; else rm -rf "$path" && echo "removed ${path}"; fi
     done < "$MANIFEST"
     [ "$DRY_RUN" = yes ] || rm -f "$MANIFEST"
@@ -252,10 +260,7 @@ current="$(printf '%s\n' "${targets[@]}")"
 while IFS= read -r path; do
     [ -n "$path" ] || continue
     has_line "$current" "$path" && continue
-    case "$path" in
-        "${CODEX_DIR}/agents/craftsman_"*.toml|"${SKILLS_DIR}/"?*) ;;
-        *) continue ;;
-    esac
+    exported_path "$path" || continue
     [ -e "$path" ] || continue
     if [ "$DRY_RUN" = yes ]; then
         echo "would remove ${path} (no longer shipped)"

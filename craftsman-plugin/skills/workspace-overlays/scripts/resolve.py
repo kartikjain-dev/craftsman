@@ -201,7 +201,7 @@ def merge(defaults, layers):
                                  " (blocking enforcement needs separate owner approval)")
                 continue
             if any(key.startswith(f"{p}.") for p in never_relax) or any(p.startswith(f"{key}.") for p in never_relax):
-                conflicts.append(f"{name}: {key} rejected; it would replace a protected safety setting")
+                conflicts.append(f"{name}: {clip(key, 60)} rejected; it would replace a protected safety setting")
                 continue
             set_path(merged, key, value)
             sources[key] = name
@@ -243,10 +243,17 @@ def resolve(start):
                    for layer in layers],
         "settings": merged,
         "sources": sources,
+        "known_settings": sorted(flatten(defaults.get("settings", {}))),
         "conflicts": conflicts,
         "errors": [f"{layer['dir']}: {e}" for layer in layers for e in layer["errors"]],
         "warnings": [f"{layer['dir']}: {w}" for layer in layers for w in layer["warnings"]],
     }
+
+
+def clip(value, limit=160):
+    """One short line: overlay files are project text, and the index goes into every session."""
+    text = "".join(c if c.isprintable() else " " for c in " ".join(str(value).split()))
+    return text if len(text) <= limit else text[:limit] + "…"
 
 
 def render_index(result):
@@ -257,17 +264,22 @@ def render_index(result):
              "Later entries are more specific and win, but safety and approval rules can only be tightened. "
              "Read a file before doing work it covers; do not apply one repository's overlay to another."]
     for n, layer in enumerate(layers, 1):
-        label = layer.get("label") or layer["kind"]
+        label = clip(layer.get("label") or layer["kind"])
         target = layer.get("md") or f"{layer['dir']} (settings only)"
-        title = f" — {layer['title']}" if layer.get("title") else ""
+        title = f" — {clip(layer['title'])}" if layer.get("title") else ""
         lines.append(f"{n}. {label}: {target}{title}")
     overridden = {k: v for k, v in result["sources"].items() if v != "framework defaults"}
     if overridden:
         flat = flatten(result["settings"])
-        lines.append("Overridden settings: " + "; ".join(
-            f"{k}={json.dumps(flat.get(k))} ({src})" for k, src in sorted(overridden.items())))
-    for problem in result["conflicts"] + result["errors"]:
-        lines.append(f"Ignored: {problem}")
+        known = sorted(k for k in overridden if k in result["known_settings"])
+        parts = [f"{k}={clip(json.dumps(flat.get(k)))} ({clip(overridden[k])})" for k in known]
+        if len(known) < len(overridden):
+            parts.append(f"{len(overridden) - len(known)} more that Craftsman doesn't define (see the files)")
+        lines.append("Overridden settings: " + "; ".join(parts))
+    problems = result["conflicts"] + result["errors"]
+    lines += [f"Ignored: {clip(problem, 300)}" for problem in problems[:5]]
+    if len(problems) > 5:
+        lines.append(f"Ignored: {len(problems) - 5} more (see the files)")
     return "\n".join(lines)
 
 

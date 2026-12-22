@@ -9,18 +9,32 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
-### Changed
-- `spec-verification` checks what the evidence says, not only its form. `reconcile-check` recomputes
-  the hash of the diff the reviewer read (`--diff`), refuses paths that are not in that diff or, for a
-  matched or partial requirement, outside the approved scope, and refuses test results from another
-  commit or a failed test behind `matched`. A failed test in a finding counts too, and every changed
-  file outside the approved scope needs an unexpected finding that cites it. High risk needs a test
-  design sealed before the build (`--tests`, `--test-root`) by someone other than the builder and the blind reviewer. The
-  reconciliation names the builder. Digests are now 64 hex characters without `sha256:`, and
-  `sealed-text` prints the text a seal covers. Files written for the earlier draft are refused.
+## [0.15.0] - 2026-12-23
+
+### Breaking
+- **New capabilities and dependencies wait for you.** Agents record a short reuse check on every change, and
+  stop for your decision before they build a new capability or add a dependency or service.
+- **Some commands are refused in every mode**, `off` included: package runners that fetch code (`npx` of a
+  package that is not installed), installs that run lifecycle scripts, downloads piped to a shell, and
+  edits that loosen the integration policy. So are fetching from a package registry in Bash, an agent
+  approving its own decision record, and rewriting remote-tracking git refs. An approval in
+  `docs/decisions/` doesn't lift these refusals, except install scripts when the record says
+  `lifecycle_scripts: approved`.
+- **The guard blocks when it can't run.** This needs Claude Code 2.1.295 or later. Without Python it refuses
+  installs, package runners and edits to manifests, the policy and decision records. On Windows without Git
+  for Windows, every Bash, PowerShell, Edit and Write call is blocked.
+- **Destructive Bash commands ask first.** `CRAFTSMAN_DESTRUCTIVE_GUARD=off` turns that off.
+- **`state_audit.py record` does nothing now.** Use `complete`.
+- **Upgrade every account on a machine together**, see the upgrade note below.
 
 ### Added
-- [Compatibility and releases](docs/compatibility.md): the tools and systems tested, what is unknown,
+- `pretooluse-destructive-guard` hook: asks before a Bash command that looks destructive, such as `rm -rf`
+  outside build and cache folders, git commands that rewrite history or discard work, SQL `DROP` and
+  `TRUNCATE`, `mkfs` or `terraform destroy`. It never denies. `CRAFTSMAN_DESTRUCTIVE_GUARD=off` turns it
+  off. Its limits are in [safety](https://github.com/kartikjain-dev/craftsman/blob/v0.15.0/docs/safety.md).
+- `/craftsman:launch` and the `open-source-launch` skill: audit an open-source repository's launch
+  readiness, or prepare a website, search, distribution or status report.
+- [Compatibility and releases](https://github.com/kartikjain-dev/craftsman/blob/v0.15.0/docs/compatibility.md): the tools and systems tested, what is unknown,
   what a release must pass and how to go back. `craftsman-testbed/smoke_install.py` installs a checkout
   into the real Claude Code and Codex CLIs in a throwaway home, without a login or a model call.
 - `ui-craft/slop.md`: a checklist of visual defaults nobody chose ("AI slop"), for new screens,
@@ -157,6 +171,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - Docs: configuration layers and discovery, capability inventory, standalone example.
 
 ### Changed
+- `spec-verification` checks what the evidence says, not only its form. `reconcile-check` recomputes
+  the hash of the diff the reviewer read (`--diff`), refuses paths that are not in that diff or, for a
+  matched or partial requirement, outside the approved scope, and refuses test results from another
+  commit or a failed test behind `matched`. A failed test in a finding counts too, and every changed
+  file outside the approved scope needs an unexpected finding that cites it. High risk needs a test
+  design sealed before the build (`--tests`, `--test-root`) by someone other than the builder and the
+  blind reviewer. The reconciliation names the builder. Digests are now 64 hex characters without `sha256:`, and
+  `sealed-text` prints the text a seal covers. Files written for the earlier draft are refused.
 - The dependency guard no longer follows a glob folder when the call sets a variable to `.` or `..`
   (`d=.; cd $d$d`), which it used to read one level too high. In a nested repository that let a package
   runner be judged in the outer project. Five `NESTED-CLIMB` checks with a nested-repo fixture and two
@@ -212,6 +234,23 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- **Security:** the hooks no longer run a `json.py` or other module they find in the project folder. Opening
+  a repository that contained one ran its code at session start, without a permission prompt. Versions up to
+  and including 0.14.0 are affected. The session-start hook also no longer starts a program that the
+  repository's git configuration names for signatures or for fetching missing commits.
+  Older git versions ignore the setting that stops the fetch. One case is left: if the dependency guard
+  has already failed and `PYTHONPATH` has an empty or relative entry, its last check can still load a file
+  from the project.
+- The hooks other than the dependency guard read their input as UTF-8 on every system, so a non-ASCII file
+  name no longer makes them skip.
+- The Chrome DevTools MCP server is pinned to 1.17.0. It used to install the latest version at every start.
+- The overlay index at session start no longer repeats settings Craftsman doesn't define. Titles, labels,
+  values and rejected settings are shortened to one line each, and at most five problems are listed.
+- `craftsman-export` removes only entries directly inside its two export folders. A changed manifest line
+  with `..` could make it delete another folder.
+- The notes for the close-out reminder are kept in a temporary folder only the current user can open.
+- The release workflow accepts only a plain version number, and the check workflow has read-only access and
+  fixed package versions.
 - A read of the integration policy is refused when the guard can't tell that the rest of the command leaves
   it alone (US-286), for example after a variable, function or alias set before it (`LESSOPEN=…; less …`, `alias cat=…`,
   `BASH_CMDS[cat]=…`), a setter in a loop, `eval`, nested shell or `${x:=…}`, or with an option or program
@@ -264,9 +303,6 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
     sets `core.pager=cat`, a `color.*` value or `core.quotepath` is still a read; `--attr-source` and
     `--super-prefix` no longer hide a `-c` after them.
   - The same holds inside a read loop and next to a `find`.
-  - Not covered: a statement earlier on the line that changes what a later reader runs (`export
-    LESSOPEN=...; less ...`, a function or alias named like a reader, `BASH_CMDS[cat]=...`). Main
-    has the same gap; it is tracked separately.
   - So `ls .craftsman/* | awk '{system("rm " $0)}'` and `for f in .craftsman/*; do rg --pre rm . "$f"; done`
     are denied. Fails safe: an unlisted option on these tools, next to a policy path, is denied too.
 - `dependency_guard.py validate-decision --strict FILE`, the order the skill documents, read a file

@@ -10,7 +10,7 @@ input="$(cat)"
 extract_command() {
   for pybin in python3 python; do
     if command -v "$pybin" >/dev/null 2>&1; then
-      out=$(printf '%s' "$input" | "$pybin" -c "import json,sys; d=json.load(sys.stdin); print(d.get('tool_input',d).get('command',''))" 2>/dev/null) && [ -n "$out" ] && { printf '%s' "$out"; return; }
+      out=$(printf '%s' "$input" | "$pybin" -I -X utf8 -c "import json,sys; d=json.load(sys.stdin); print(d.get('tool_input',d).get('command',''))" 2>/dev/null) && [ -n "$out" ] && { printf '%s' "$out"; return; }
     fi
   done
   printf '%s' "$input" | grep -o '"command"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/^"command"[[:space:]]*:[[:space:]]*"//; s/"$//'
