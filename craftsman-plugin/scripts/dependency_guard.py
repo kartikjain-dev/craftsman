@@ -3655,9 +3655,12 @@ def tree_at(root, sha, rel):
 def _names_object(root, ref):
     """Whether `ref` names an object, even one that isn't in this clone. rev-parse
     doesn't open the object, so nothing is fetched. It also accepts any full id, so
-    a bare id says nothing about this repository."""
+    a bare id counts only in a partial clone, where its commit may just be missing."""
     try:
-        return not OBJECT_ID.match(ref) and git(root, "rev-parse", "--verify", "--quiet", ref).returncode == 0
+        if OBJECT_ID.match(ref.lower()):
+            return git(root, "config", "--get-regexp",
+                       r"^(extensions\.partialclone|remote\..*\.promisor)$").returncode == 0
+        return git(root, "rev-parse", "--verify", "--quiet", ref).returncode == 0
     except Exception:
         return False
 
@@ -3665,7 +3668,10 @@ def _names_object(root, ref):
 def _rev(root, ref):
     try:
         got = _Batch.ask(root, ref + "^{commit}")
-        return got[0] if got and got[1] == "commit" and OBJECT_ID.match(got[0]) else None
+        if not got or got[1] != "commit" or not OBJECT_ID.match(got[0]):
+            return None
+        # Git reads an id of the other format's length as a branch name, which anyone can create.
+        return None if OBJECT_ID.match(ref.lower()) and len(ref) != len(got[0]) else got[0]
     except Exception:
         return None
 
@@ -3844,7 +3850,7 @@ def policy_list(text, key):
 
 def how_to_fetch(ref):
     return ("If this is a partial clone, the guard does not download what is missing; the owner can, if they trust "
-            "this clone, with: git grep -c \"\" %s -- :/.craftsman :/docs/decisions . Otherwise try again, since git may "
+            "this clone, with `git grep -c \"\" %s -- :/.craftsman :/docs/decisions`. Otherwise try again, since git may "
             "have been too slow to answer" % ref)
 
 

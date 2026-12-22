@@ -192,7 +192,7 @@ class ProjectCode(unittest.TestCase):
                 decision, reason = self.guard(clone, env)
                 self.assertEqual(decision, "deny", reason)
                 self.assertIn("policy can't be read", reason)
-                self.assertIn('git grep -c "" refs/remotes/origin/HEAD -- :/.craftsman :/docs/decisions ', reason)
+                self.assertIn('`git grep -c "" refs/remotes/origin/HEAD -- :/.craftsman :/docs/decisions`', reason)
                 download()
                 decision, reason = self.guard(clone, env)
                 self.assertEqual(decision, "deny", reason)
@@ -225,11 +225,18 @@ class ProjectCode(unittest.TestCase):
         decision, reason = self.guard(repo, env)
         self.assertEqual(decision, "deny", reason)
         self.assertIn("refs/remotes/origin/main", reason)
-        # The owner's base_ref can be a commit of another repository. It names no base here.
+        # The owner's base_ref can be a commit of another repository. It names no base here,
+        # unless this is a partial clone, which may only lack it.
         user = tmp / ".claude/craftsman-memory/integration-policy.yaml"
         user.parent.mkdir(parents=True)
-        user.write_text(f"base_ref: {'2' * 40}\n")
-        self.assertEqual(self.guard(repo, env)[0], "notice")
+        for commit in ("a" * 40, "A" * 40, "a" * 64):
+            user.write_text(f"base_ref: {commit}\n")
+            with self.subTest(base_ref=commit):
+                self.assertEqual(self.guard(repo, env)[0], "notice")
+        subprocess.run(["git", "-C", str(repo), "config", "remote.origin.promisor", "true"], env=env, check=True)
+        decision, reason = self.guard(repo, env)
+        self.assertEqual(decision, "deny", reason)
+        self.assertIn("policy can't be read", reason)
 
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_the_base_policy_counts_in_a_sha256_repository(self):
@@ -254,6 +261,12 @@ class ProjectCode(unittest.TestCase):
                 self.assertEqual(decision, expected, reason)
                 self.assertNotIn("can't be read", reason)
                 self.assertNotIn("No base branch", reason)
+        # A SHA-1 id from another repository is only a branch name here, and anyone can create a branch.
+        subprocess.run(["git", "-C", str(repo), "update-ref", f"refs/heads/{'a' * 40}", "HEAD"], env=env, check=True)
+        user = tmp / ".claude/craftsman-memory/integration-policy.yaml"
+        user.parent.mkdir(parents=True)
+        user.write_text(f"base_ref: {'a' * 40}\n")
+        self.assertIn("No base branch", self.guard(repo, env)[1])
 
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_session_start_does_not_run_the_repository_gpg_program(self):
