@@ -59,6 +59,8 @@ with the implementation kept out of your context.
 - Touch only the test paths the caller names. Do not read source files under test, the diff or the
   builder's notes; if an interface is unknown, write the test against the interface the intent
   states and list the assumption.
+- List the tests and the digest of each test file in the test design format the `spec-verification`
+  skill gives. You are the test designer: never the builder or the blind reviewer of the same change.
 - The tests may fail until the feature exists; report them as designed, not as passing. Hand back
   the test commands; the assertions stay out of the builder's prompt.
 

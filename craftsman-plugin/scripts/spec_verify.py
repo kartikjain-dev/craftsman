@@ -4,18 +4,24 @@
     spec_verify.py hash-intent <intent.json>
     spec_verify.py validate-intent <intent.json>
     spec_verify.py validate-receipt <observed.json>
-    spec_verify.py seal <observed.json> [--out <sealed.json>]
-    spec_verify.py reconcile-check <intent.json> <sealed-observed.json> <reconciliation.json> [--head SHA]
+    spec_verify.py validate-tests <tests.json>
+    spec_verify.py hash-input <change.diff>
+    spec_verify.py seal <observed.json | tests.json> [--out <sealed.json>]
+    spec_verify.py sealed-text <sealed.json>
+    spec_verify.py reconcile-check <intent.json> <sealed-observed.json> <reconciliation.json>
+        --head SHA --diff <change.diff> [--tests <sealed-tests.json> --test-root DIR]
 
 A frozen intent manifest (what was asked), a sealed observed-spec receipt (what a blind reviewer
 saw the code do) and a reconciliation (how the two compare) are checked against each other. Every
-check fails closed: anything missing, unknown, stale, unsealed, tampered or leaked is refused.
+check fails closed (high risk adds a fourth file, the sealed test design): anything missing, unknown, stale, unsealed, tampered or leaked is refused.
 
 Exit codes: 0 valid (and, for reconcile-check, eligible); 2 refused (invalid input or a failed
 check); 3 reconcile-check passed its checks but the change is not eligible.
 
 This script runs nothing, reads no network and writes only the file named by `seal --out`.
-Timestamps and identities are self-reported by the agents that write the files: the checks catch
+Every digest is 64 lowercase hex characters. A seal is the SHA-256 of the text `sealed-text` prints,
+so anything that hashes that text gets the same digest.
+Timestamps, identities and test results are self-reported by the agents that write the files: the checks catch
 mistakes, stale evidence and careless copying, not a determined forger with write access.
 """
 import argparse
@@ -30,6 +36,7 @@ from pathlib import Path
 INTENT_SCHEMA = "craftsman.spec-intent.v1"
 RECEIPT_SCHEMA = "craftsman.review-receipt.v1"
 RECONCILIATION_SCHEMA = "craftsman.reconciliation.v1"
+TEST_DESIGN_SCHEMA = "craftsman.test-design.v1"
 
 RISK_TIERS = ("low", "medium", "high")
 LABELS = ("observed", "inferred", "unknown")
@@ -41,13 +48,19 @@ NOT_ELIGIBLE_OUTCOMES = ("partial", "missing", "contradicted", "unverifiable")
 
 ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,63}\Z")
 SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
-HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
+HASH_RE = re.compile(r"^[0-9a-f]{64}\Z")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 # A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
 # a runtime:/test: reference read as a path.
 FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"
                          r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?\Z")
-RUN_REF_RE = re.compile(r"^(runtime|test):\S.*? -> \S.*\Z")
+PATH_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:.*/)?\.\.?(?:/|\Z))[^\s\\]+\Z")
+RUN_REF_RE = re.compile(r"^runtime:\S.*? -> \S.*\Z")
+# A test result names the commit it ran on and its exit code; the first of each counts.
+TEST_REF_RE = re.compile(r"^test:(\S.*?) @([0-9a-f]{40}|[0-9a-f]{64}) -> exit ([0-9]{1,3})(?:: \S.*)?\Z")
+HUNK_RE = re.compile(rb"^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@")
+DIFF_META = (b"index ", b"old mode ", b"new mode ", b"deleted file mode ", b"new file mode ", b"similarity index ",
+             b"dissimilarity index ", b"copy from ", b"Binary files ")
 
 # Each object: (required keys, optional keys). Anything else is refused.
 INTENT_KEYS = ({"schema", "intent_id", "title", "requirements", "constraints", "non_goals",
@@ -60,10 +73,15 @@ PROVENANCE_KEYS = ({"identity", "session", "host", "separation"}, set())
 OBSERVED_KEYS = ({"summary", "findings"}, set())
 FINDING_KEYS = ({"id", "claim", "label", "evidence", "confidence"}, {"check"})
 SEAL_KEYS = ({"digest", "sealed_at"}, set())
-RECONCILIATION_KEYS = ({"schema", "run_id", "attempt_id", "role_id", "role", "provenance", "reviewer",
+RECONCILIATION_KEYS = ({"schema", "run_id", "attempt_id", "role_id", "role", "provenance", "reviewer", "builder",
                         "intent_hash", "observed_digest", "head_sha", "revealed_at", "reconciled_at",
                         "outcomes", "unexpected", "blocking_findings"}, set())
 REVIEWER_REF_KEYS = ({"role_id", "identity"}, set())
+BUILDER_KEYS = ({"role_id", "identity", "session", "started_at"}, set())
+TEST_DESIGN_KEYS = ({"schema", "run_id", "role_id", "role", "provenance", "repo", "base_sha", "intent_hash", "tests",
+                     "files", "finished_at"}, {"seal"})
+TEST_KEYS = ({"id", "requirement_id", "command"}, set())
+TEST_FILE_KEYS = ({"path", "digest"}, set())
 OUTCOME_KEYS = ({"requirement_id", "outcome", "evidence", "observed_findings"}, {"note"})
 UNEXPECTED_KEYS = ({"finding_id", "outcome", "note"}, set())
 
@@ -79,7 +97,7 @@ def canonical(obj):
 
 
 def digest(obj):
-    return "sha256:" + hashlib.sha256(canonical(obj)).hexdigest()
+    return hashlib.sha256(canonical(obj)).hexdigest()
 
 
 def _no_duplicate_keys(pairs):
@@ -169,7 +187,7 @@ def sha(value, where):
 
 def hash_value(value, where):
     if not isinstance(value, str) or not HASH_RE.match(value):
-        raise Refused(f"{where}: not a sha256:<64 hex> digest ({value!r})")
+        raise Refused(f"{where}: not a digest of 64 lowercase hex characters ({value!r})")
     return value
 
 
@@ -183,10 +201,83 @@ def timestamp(value, where):
 
 
 def evidence_ref(value, where):
-    if not isinstance(value, str) or not (FILE_REF_RE.match(value) or RUN_REF_RE.match(value)):
-        raise Refused(f"{where}: evidence must be 'path:line', 'path:start-end', "
-                      f"'runtime:<command> -> <result>' or 'test:<command> -> <result>' ({value!r})")
+    if not isinstance(value, str) or not (FILE_REF_RE.match(value) or RUN_REF_RE.match(value) or TEST_REF_RE.match(value)):
+        raise Refused(f"{where}: evidence must be 'path:line', 'path:start-end', 'runtime:<command> -> <result>' "
+                      f"or 'test:<command> @<full SHA> -> exit <code>[: <summary>]' ({value!r})")
     return value
+
+
+def test_ref(value, head, where):
+    """(command, exit code) of a test reference, or None for other evidence. A result from another commit is refused."""
+    match = TEST_REF_RE.match(value)
+    if not match:
+        return None
+    if match.group(2) != head:
+        raise Refused(f"{where}: stale test result: it ran on {match.group(2)}, the evidence is for {head}")
+    return match.group(1), int(match.group(3))
+
+
+# --------------------------------------------------------------------------- the pinned diff
+
+def _git_path(raw, prefix=b""):
+    """A path as git prints it: optionally C-quoted, after an a/ or b/ prefix."""
+    if raw.startswith(b'"') and raw.endswith(b'"') and len(raw) > 1:
+        named = {b"a": 7, b"b": 8, b"t": 9, b"n": 10, b"v": 11, b"f": 12, b"r": 13, b'"': 34, b"\\": 92}
+        raw = re.sub(rb'\\([0-7]{3}|[abtnvfr"\\])',
+                     lambda m: bytes([named[m[1]] if m[1] in named else int(m[1], 8) & 255]), raw[1:-1])
+    if not raw.startswith(prefix):
+        raise Refused(f"diff: a path lacks the {prefix.decode()} prefix; write the diff with git's default prefixes")
+    return raw[len(prefix):].decode("utf-8", "surrogateescape")
+
+
+def changed_paths(data):
+    """The paths a git diff changes. Hunks are counted out, so text inside the change can't name a file."""
+    lines = data.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    if not lines or not lines[0].startswith(b"diff --git "):
+        raise Refused("diff: must be the output of git diff, starting with 'diff --git'")
+    paths, old, new = set(), 0, 0
+    for number, line in enumerate(lines, 1):
+        if line.startswith(b"\\ "):
+            continue  # "No newline at end of file"
+        if old or new:
+            mark = line[:1]
+            if mark not in (b" ", b"+", b"-"):
+                raise Refused(f"diff: line {number} breaks a hunk")
+            old -= mark != b"+"
+            new -= mark != b"-"
+            if old < 0 or new < 0:
+                raise Refused(f"diff: line {number} breaks a hunk")
+            continue
+        hunk = HUNK_RE.match(line)
+        if hunk:
+            old, new = (1 if n is None else int(n) for n in hunk.groups())
+        elif line.startswith(b"diff --git "):
+            rest = line[len(b"diff --git "):]
+            half = len(rest) // 2
+            left, right = rest[:half], rest[half + 1:]
+            quote = b'"' if left.startswith(b'"') else b""
+            if left.startswith(quote + b"a/") and right == quote + b"b/" + left[len(quote) + 2:]:
+                paths.add(_git_path(left, b"a/"))  # the only line that names a mode-only or binary change
+        elif line.startswith((b"--- ", b"+++ ")):
+            name = line[4:].rstrip(b"\t")
+            if name != b"/dev/null":
+                paths.add(_git_path(name, b"a/" if line.startswith(b"-") else b"b/"))
+        elif line.startswith((b"rename from ", b"rename to ", b"copy to ")):
+            paths.add(_git_path(line.split(b" ", 2)[2]))
+        elif not line.startswith(DIFF_META):
+            raise Refused(f"diff: line {number} is not part of a plain git diff")
+    if old or new:
+        raise Refused("diff: ends inside a hunk")
+    return paths
+
+
+def read_bytes(path):
+    try:
+        return Path(path).read_bytes()
+    except OSError as exc:
+        raise Refused(f"{path}: cannot read ({exc})")
 
 
 # --------------------------------------------------------------------------- intent
@@ -285,7 +376,7 @@ def validate_receipt(receipt, where="receipt", require_seal=False):
         if not isinstance(f["evidence"], list):
             raise Refused(f"{w}.evidence: must be a list")
         for j, ref in enumerate(f["evidence"]):
-            evidence_ref(ref, f"{w}.evidence[{j}]")
+            test_ref(evidence_ref(ref, f"{w}.evidence[{j}]"), receipt["head_sha"], f"{w}.evidence[{j}]")
         if label in ("observed", "inferred") and not f["evidence"]:
             raise Refused(f"{w}: an {label} finding needs at least one evidence reference")
         if label == "unknown" and "check" not in f:
@@ -296,29 +387,72 @@ def validate_receipt(receipt, where="receipt", require_seal=False):
     finished = timestamp(receipt["finished_at"], f"{where}.finished_at")
     if finished < started:
         raise Refused(f"{where}: finished_at is before started_at")
-    if "seal" in receipt:
-        seal = receipt["seal"]
+    check_seal(receipt, finished, "observed spec", where, require_seal)
+    return receipt
+
+
+def check_seal(doc, finished, what, where, required):
+    if "seal" in doc:
+        seal = doc["seal"]
         keys(seal, SEAL_KEYS, f"{where}.seal")
         hash_value(seal["digest"], f"{where}.seal.digest")
         sealed = timestamp(seal["sealed_at"], f"{where}.seal.sealed_at")
         if sealed < finished:
             raise Refused(f"{where}: sealed_at is before finished_at")
-        if seal["digest"] != digest(receipt_body(receipt)):
-            raise Refused(f"{where}: seal digest does not match the content; the observed spec was changed after sealing")
-    elif require_seal:
-        raise Refused(f"{where}: the observed spec is not sealed")
-    return receipt
+        if seal["digest"] != digest(receipt_body(doc)):
+            raise Refused(f"{where}: seal digest does not match the content; the {what} was changed after sealing")
+    elif required:
+        raise Refused(f"{where}: the {what} is not sealed")
+
+
+def validate_tests(design, where="tests", require_seal=False):
+    """The test design: written from the intent alone, and sealed before anyone starts to build."""
+    keys(design, TEST_DESIGN_KEYS, where)
+    if design["schema"] != TEST_DESIGN_SCHEMA:
+        raise Refused(f"{where}.schema: expected {TEST_DESIGN_SCHEMA}")
+    for field in ("run_id", "role_id"):
+        ident(design[field], f"{where}.{field}")
+    if design["role"] != "test-designer":
+        raise Refused(f"{where}.role: a test design must come from role test-designer")
+    provenance(design["provenance"], f"{where}.provenance")
+    text(design["repo"], f"{where}.repo")
+    sha(design["base_sha"], f"{where}.base_sha")
+    hash_value(design["intent_hash"], f"{where}.intent_hash")
+    for field, spec, unique in (("tests", TEST_KEYS, "id"), ("files", TEST_FILE_KEYS, "path")):
+        items = design[field]
+        if not isinstance(items, list) or not items:
+            raise Refused(f"{where}.{field}: must be a non-empty list")
+        seen = set()
+        for i, item in enumerate(items):
+            w = f"{where}.{field}[{i}]"
+            keys(item, spec, w)
+            if field == "tests":
+                ident(item["id"], f"{w}.id")
+                text(item["requirement_id"], f"{w}.requirement_id")
+                match = TEST_REF_RE.match(f"test:{text(item['command'], w + '.command')} @{'0' * 40} -> exit 0")
+                if not match or match.group(1) != item["command"]:
+                    raise Refused(f"{w}.command: cannot be cited as test evidence ({item['command']!r})")
+            else:
+                if not isinstance(item["path"], str) or not PATH_RE.match(item["path"]):
+                    raise Refused(f"{w}.path: must be a repository-relative path ({item['path']!r})")
+                hash_value(item["digest"], f"{w}.digest")
+            if item[unique] in seen:
+                raise Refused(f"{w}.{unique}: duplicate {item[unique]}")
+            seen.add(item[unique])
+    check_seal(design, timestamp(design["finished_at"], f"{where}.finished_at"), "test design", where, require_seal)
+    return design
 
 
 def seal_receipt(receipt, sealed_at=None):
-    validate_receipt(receipt)
+    validate = validate_tests if receipt.get("schema") == TEST_DESIGN_SCHEMA else validate_receipt
+    validate(receipt)
     if "seal" in receipt:
-        raise Refused("receipt: already sealed; a sealed observed spec is never re-sealed")
+        raise Refused("already sealed; a sealed file is never re-sealed")
     if sealed_at is None:
         sealed_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     sealed = dict(receipt)
     sealed["seal"] = {"digest": digest(receipt_body(receipt)), "sealed_at": sealed_at}
-    return validate_receipt(sealed, require_seal=True)
+    return validate(sealed, require_seal=True)
 
 
 # --------------------------------------------------------------------------- leakage
@@ -369,7 +503,44 @@ def in_scope(ref, scope):
     return any(path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/") for p in scope)
 
 
-def reconcile(intent, receipt, rec, head=None):
+def check_test_design(intent, receipt, rec, design, test_root):
+    """High risk: the commands each requirement's sealed tests run. Refused unless sealed before the build."""
+    if design is None:
+        raise Refused("high risk needs the sealed test design (--tests)")
+    validate_tests(design, "tests", require_seal=True)
+    if design["intent_hash"] != intent_hash(intent):
+        raise Refused("intent changed: the tests were designed from a different intent hash")
+    for field in ("run_id", "repo", "base_sha"):
+        if design[field] != receipt[field]:
+            raise Refused(f"tests.{field} does not match the observed spec's")
+    if not timestamp(design["seal"]["sealed_at"], "tests.seal.sealed_at") < timestamp(
+            rec["builder"]["started_at"], "reconciliation.builder.started_at"):
+        raise Refused("tests sealed after the build started: requirements-first tests are sealed before implementation")
+    designer = design["provenance"]
+    for who, identity, role_id in (("builder", rec["builder"]["identity"], rec["builder"]["role_id"]),
+                                   ("blind reviewer", receipt["provenance"]["identity"], receipt["role_id"])):
+        if same_party(designer["identity"], identity) or same_party(design["role_id"], role_id):
+            raise Refused(f"same identity: the test designer must not be the {who}")
+    commands = {r["id"]: [] for r in intent["requirements"]}
+    for t in design["tests"]:
+        if t["requirement_id"] not in commands:
+            raise Refused(f"tests: {t['id']} names {t['requirement_id']!r}, which is not a requirement in the intent")
+        commands[t["requirement_id"]].append(t["command"])
+    untested = [rid for rid, c in commands.items() if not c]
+    if untested:
+        raise Refused("requirement(s) without a designed test: " + ", ".join(untested))
+    if test_root is not None:
+        root = Path(test_root).resolve()
+        for f in design["files"]:
+            path = (root / f["path"]).resolve()
+            if root not in path.parents:
+                raise Refused(f"tests: {f['path']} leaves the test root")
+            if hashlib.sha256(read_bytes(path)).hexdigest() != f["digest"]:
+                raise Refused(f"tests: {f['path']} changed after the test design was sealed")
+    return commands
+
+
+def reconcile(intent, receipt, rec, head=None, diff=None, tests=None, test_root=None):
     """Return (report lines, eligible). Raises Refused on any failed check."""
     validate_intent(intent)
     validate_receipt(receipt, "observed", require_seal=True)
@@ -382,6 +553,11 @@ def reconcile(intent, receipt, rec, head=None):
         raise Refused("reconciliation.role: must be reconciler")
     provenance(rec["provenance"], "reconciliation.provenance")
     keys(rec["reviewer"], REVIEWER_REF_KEYS, "reconciliation.reviewer")
+    keys(rec["builder"], BUILDER_KEYS, "reconciliation.builder")
+    ident(rec["builder"]["role_id"], "reconciliation.builder.role_id")
+    text(rec["builder"]["identity"], "reconciliation.builder.identity")
+    text(rec["builder"]["session"], "reconciliation.builder.session")
+    built = timestamp(rec["builder"]["started_at"], "reconciliation.builder.started_at")
     hash_value(rec["intent_hash"], "reconciliation.intent_hash")
     hash_value(rec["observed_digest"], "reconciliation.observed_digest")
     sha(rec["head_sha"], "reconciliation.head_sha")
@@ -409,6 +585,13 @@ def reconcile(intent, receipt, rec, head=None):
         if head != receipt["head_sha"]:
             raise Refused(f"stale head: evidence is for {receipt['head_sha']}, the branch is at {head}")
 
+    # The exact diff the reviewer read.
+    paths = None
+    if diff is not None:
+        if hashlib.sha256(diff).hexdigest() != receipt["input_snapshot_hash"]:
+            raise Refused("input snapshot: the diff is not the one the blind reviewer read (input_snapshot_hash differs)")
+        paths = changed_paths(diff)
+
     # Sealed before the reveal, and this exact sealed artifact.
     if rec["observed_digest"] != receipt["seal"]["digest"]:
         raise Refused("reconciliation.observed_digest does not match the sealed observed spec")
@@ -424,9 +607,31 @@ def reconcile(intent, receipt, rec, head=None):
         raise Refused("forged reviewer identity: the reconciliation's reviewer does not match the sealed receipt")
     if same_party(cp["identity"], rp["identity"]) or same_party(rec["role_id"], receipt["role_id"]):
         raise Refused("same identity: the reconciler must not be the blind reviewer")
-    same_session = same_party(cp["session"], rp["session"])
-    if same_session and (cp["separation"] != "simulated" or rp["separation"] != "simulated"):
-        raise Refused("one session claimed as independent: label separation 'simulated'")
+    bp = rec["builder"]
+    for who, identity, role_id in (("blind reviewer", rp["identity"], receipt["role_id"]),
+                                   ("reconciler", cp["identity"], rec["role_id"])):
+        if same_party(bp["identity"], identity) or same_party(bp["role_id"], role_id):
+            raise Refused(f"same identity: the builder must not be the {who}")
+    if timestamp(receipt["started_at"], "observed.started_at") < built:
+        raise Refused("the blind review started before the build did")
+
+    # High risk: tests designed from the intent and sealed before the build.
+    tier = intent["risk_tier"]
+    if tier == "high":
+        commands = check_test_design(intent, receipt, rec, tests, test_root)
+    elif tests is not None or test_root is not None:
+        raise Refused("--tests and --test-root belong to high risk; the intent says " + tier)
+
+    parties = [(bp["session"], None), (rp["session"], rp["separation"]), (cp["session"], cp["separation"])]
+    if tier == "high":
+        parties.append((tests["provenance"]["session"], tests["provenance"]["separation"]))
+    same_session = False
+    for i, (session, separation) in enumerate(parties):
+        for other_session, other_separation in parties[i + 1:]:
+            if same_party(session, other_session):
+                same_session = True
+                if {separation, other_separation} - {None, "simulated"}:
+                    raise Refused("one session claimed as independent: label separation 'simulated'")
 
     # Leakage into the blind receipt.
     leaks = leakage(intent, receipt)
@@ -435,7 +640,10 @@ def reconcile(intent, receipt, rec, head=None):
 
     findings = {f["id"]: f for f in receipt["observed_spec"]["findings"]}
     req_ids = [r["id"] for r in intent["requirements"]]
-    tier = intent["risk_tier"]
+    scope = intent["approved_scope"]
+
+    def in_diff(ref):
+        return paths is None or not FILE_REF_RE.match(ref) or ref.rsplit(":", 1)[0] in paths
 
     # Outcomes: one per requirement, each from the fixed vocabulary, with evidence where it matters.
     outcomes = rec["outcomes"]
@@ -456,8 +664,11 @@ def reconcile(intent, receipt, rec, head=None):
                           "list it under unexpected")
         if not isinstance(o["evidence"], list) or not isinstance(o["observed_findings"], list):
             raise Refused(f"{w}: evidence and observed_findings must be lists")
+        results = {}
         for j, ref in enumerate(o["evidence"]):
-            evidence_ref(ref, f"{w}.evidence[{j}]")
+            result = test_ref(evidence_ref(ref, f"{w}.evidence[{j}]"), receipt["head_sha"], f"{w}.evidence[{j}]")
+            if result:
+                results[result[0]] = max(result[1], results.get(result[0], 0))
         for fid in o["observed_findings"]:
             if not isinstance(fid, str) or fid not in findings:
                 raise Refused(f"{w}.observed_findings: {fid!r} is not a finding in the sealed observed spec")
@@ -470,8 +681,19 @@ def reconcile(intent, receipt, rec, head=None):
             backing = [fid for fid in o["observed_findings"] if findings[fid]["label"] in ("observed", "inferred")]
             if not backing:
                 raise Refused(f"{w}: {o['outcome']} must cite an observed or inferred finding from the sealed spec")
-            if tier == "high" and not any(ref.startswith("test:") and RUN_REF_RE.match(ref) for ref in o["evidence"]):
-                raise Refused(f"{w}: high risk needs requirements-first test evidence ('test:<command> -> <result>')")
+            for ref in o["evidence"]:
+                if not in_diff(ref):
+                    raise Refused(f"{w}: evidence {ref} is not in the pinned diff")
+                if not in_scope(ref, scope):
+                    raise Refused(f"{w}: evidence {ref} is outside the approved scope")
+            if o["outcome"] == "matched" and any(results.values()):
+                raise Refused(f"{w}: matched, but a cited test failed")
+            if tier == "high":
+                if not set(commands[rid]) & results.keys():
+                    raise Refused(f"{w}: high risk needs the result of a sealed requirements-first test")
+                skipped = [c for c in commands[rid] if c not in results]
+                if o["outcome"] == "matched" and skipped:
+                    raise Refused(f"{w}: matched without the result of the sealed test {skipped[0]!r}")
         by_req[rid] = o
     missing = [rid for rid in req_ids if rid not in by_req]
     if missing:
@@ -495,8 +717,10 @@ def reconcile(intent, receipt, rec, head=None):
     if unaccounted:
         raise Refused("observed finding(s) neither mapped to a requirement nor listed as unexpected: "
                       + ", ".join(unaccounted))
-    scope = intent["approved_scope"]
     for fid, f in findings.items():
+        for ref in f["evidence"]:
+            if not in_diff(ref):
+                raise Refused(f"finding {fid}: evidence {ref} is not in the pinned diff")
         outside = [ref for ref in f["evidence"] if not in_scope(ref, scope)]
         if outside and fid not in flagged:
             raise Refused(f"unexpected scope not reported: finding {fid} touches {outside[0]}, "
@@ -529,6 +753,10 @@ def reconcile(intent, receipt, rec, head=None):
         reasons.append(f"{len(rec['blocking_findings'])} blocking finding(s)")
     if head is None:
         reasons.append("head not pinned")
+    if diff is None:
+        reasons.append("diff not checked: pass --diff")
+    if tier == "high" and test_root is None:
+        reasons.append("sealed test files not checked: pass --test-root")
     if reasons:
         lines.append("ELIGIBILITY not-eligible")
         lines += [f"REASON {r}" for r in reasons]
@@ -550,7 +778,13 @@ def main(argv=None):
     p.add_argument("intent")
     p = sub.add_parser("validate-receipt", help="check an observed-spec review receipt")
     p.add_argument("receipt")
-    p = sub.add_parser("seal", help="add the digest and sealed_at to an observed-spec receipt")
+    p = sub.add_parser("validate-tests", help="check a test design")
+    p.add_argument("tests")
+    p = sub.add_parser("hash-input", help="check a git diff and print the input_snapshot_hash for it")
+    p.add_argument("diff")
+    p = sub.add_parser("sealed-text", help="print the exact text a seal covers, without a trailing newline")
+    p.add_argument("sealed")
+    p = sub.add_parser("seal", help="add the digest and sealed_at to an observed-spec receipt or a test design")
     p.add_argument("receipt")
     p.add_argument("--out", help="write the sealed receipt here (must not exist); default stdout")
     p = sub.add_parser("reconcile-check", help="check a reconciliation against the intent and sealed spec")
@@ -558,6 +792,9 @@ def main(argv=None):
     p.add_argument("observed")
     p.add_argument("reconciliation")
     p.add_argument("--head", help="the branch's current head SHA; required for an eligible result")
+    p.add_argument("--diff", help="the diff the blind reviewer read; required for an eligible result")
+    p.add_argument("--tests", help="high risk: the sealed test design")
+    p.add_argument("--test-root", help="high risk: the checkout whose test files must still match the design")
     args = parser.parse_args(argv)
 
     try:
@@ -572,6 +809,19 @@ def main(argv=None):
             receipt = validate_receipt(load(args.receipt))
             print(f"OK receipt {'sealed ' + receipt['seal']['digest'] if 'seal' in receipt else 'unsealed'} "
                   f"findings={len(receipt['observed_spec']['findings'])}")
+        elif args.cmd == "validate-tests":
+            design = validate_tests(load(args.tests))
+            print(f"OK tests {'sealed ' + design['seal']['digest'] if 'seal' in design else 'unsealed'} "
+                  f"tests={len(design['tests'])} files={len(design['files'])}")
+        elif args.cmd == "hash-input":
+            data = read_bytes(args.diff)
+            changed_paths(data)
+            print(hashlib.sha256(data).hexdigest())
+        elif args.cmd == "sealed-text":
+            doc = load(args.sealed)
+            validate = validate_tests if doc.get("schema") == TEST_DESIGN_SCHEMA else validate_receipt
+            validate(doc, require_seal=True)
+            sys.stdout.buffer.write(canonical(receipt_body(doc)))
         elif args.cmd == "seal":
             sealed = seal_receipt(load(args.receipt))
             out = json.dumps(sealed, indent=2, ensure_ascii=False) + "\n"
@@ -589,7 +839,8 @@ def main(argv=None):
                 sys.stdout.write(out)
         elif args.cmd == "reconcile-check":
             lines, eligible = reconcile(load(args.intent), load(args.observed), load(args.reconciliation),
-                                        head=args.head)
+                                        head=args.head, diff=read_bytes(args.diff) if args.diff else None,
+                                        tests=load(args.tests) if args.tests else None, test_root=args.test_root)
             print("\n".join(lines))
             return 0 if eligible else 3
     except Refused as exc:
