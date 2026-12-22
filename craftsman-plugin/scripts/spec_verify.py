@@ -91,16 +91,17 @@ def _no_duplicate_keys(pairs):
     return seen
 
 
-# Characters that show as nothing but are not in Unicode category Cf: joiners, fillers, variation selectors.
-INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0"
+# Characters that show as nothing but are not in Unicode category Cf or Cc: joiners, fillers, variation selectors.
+INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"
                           "\U000e0000-\U000e0fff]")
-DASHES = "\u02d7\u2043\u2212\u2796"  # dash look-alikes outside category Pd
+DASHES = "\u02d7\u2043\u2053\u2212\u2796\u2e5d"  # dash look-alikes outside category Pd
 
 
 def as_read(name):
     """A name as a person reads it: invisible characters dropped, compatibility forms and case folded, every dash "-"."""
     def visible(value):
-        return "".join(c for c in value if unicodedata.category(c) != "Cf" and not INVISIBLE_RE.match(c))
+        return "".join(c for c in value if (c.isspace() or unicodedata.category(c) not in ("Cf", "Cc"))
+                       and not INVISIBLE_RE.match(c))
     # Invisible characters go first, because one before an accent keeps NFKC from composing the letter.
     value = unicodedata.normalize("NFKC", visible(unicodedata.normalize("NFKC", visible(name))).casefold())
     return " ".join("".join("-" if c in DASHES or unicodedata.category(c) == "Pd" else c for c in value).split())
