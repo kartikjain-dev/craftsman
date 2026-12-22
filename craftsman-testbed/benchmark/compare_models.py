@@ -12,11 +12,12 @@ Models and effort are compared as observed, not as requested. Descriptive only: 
 Each record needs details.model_evidence, because aggregate modelUsage can't say which agent ran on what:
     {"parent": CALL, "specialists": [CALL + "agent"], "overrides": [setting names], "fallback": true|false}
     CALL = {"requested", "observed", "effort_requested", "effort_observed"}
-details.model_ids must hold no other model. run_bench.py does not write model_evidence yet, so its records
-are labelled unknown.
+details.model_ids must name exactly the models observed. run_bench.py leaves effort_observed null, because the CLI
+does not document reporting it, so its own records are NOT COUNTED until it does.
 """
 import argparse
 import json
+import re
 
 ALIASES = ("fable", "opus", "sonnet", "haiku")
 VARIES = {"model": "model", "effort": "effort", "brief": "prompt_sha256"}
@@ -44,7 +45,7 @@ def malformed(record):
         return "details"
     if not isinstance(details.get("model_evidence"), (dict, type(None))):
         return "details.model_evidence"
-    for key in ("subagents_used", "model_ids", "checks_failed_after"):
+    for key in ("subagents_used", "model_ids", "checks_failed_after", "loaded_plugins", "mcp_servers"):
         if not isinstance(details.get(key), (list, type(None))):
             return f"details.{key}"
     return None
@@ -58,7 +59,7 @@ def calls(record):
 
 def substituted(call):
     want, got = call["requested"], call["observed"]
-    return f"-{want}-" not in got if want in ALIASES else want != got
+    return f"-{want}-" not in got if want in ALIASES else re.sub(r"-20\d{6}$", "", got) != re.sub(r"-20\d{6}$", "", want)
 
 
 def evidence_label(record):
@@ -78,8 +79,8 @@ def evidence_label(record):
     if details.get("subagents_used") is None or sorted(str(s.get("agent")) for s in specialists) != \
             sorted(map(str, details["subagents_used"])):
         return "unknown", "the specialists that ran and the model evidence differ"
-    if details.get("model_ids") is None or {str(m) for m in details["model_ids"]} - {c["observed"] for c in [parent] + specialists}:
-        return "unknown", "a model ran that no agent accounts for"
+    if {str(m) for m in details.get("model_ids") or []} != {c["observed"] for c in [parent] + specialists}:
+        return "unknown", "the models in the usage totals aren't the ones the agents ran on"
     if ev["overrides"]:
         return "overridden", "set by " + ", ".join(map(str, ev["overrides"]))
     if ev["fallback"] or any(substituted(c) for c in [parent] + specialists):
@@ -139,7 +140,7 @@ def totals(runs):
                          ("output", [r.get("output_tokens") for r in runs]), ("seconds", [r.get("duration_seconds") for r in runs]),
                          ("cost", [r.get("cost") for r in runs]), ("reviews", [d.get("reviews") for d in details]),
                          ("repairs", [d.get("repairs") for d in details])):
-        valid = count if name in ("fresh", "cached", "output") else number
+        valid = (lambda v: count(v) and v > 0) if name == "output" else count if name in ("fresh", "cached", "output") else number
         out[name] = sum(values) if values and all(map(valid, values)) else None
     parts = [out[k] for k in ("fresh", "cached", "output")]
     out["tokens_per_accepted"] = sum(parts) / accepted if accepted and None not in parts else None
@@ -181,10 +182,10 @@ def compare(records, control, candidate, vary, runs):
         sources[OBSERVED["model"]] = lambda r: (calls(r) or [{}])[0].get("observed")
         sources[OBSERVED["effort"]] = lambda r: (calls(r) or [{}])[0].get("effort_observed")
         required = set(sources)
-        for key in sorted({k for r in group for k in r} - OUTCOMES - required):
-            sources[key] = lambda r, k=key: r.get(k)
-        for key in sorted({k for r in group for k in r["details"]} - DETAIL_OUTCOMES - set(sources)):
-            sources[key] = lambda r, k=key: r["details"].get(k)
+        for key in sorted({k for r in group for k in r} - OUTCOMES - set(TOP_KEYS)):
+            sources["top-level " + key] = lambda r, k=key: r.get(k)
+        for key in sorted({k for r in group for k in r["details"]} - DETAIL_OUTCOMES - set(DETAIL_KEYS)):
+            sources["details." + key] = lambda r, k=key: r["details"].get(k)
         for key, src in sources.items():
             varied = key if key in (VARIES[vary], OBSERVED.get(vary)) else None
             left, right = ({json.dumps(sorted(map(str, v)) if isinstance(v, list) else v, sort_keys=True)

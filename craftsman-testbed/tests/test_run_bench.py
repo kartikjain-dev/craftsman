@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""What run_bench.py records about models and tokens, using a fake CLI. No model, no network.
+
+    python3 craftsman-testbed/tests/test_run_bench.py
+
+The stream follows the documented shape (code.claude.com/docs, headless and Agent SDK reference), not a
+captured run: an assistant message names its model, and parent_tool_use_id the agent call it belongs to.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+BENCH = Path(__file__).resolve().parents[1] / "benchmark"
+sys.path.insert(0, str(BENCH))
+sys.dont_write_bytecode = True
+import compare_models as cm  # noqa: E402
+import run_bench as rb  # noqa: E402
+
+OPUS, SONNET = "claude-opus-5-6", "claude-sonnet-5-6"
+
+
+def usage(inp, out, create, read):
+    return {"inputTokens": inp, "outputTokens": out, "cacheCreationInputTokens": create, "cacheReadInputTokens": read}
+
+
+def message(model, *blocks, parent=None, read=0):
+    return {"type": "assistant", "parent_tool_use_id": parent,
+            "message": {"model": model, "content": list(blocks), "usage": {"cache_read_input_tokens": read}}}
+
+
+def agent_call(cid, kind, **extra):
+    return {"type": "tool_use", "id": cid, "name": "Agent", "input": dict({"subagent_type": kind}, **extra)}
+
+
+TEXT = {"type": "text", "text": "ok"}
+
+
+def stream(*messages, models=None, **result):
+    return [{"type": "system", "subtype": "init", "model": OPUS, "tools": ["Read", "Edit"], "mcp_servers": [],
+             "plugins": [{"name": "craftsman"}]}, *messages,
+            dict({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.1,
+                  "usage": {"input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": 1, "cache_read_input_tokens": 1},
+                  "modelUsage": {OPUS: usage(10, 20, 30, 40)} if models is None else models}, **result)]
+
+
+class Record(unittest.TestCase):
+    """one_run() with a fake `claude`; returns the record."""
+    maxDiff = None
+
+    def record(self, events, arm="craftsman", model=OPUS, effort="medium", label=None, env=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "events").write_text("".join(json.dumps(e) + "\n" for e in events))
+            fake = tmp / "claude"
+            fake.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '9.9.9 (fake)'; exit 0; }}\ncp -R '{BENCH}/tasks/bug-narrow-discount/hidden/solution/.' .\n"
+                            f"printf '%s\\n' \"$@\" > '{tmp}/argv'\ncat '{tmp}/events'\n")
+            fake.chmod(0o755)
+            argv = ["run_bench.py", "--live", "--task", "bug-narrow-discount", "--arm", arm, "--model", model, "--claude", str(fake),
+                    "--out", str(tmp / "out")] + (["--effort", effort] if effort else []) + (["--label", label] if label else [])
+            clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
+            with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, dict(clean, **(env or {})), clear=True), \
+                    mock.patch("builtins.print"):
+                rb.main()
+            self.argv = (tmp / "argv").read_text().splitlines()
+            return json.loads((tmp / "out" / "runs.jsonl").read_text())
+
+    def evidence(self, *a, **k):
+        return self.record(*a, **k)["details"]["model_evidence"]
+
+    def test_tokens_include_specialists(self):
+        r = self.record(stream(message(OPUS, TEXT), models={OPUS: usage(10, 20, 30, 40), SONNET: usage(1000, 200, 3000, 4000)}))
+        self.assertEqual((r["input_tokens"], r["output_tokens"], r["cache_tokens"]), (1010, 220, 7070))
+        self.assertEqual((r["details"]["cache_creation_tokens"], r["details"]["cache_read_tokens"]), (3030, 4040))
+
+    def test_an_incomplete_count_is_unknown_not_zero(self):
+        partial = usage(10, 20, 30, 40)
+        del partial["cacheReadInputTokens"]
+        r = self.record(stream(message(OPUS, TEXT), models={OPUS: partial}))
+        self.assertEqual((r["input_tokens"], r["cache_tokens"], r["details"]["cache_read_tokens"]), (10, None, None))
+        r = self.record(stream(message(OPUS, TEXT), models={}))
+        self.assertEqual((r["input_tokens"], r["output_tokens"], r["cache_tokens"]), (None, None, None))
+
+    def test_parent_only(self):
+        r = self.record(stream(message(OPUS, TEXT)))
+        self.assertEqual(r["details"]["model_evidence"],
+                         {"parent": {"requested": OPUS, "observed": OPUS, "effort_requested": "medium", "effort_observed": None},
+                          "specialists": [], "overrides": [], "fallback": False})
+        self.assertEqual(cm.evidence_label(r)[0], "parent-only")
+        self.assertIn("--forward-subagent-text", self.argv)
+
+    def test_a_specialist_is_matched_to_its_call(self):
+        both = {OPUS: usage(1, 1, 1, 1), SONNET: usage(1, 1, 1, 1)}
+        r = self.record(stream(message(OPUS, agent_call("a1", "craftsman:reviewer")), message(SONNET, TEXT, parent="a1"), models=both))
+        spec = r["details"]["model_evidence"]["specialists"]
+        self.assertEqual(spec, [{"agent": "craftsman:reviewer", "requested": "sonnet", "observed": SONNET,
+                                 "effort_requested": "medium", "effort_observed": None}])
+        self.assertEqual(cm.evidence_label(r)[0], "mixed")
+
+    def test_the_model_asked_for_in_the_call_wins(self):
+        ev = self.evidence(stream(message(OPUS, agent_call("a1", "craftsman:reviewer", model="opus")), message(OPUS, TEXT, parent="a1")))
+        self.assertEqual(ev["specialists"][0]["requested"], "opus")
+
+    def test_an_agent_without_its_own_model_inherits_the_one_that_called_it(self):
+        ev = self.evidence(stream(message(OPUS, agent_call("a1", "craftsman:reviewer")),
+                                  message(SONNET, agent_call("a2", "general-purpose"), parent="a1"), message(SONNET, TEXT, parent="a2")))
+        self.assertEqual([(s["agent"], s["requested"], s["effort_requested"]) for s in ev["specialists"]],
+                         [("craftsman:reviewer", "sonnet", "medium"), ("general-purpose", "sonnet", "medium")])
+
+    def test_a_silent_specialist_is_unknown(self):
+        r = self.record(stream(message(OPUS, agent_call("a1", "craftsman:reviewer"))))
+        self.assertIsNone(r["details"]["model_evidence"]["specialists"][0]["observed"])
+        self.assertEqual(cm.evidence_label(r)[0], "unknown")
+
+    def test_a_model_change_inside_one_agent_is_a_fallback(self):
+        both = {OPUS: usage(1, 1, 1, 1), SONNET: usage(1, 1, 1, 1)}
+        r = self.record(stream(message(OPUS, TEXT), message(SONNET, TEXT), models=both))
+        self.assertIs(r["details"]["model_evidence"]["fallback"], True)
+        self.assertNotIn(cm.evidence_label(r)[0], ("parent-only", "mixed"))
+
+    def test_no_transcript_is_no_evidence(self):
+        self.assertIsNone(self.evidence([]))
+
+    def test_overrides_are_named_without_their_values(self):
+        env = {"CLAUDE_CODE_SUBAGENT_MODEL": "secret-canary", "ANTHROPIC_BASE_URL": "http://u:secret-canary@h", "ANTHROPIC_MODEL": ""}
+        r = self.record(stream(message(OPUS, TEXT)), env=env)
+        self.assertEqual(r["details"]["model_evidence"]["overrides"], ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_SUBAGENT_MODEL"])
+        self.assertNotIn("canary", json.dumps(r))
+
+    def test_tools_cache_state_and_label(self):
+        r = self.record(stream(message(OPUS, TEXT, read=500)), label="new-brief")
+        self.assertEqual((r["details"]["tools"], r["details"]["cache_state"], r["arm"]), (["Edit", "Read"], "warm", "craftsman-new-brief"))
+        self.assertEqual(self.record(stream(message(OPUS, TEXT)))["details"]["cache_state"], "cold")
+        self.assertIsNone(self.record([])["details"]["cache_state"])
+
+    def test_a_bad_label_is_refused(self):
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            self.record(stream(), label="../x")
+
+    def test_the_scorer_reads_runner_records(self):
+        """Everything matches; only the effort the CLI doesn't report keeps them from counting."""
+        recs = []
+        for arm, model in (("a", "claude-opus-5-5"), ("b", OPUS)):
+            for i in range(2):
+                r = self.record(stream(message(model, TEXT), models={model: usage(10, 20, 30, 40)}), model=model)
+                recs.append(dict(r, arm=arm, run_id=f"{arm}{i}", details=dict(r["details"], harness_sha="c" * 40)))
+        reasons = cm.compare(recs, "a", "b", "model", 2)[0]["reasons"]
+        self.assertEqual({x.split(": ")[-1] for x in reasons},
+                         {"the requested effort was not observed", "observed parent effort is not recorded for every run"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -87,8 +87,14 @@ class Labels(unittest.TestCase):
             self.assertEqual(self.label(**over), "unknown", over)
 
     def test_an_agent_or_model_nobody_accounts_for_is_unknown(self):
-        for over in ({"subagents_used": None}, {"model_ids": None}, {"model_ids": [NEW, "claude-haiku-5-5"]}):
+        for over in ({"subagents_used": None}, {"model_ids": None}, {"model_ids": [NEW, "claude-haiku-5-5"]},
+                     {"model_ids": []}, {"model_ids": ["claude-sonnet-5-6"]}):
             self.assertEqual(self.label(**dict(evidence(), **over)), "unknown", over)
+
+    def test_a_dated_release_of_the_requested_model_is_not_an_override(self):
+        for seen, label in ((NEW + "-20261201", "parent-only"), (NEW + "-fast", "overridden")):
+            ev = dict(evidence(parent=call(NEW, observed=seen)), model_ids=[seen])
+            self.assertEqual(self.label(**ev), label)
 
     def test_aggregate_model_usage_alone_is_unknown(self):
         self.assertEqual(self.label(model_evidence=None, model_ids=[NEW, "claude-sonnet-5-6"]), "unknown")
@@ -115,8 +121,9 @@ class Verdicts(unittest.TestCase):
         for row in rows:
             self.assertEqual((row["verdict"], row["reasons"]), ("LOWER", []), row)
 
-    def test_more_tokens_is_not_lower(self):
-        self.assertEqual(self.compare(arms(candidate={"tokens": 1200}))[0]["verdict"], "NOT LOWER")
+    def test_equal_or_more_tokens_is_not_lower(self):
+        for tokens in (1000, 1200):
+            self.assertEqual(self.compare(arms(candidate={"tokens": tokens}))[0]["verdict"], "NOT LOWER")
 
     def test_failed_gates(self):
         for bad in ({"tests_pass": False}, {"regressions": 1}, {"unrelated_files": ["x"]}, {"exit_status": "timeout"},
@@ -195,6 +202,25 @@ class Verdicts(unittest.TestCase):
         for r in recs[5:]:
             r["machine"] = "other"
         self.assertNotCounted(recs, "machine differs")
+        recs = arms()  # the same name on the other level is another field
+        for r in recs[5:]:
+            r["tools"], r["details"]["model"] = "t2", OLD
+        self.assertNotCounted(recs, "tools differs")
+        self.assertNotCounted(recs, "details.model differs")
+
+    def test_inventories_missing_from_every_run_are_not_a_match(self):
+        for key in ("loaded_plugins", "mcp_servers"):
+            recs = arms()
+            for r in recs:
+                del r["details"][key]
+            self.assertNotCounted(recs, f"{key} is not recorded")
+
+    def test_the_same_specialist_on_another_model_is_not_matched(self):
+        recs = arms()
+        for r, model in zip(recs, ["claude-sonnet-5-6"] * 5 + ["claude-haiku-5-5"] * 5):
+            r["details"].update(subagents_used=["reviewer"], model_ids=[r["model"], model])
+            r["details"]["model_evidence"]["specialists"] = [call(model, agent="reviewer")]
+        self.assertNotCounted(recs, "specialists")
 
     def test_an_empty_or_dirty_version_is_not_recorded(self):
         recs = arms()
@@ -275,6 +301,9 @@ class Verdicts(unittest.TestCase):
             recs = arms()
             recs[-1]["details"][key] = value
             self.assertNotCounted(recs, "tokens")
+        recs = arms()
+        recs[-1]["output_tokens"] = 0
+        self.assertNotCounted(recs, "tokens")
         recs = arms()  # what the runner writes when the CLI leaves one cache count out
         recs[-1]["cache_tokens"], recs[-1]["details"]["cache_read_tokens"] = 2000, None
         self.assertNotCounted(recs, "tokens")
@@ -326,7 +355,8 @@ class Cli(unittest.TestCase):
             self.assertEqual(code, 2, out)
             self.assertIn(f"record 2: {key}", out)
             self.assertNotIn("Traceback", out)
-        for key, value in (("model_evidence", "bad"), ("subagents_used", 1), ("model_ids", 1), ("checks_failed_after", 1)):
+        for key, value in (("model_evidence", "bad"), ("subagents_used", 1), ("model_ids", 1), ("checks_failed_after", 1),
+                           ("loaded_plugins", 1), ("mcp_servers", "x")):
             code, out = self.run_cli(json.dumps(receipt(details={key: value})) + "\n", "--vary", "model")
             self.assertEqual(code, 2, out)
             self.assertIn(f"record 1: details.{key}", out)

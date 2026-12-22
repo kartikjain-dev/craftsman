@@ -47,6 +47,8 @@ FIXED_GIT_ENV = {
 EXCLUDES = "__pycache__/\n*.pyc\n.claude/\n"
 VERIFY_CMD = re.compile(r"unittest|pytest|python3? -m|python3? .*test")
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+# Settings that can put another model behind the one asked for. Only their names are recorded.
+MODEL_OVERRIDE_ENV = re.compile(r"^(CLAUDE_CODE_SUBAGENT_MODEL(_FORCE)?|ANTHROPIC_(BASE_URL|MODEL|DEFAULT_\w+_MODEL))$")
 # When the runner itself is launched from a Claude Code session, that session's variables (effort,
 # session id, messaging socket, ...) would leak into both arms. Auth/config variables are kept.
 PARENT_SESSION_ENV = re.compile(
@@ -136,7 +138,8 @@ def claude_cmd(args, arm, prompt):
     cmd = [args.claude, "-p", prompt, "--output-format", "stream-json", "--verbose",
            "--model", args.model, "--restricted", "--permission-mode", "acceptEdits",
            "--tools", "Read,Glob,Grep,Edit,Write,Skill,Agent",
-           "--disallowedTools", "mcp__*", "--strict-mcp-config", "--no-session-persistence"]
+           "--disallowedTools", "mcp__*", "--strict-mcp-config", "--no-session-persistence",
+           "--forward-subagent-text"]  # without it, an agent that only writes text leaves no message naming its model
     if args.effort:
         cmd += ["--effort", args.effort]
     if args.max_budget_usd:
@@ -168,8 +171,56 @@ def run_agent(args, arm, task, work, art):
     return status, time.monotonic() - start
 
 
+def agent_defaults(kind):
+    """The model and effort a craftsman agent's file sets; None where it sets none or isn't ours."""
+    path = PLUGIN_DIR / "agents" / (kind[len("craftsman:"):] + ".md") if kind.startswith("craftsman:") else None
+    if not path or path.parent != PLUGIN_DIR / "agents" or not path.is_file():
+        return None, None
+    front = path.read_text(encoding="utf-8").split("\n---", 1)[0]
+    found = [re.search(rf"^{key}: *([^\s#]+)", front, re.M) for key in ("model", "effort")]
+    return tuple(m.group(1) if m and m.group(1) != "inherit" else None for m in found)
+
+
+def model_evidence(info, model, effort):
+    """Which model each agent was asked to use and which one its messages name (see compare_models.py).
+
+    The CLI documents neither the effort an agent ran at nor a fallback event. So effort_observed stays None, and
+    a fallback is one agent's messages naming more than one model."""
+    if not info["models"].get(None):
+        return None
+    asked = {None: (model, effort)}
+    specialists = []
+    for call_id, kind, caller, wanted in info["agent_calls"]:
+        own_model, own_effort = agent_defaults(kind)
+        above = asked.get(caller, (None, None))
+        asked[call_id] = (wanted or own_model or above[0], own_effort or above[1])
+        specialists.append(dict(agent=kind, **evidence_call(asked[call_id], info["models"].get(call_id))))
+    return {"parent": evidence_call(asked[None], info["models"][None]), "specialists": specialists,
+            "overrides": sorted(k for k, v in os.environ.items() if v and MODEL_OVERRIDE_ENV.search(k)),
+            "fallback": any(len(seen) > 1 for seen in info["models"].values())}
+
+
+def evidence_call(asked, seen):
+    return {"requested": asked[0], "observed": seen[-1] if seen else None, "effort_requested": asked[1], "effort_observed": None}
+
+
+def token_totals(result):
+    """Tokens of every agent. The result's own `usage` leaves out subagents; modelUsage has them. A count that is
+    missing for any model is None, not 0."""
+    models = [m for m in (result.get("modelUsage") or {}).values() if isinstance(m, dict)]
+    out = {}
+    for name, key in (("input", "inputTokens"), ("output", "outputTokens"), ("cache_creation", "cacheCreationInputTokens"),
+                      ("cache_read", "cacheReadInputTokens")):
+        values = [m.get(key) for m in models]
+        out[name] = sum(values) if values and None not in values else None
+    parts = (out["cache_creation"], out["cache_read"])
+    out["cache"] = None if None in parts else sum(parts)
+    return out
+
+
 def parse_transcript(path):
-    info = {"init": {}, "result": {}, "commands": [], "subagents": [], "skills": [], "verified_after_edit": None}
+    info = {"init": {}, "result": {}, "commands": [], "subagents": [], "skills": [], "verified_after_edit": None,
+            "models": {}, "agent_calls": [], "cache_state": None}
     if not path.is_file():
         return info
     pending, last_edit, last_ok_verify = {}, -1, -1
@@ -183,7 +234,14 @@ def parse_transcript(path):
             info["init"] = ev
         elif ev.get("type") == "result":
             info["result"] = ev
-        content = (ev.get("message") or {}).get("content")
+        message, caller = ev.get("message") or {}, ev.get("parent_tool_use_id")
+        if ev.get("type") == "assistant" and message.get("model") not in (None, "<synthetic>"):  # a CLI notice, no model
+            seen = info["models"].setdefault(caller, [])
+            if message["model"] not in seen:
+                seen.append(message["model"])
+            if info["cache_state"] is None and caller is None:
+                info["cache_state"] = "warm" if (message.get("usage") or {}).get("cache_read_input_tokens") else "cold"
+        content = message.get("content")
         if not isinstance(content, list):
             continue
         for block in content:
@@ -195,7 +253,9 @@ def parse_transcript(path):
                 if name == "Bash":
                     pending[block.get("id")] = {"command": inp.get("command", ""), "step": step}
                 elif name in ("Agent", "Task"):
-                    info["subagents"].append(inp.get("subagent_type") or "general-purpose")
+                    kind = inp.get("subagent_type") or "general-purpose"
+                    info["subagents"].append(kind)
+                    info["agent_calls"].append((block.get("id"), kind, caller, inp.get("model")))
                 elif name == "Skill":
                     info["skills"].append(inp.get("skill"))
                 if name in EDIT_TOOLS:
@@ -256,14 +316,14 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
     (art / "commands.json").write_text(redact(json.dumps(info["commands"], indent=2)))
     (art / "checks.json").write_text(json.dumps({"before": before, "after": after, "stderr": redact(check_err)},
                                                 indent=2))
-    res, usage, init = info["result"], info["result"].get("usage") or {}, info["init"]
+    res, tokens, init = info["result"], token_totals(info["result"]), info["init"]
     if status == "ok" and res.get("is_error"):
         status = f"agent_error_{res.get('subtype', 'unknown')}"
     s_before, s_after = scored(before), scored(after)
     record = {
         "run_id": run_id,
         "task_id": task["id"],
-        "arm": arm,
+        "arm": f"{arm}-{args.label}" if args.label else arm,
         "base_sha": base_sha,
         "plugin_version": plugin_version() if arm == "craftsman" else None,
         "model": args.model,
@@ -278,10 +338,9 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
         "changed_files": files,
         "unrelated_files": unrelated,
         "evidence_score": None if info["verified_after_edit"] is None else int(info["verified_after_edit"]),
-        "input_tokens": usage.get("input_tokens"),
-        "output_tokens": usage.get("output_tokens"),
-        "cache_tokens": (usage.get("cache_creation_input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
-        if usage else None,
+        "input_tokens": tokens["input"],
+        "output_tokens": tokens["output"],
+        "cache_tokens": tokens["cache"],
         "duration_seconds": round(seconds, 1),
         "cost_currency": "USD",
         "cost": res.get("total_cost_usd"),
@@ -296,8 +355,11 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
             "seed": None,
             "prompt_sha256": hashlib.sha256(task["prompt"].encode()).hexdigest()[:16],
             "model_ids": sorted((res.get("modelUsage") or {}).keys()),
-            "cache_creation_tokens": usage.get("cache_creation_input_tokens"),
-            "cache_read_tokens": usage.get("cache_read_input_tokens"),
+            "model_evidence": model_evidence(info, args.model, args.effort or "cli-default"),
+            "cache_creation_tokens": tokens["cache_creation"],
+            "cache_read_tokens": tokens["cache_read"],
+            "cache_state": info["cache_state"],
+            "tools": sorted(init["tools"]) if init.get("tools") else None,
             "num_turns": res.get("num_turns"),
             "result_subtype": res.get("subtype"),
             "loaded_plugins": [p.get("name") for p in init.get("plugins") or [] if isinstance(p, dict)],
@@ -323,7 +385,7 @@ def harness_error_record(args, task, arm, cli_version, harness_sha, error):
     """A failed-run record for a run the harness itself could not complete."""
     return {
         "run_id": f"{dt.datetime.utcnow():%Y%m%dT%H%M%SZ}-{task['id']}-{arm}-{uuid.uuid4().hex[:6]}",
-        "task_id": task["id"], "arm": arm, "base_sha": None,
+        "task_id": task["id"], "arm": f"{arm}-{args.label}" if args.label else arm, "base_sha": None,
         "plugin_version": plugin_version() if arm == "craftsman" else None,
         "model": args.model, "effort": args.effort or "cli-default", "cli_version": cli_version,
         "permissions": PERMISSIONS, "exit_status": "harness_error", "tests_pass": False, "regressions": 0,
@@ -357,6 +419,7 @@ def main():
     ap.add_argument("--runs", type=int, default=1, help="runs per task per arm (protocol pilot: >= 5)")
     ap.add_argument("--model", default="haiku", help="same for both arms (alias or full model ID)")
     ap.add_argument("--effort", help="same for both arms; omitted = CLI default")
+    ap.add_argument("--label", help="added to the arm name, to tell variants apart (letters, digits, . and -)")
     ap.add_argument("--max-budget-usd", type=float, default=1.0, help="per-run spend cap passed to claude")
     ap.add_argument("--timeout", type=int, default=900, help="per-run wall-clock limit in seconds")
     ap.add_argument("--out", default=str(HERE / "results"), help="output dir for runs.jsonl and artifacts")
@@ -378,6 +441,8 @@ def main():
 
     if not args.dry_run and not args.live:
         ap.error("select --dry-run or explicitly enable paid model runs with --live")
+    if args.label and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,40}", args.label):
+        ap.error("--label takes letters, digits, . and -")
     if args.live and args.dry_run:
         ap.error("--live and --dry-run cannot be combined")
     tasks = [load_task(t) for t in (args.task or all_task_ids())]
@@ -390,7 +455,7 @@ def main():
     else:
         cli_version = subprocess.run([args.claude, "--version"], capture_output=True, text=True).stdout.strip()
     harness_sha = git(REPO, "rev-parse", "HEAD", check=False).stdout.strip()
-    if git(REPO, "status", "--porcelain", "--", "craftsman-plugin", "craftsman-testbed/benchmark/tasks",
+    if git(REPO, "status", "--porcelain", "--", "craftsman-plugin", "craftsman-testbed/benchmark",
            check=False).stdout.strip():
         harness_sha += "+dirty"
     with open(out_dir / "runs.jsonl", "a") as sink:
