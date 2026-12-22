@@ -56,4 +56,6 @@ The same rules, plus ones for product text and for prompts, are in the `caveats-
 - Use as many list items as there are things. Don't pad to three by reflex.
 - Pick one term for a thing and keep it. Switching synonyms makes the reader wonder whether they mean different things.
 - No dramatic one-line paragraphs, no fake-profound closing line, and no recap of what the reader just read.
+- Bold at most the few words a scanning reader needs. Bold on every line marks nothing.
+- One em dash is punctuation; one in every paragraph is a tic. Use a comma, a colon or a full stop.
 - Use plain verbs: "is" and "has" over "serves as" and "boasts". Drop intensifiers ("truly", "significantly") unless a number backs them.

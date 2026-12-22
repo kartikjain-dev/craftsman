@@ -12,7 +12,7 @@ token or component. Restyling still needs the owner's agreement ("Modernizing an
 - Indigo-to-violet gradients on buttons, headers or backgrounds; gradient-filled headline text.
 - "Premium dark mode": near-black page, soft colored glows, neon accents, tinted shadows.
 - Translucent blurred cards where nothing meaningful sits behind them.
-- Info, success, warning and error boxes in the framework's stock four hues, unrelated to the palette. Color only states that differ, and pair color with a word.
+- Info, success, warning and error boxes in the framework's stock four hues, unrelated to the palette. Color only states that differ, and pair color with text, an icon or a shape change.
 - A border and a large soft shadow on the same card. Use one separator.
 
 ## Shape and layout

@@ -28,9 +28,9 @@ style guide wins where it says something different.
 - No invented specifics: placeholder people, testimonials, or numbers nobody measured.
 
 ## Text a model writes for users
-Prompts are where this kind of slop starts, so review the prompt as well as the output.
+This kind of slop can start in the prompt, so review the prompt as well as the output.
 - A required device becomes a template. "Every chapter must have an analogy and end with a tip" makes every chapter read alike. Say when a device helps and let the content decide.
-- A prompt teaches by its own style: one full of em dashes and bold labels gets them back.
+- A prompt teaches by its own style: one full of em dashes and bold labels tends to get them back.
 - Ask only for markup the screen renders. Asking for `**bold**` when the view shows plain text puts asterisks in front of readers. Before adding a renderer or a stripper, count which markup the stored text really has, and test the look-alikes: `**kwargs`, `a ** 2`, `SELECT *`.
 - Check in code what code can check: leftover markup or JSON, text cut off mid-sentence, a heading repeated as the first line. Don't leave those to a model judge. Run the check over real stored output first: it should catch the broken items and stay silent on good ones.
 

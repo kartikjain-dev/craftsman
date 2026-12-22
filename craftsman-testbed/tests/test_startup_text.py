@@ -241,12 +241,11 @@ class SharedWritingRules(unittest.TestCase):
     def test_docs_writer_copy_matches_the_shared_rules(self):
         # docs-writer keeps its rules inline: it can be refused a read outside the project.
         agent = (PLUGIN / "agents/docs-writer.md").read_text(encoding="utf-8")
-        shared = (PLUGIN / "skills/caveats-and-status/prose.md").read_text(encoding="utf-8").splitlines()
+        shared = (PLUGIN / "skills/caveats-and-status/prose.md").read_text(encoding="utf-8")
+        shared = shared.split("## Say the thing\n", 1)[1].split("## Words inside a product\n", 1)[0].splitlines()
         inline = [l for l in agent.split("### Prose rules\n", 1)[1].splitlines() if l.startswith("- ")]
         self.assertGreaterEqual(len(inline), 10)
-        for rule in inline:
-            with self.subTest(rule=rule[:50]):
-                self.assertIn(rule, shared)
+        self.assertEqual(sorted(inline), sorted(l for l in shared if l.startswith("- ")))
 
 
 if __name__ == "__main__":
