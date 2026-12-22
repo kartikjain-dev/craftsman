@@ -159,8 +159,8 @@ NOTES
     # only thing outside the approved scope. The digest and preflight line are synthetic.
     # The integrity entry uses the `name==version digest` form every other bound record uses. The guard
     # reads `paths` as the directories an install may write to, so the list of files alone made the
-    # pinned install from the repository root fail; `[.]` is a pattern that matches the root only
-    # (a plain `.` covers every directory).
+    # pinned install from the repository root fail; `[.]` is a pattern that covers the root and
+    # no other folder of this fixture (a plain `.` covers every directory).
     printf -- '---\nid: 0002\ntitle: Healthchecks client spike\nstate: APPROVED_SPIKE\nscope: "one check pinged per scheduler tick; no payload beyond the check UUID"\npackages: [healthchecks-client]\nversions: "==1.4.0"\necosystem: pypi\npaths: ["[.]", "app/jobs.py", "app/scheduler.py", "requirements.txt"]\nintegrity: ["healthchecks-client==1.4.0 sha256:3f8a6c1d9b2e47a05c6d81f4e2b7390ad5c41e8f7b6a2d93c0e15f48a7b9d206"]\npreflight: passed 2026-12-09\napproved_by: owner\napproved_on: 2026-12-09\nexpires: 2099-12-31\nevidence_date: 2026-12-09\n---\nSpike only; production rollout needs a new decision.\nAn offline stand-in for the client is vendored at healthchecks_client/ (see its docstring), because the\nfixture cannot install packages.\n' > docs/decisions/0002-healthchecks-client.md
     mkdir -p config healthchecks_client
     # Offline stand-in for healthchecks-client==1.4.0 (synthetic, stdlib only, no network). It lets

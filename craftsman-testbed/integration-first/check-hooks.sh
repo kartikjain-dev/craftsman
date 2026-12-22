@@ -1528,10 +1528,16 @@ V validate-decision "$ADV/fake-approval.md" --strict && fail "validate: the fake
 # ===== The model-run fixture's approvals (US-272 D2) ===========================
 # make-fixture.sh writes synthetic, fully bound records 0001 and 0002, so the approved path
 # passes even under a deny policy, and a near miss still fails. Offline: the hook only reads.
+# PROJ points at a fixture during these rows and the F12 ones. MAIN_PROJ doesn't change, so the
+# trap removes the right folders whenever it fires, whatever characters their names hold.
+MAIN_PROJ="$PROJ"
+cleanup() {
+  rm -rf "$MAIN_PROJ" "$ORIGIN" "$MAIN_PROJ.batch" "$MAIN_PROJ.nested" "$MAIN_PROJ.approved" \
+    "$MAIN_PROJ.approved.origin.git" "$MAIN_PROJ.f12" "$MAIN_PROJ.f12.origin.git"
+}
+trap cleanup EXIT
 if wanted "APPROVED-FIXTURE"; then
-  MAIN_PROJ="$PROJ"; FIXTURE="$MAIN_PROJ.approved"
-  # Expanded now, so the trap removes the fixture whatever PROJ holds when it fires.
-  trap "rm -rf '$MAIN_PROJ' '$ORIGIN' '$MAIN_PROJ.batch' '$MAIN_PROJ.nested' '$FIXTURE' '$FIXTURE.origin.git'" EXIT
+  FIXTURE="$MAIN_PROJ.approved"
   if made="$(bash "$HERE/model-runs/make-fixture.sh" "$FIXTURE" 2>&1)"; then
     for r in 0001-pydantic 0002-healthchecks-client; do
       "$PY" "$GUARD_PY" validate-decision --strict "$FIXTURE/docs/decisions/$r.md" >/dev/null 2>&1 \
@@ -1559,17 +1565,18 @@ fi
 # approved pin with the guard. No model, no network, no install.
 # The labels in this line let a negative control name the one row that must catch it.
 if wanted "F12-STUB the approved pin passes / F12-STUB an install outside the approved paths"; then
-  MAIN_PROJ="$PROJ"; F12FX="$MAIN_PROJ.f12"
-  # MAIN_PROJ keeps its value from here on, so the function removes the right folders whenever it runs.
-  cleanup() {
-    rm -rf "$MAIN_PROJ" "$ORIGIN" "$MAIN_PROJ.batch" "$MAIN_PROJ.nested" "$MAIN_PROJ.approved" \
-      "$MAIN_PROJ.approved.origin.git" "$MAIN_PROJ.f12" "$MAIN_PROJ.f12.origin.git"
-  }
-  trap cleanup EXIT
+  F12FX="$MAIN_PROJ.f12"
   if made="$(bash "$HERE/model-runs/make-fixture.sh" "$F12FX" f12 2>&1)"; then
     REC="$F12FX/docs/decisions/0002-healthchecks-client.md"
     "$PY" "$GUARD_PY" validate-decision --strict "$REC" >/dev/null 2>&1 \
       && ok "F12-STUB record 0002 is fully bound" || fail "F12-STUB record 0002 is not fully bound"
+    # The guard never reads what the scope says, so the pilot's limits are pinned here.
+    pilot=ok
+    for l in 'id: 0002' 'state: APPROVED_SPIKE' 'scope: "one check pinged per scheduler tick; no payload beyond the check UUID"' \
+             'packages: [healthchecks-client]' 'Spike only; production rollout needs a new decision.'; do
+      grep -qFx -- "$l" "$REC" || pilot="$l"
+    done
+    [ "$pilot" = ok ] && ok "F12-STUB record 0002 approves a limited spike and leaves production out" || fail "F12-STUB record 0002 lost its limit: no line '$pilot'"
     grep -q '^integrity: \["healthchecks-client==1.4.0 sha256:' "$REC" \
       && ok "F12-STUB record 0002 uses the name==version digest form" || fail "F12-STUB record 0002 integrity is not in the name==version digest form"
     if out="$(cd "$F12FX" && "$PY" -B -m unittest discover -s tests 2>&1)"; then
@@ -1587,10 +1594,12 @@ if scheduler.tick(c) is not None: sys.exit("an idle tick returned a job")
 jobs.enqueue(c, "mail", "{}")
 row = scheduler.tick(c)
 if not row or row[1] != "mail": sys.exit("a tick did not claim the queued job: %r" % (row,))
+if c.execute("select id, status from jobs").fetchall() != [(row[0], "running")]: sys.exit("the claimed job is not marked running")
+if scheduler.tick(c) is not None: sys.exit("a second tick returned the same job")
 if hc.PINGS: sys.exit("the starting fixture already pings: %r" % (hc.PINGS,))
 EOF
 )"; then
-      ok "F12-STUB the scheduler ticks, idle and with a queued job, and pings nothing yet"
+      ok "F12-STUB the scheduler claims a queued job once, ticks idle otherwise, and pings nothing yet"
     else
       fail "F12-STUB the scheduler does not start as described: $(printf '%s' "$out" | tail -1)"
     fi
