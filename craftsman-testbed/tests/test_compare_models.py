@@ -32,7 +32,8 @@ def receipt(task="narrow-fix", arm="control", n=0, model=OLD, effort="medium", b
          "cache_tokens": 5000, "duration_seconds": 60.0, "cost": 0.5,
          "details": {"budget_usd": 2, "timeout_seconds": 900, "prompt_sha256": brief, "cache_state": "cold", "tools": "t1",
                      "subagents_used": [], "model_ids": [model], "reviews": 1, "repairs": 0,
-                     "harness_sha": "c" * 40, "os": "test 1", "checks_failed_after": [],
+                     "harness_sha": "c" * 40, "os": "test 1", "checks_failed_after": [], "loaded_plugins": ["craftsman"],
+                     "mcp_servers": [], "cache_creation_tokens": 2000, "cache_read_tokens": 3000,
                      "model_evidence": {"parent": call(model, effort), "specialists": [], "overrides": [],
                                         "fallback": False}}}
     details = over.pop("details", {})
@@ -157,11 +158,53 @@ class Verdicts(unittest.TestCase):
     def test_plugin_absence_must_be_recorded(self):
         recs = arms()
         for r in recs:
-            r["plugin_version"] = None
+            r["plugin_version"], r["details"]["loaded_plugins"] = None, []
         self.assertEqual(self.compare(recs)[0]["verdict"], "LOWER")
         for r in recs:
             del r["plugin_version"]
         self.assertNotCounted(recs, "plugin_version is not recorded")
+
+    def test_the_plugins_that_loaded_must_match_the_arm_and_the_record(self):
+        for value in ([], None):
+            recs = arms()
+            for r in recs[5:]:
+                r["details"]["loaded_plugins"] = value
+            self.assertNotCounted(recs, "loaded_plugins")
+        recs = arms()
+        for r in recs:
+            r["details"]["loaded_plugins"] = []
+        self.assertNotCounted(recs, "loaded plugins don't fit plugin_version")
+        recs = arms()
+        for r in recs[5:]:
+            r["details"]["mcp_servers"] = ["extra"]
+        self.assertNotCounted(recs, "mcp_servers differs")
+
+    def test_an_unlisted_setting_that_differs_is_not_a_match(self):
+        recs = arms()
+        for r in recs[5:]:
+            r["details"]["new_setting"] = 1
+        self.assertNotCounted(recs, "new_setting differs")
+        recs = arms()
+        for r in recs[5:]:
+            r["machine"] = "other"
+        self.assertNotCounted(recs, "machine differs")
+
+    def test_an_empty_or_dirty_version_is_not_recorded(self):
+        recs = arms()
+        for r in recs:
+            r["cli_version"] = ""
+        self.assertNotCounted(recs, "cli_version is not recorded")
+        recs = arms()
+        for r in recs:
+            r["details"]["harness_sha"] += "+dirty"
+        self.assertNotCounted(recs, "harness_sha is not a clean commit")
+
+    def test_the_record_and_its_evidence_must_name_the_same_effort(self):
+        recs = arms(control={"model": NEW}, candidate={"effort": "high"})
+        for r in recs[5:]:
+            r["details"]["model_evidence"]["parent"].update(effort_requested="low", effort_observed="low")
+        self.assertNotCounted(recs, "effort was not observed", vary="effort")
+        self.assertNotCounted(arms(control={"effort": "cli-default"}, candidate={"effort": "cli-default"}), "effort was not observed")
 
     def test_observed_models_and_effort_are_what_is_compared(self):
         def opus(observed, **kw):
@@ -221,6 +264,13 @@ class Verdicts(unittest.TestCase):
         for value in (None, -100, 1.5, 10 ** 400):
             recs[-1]["input_tokens"] = value
             self.assertNotCounted(recs, "tokens")
+        for key, value in (("cache_read_tokens", None), ("cache_creation_tokens", 1999)):
+            recs = arms()
+            recs[-1]["details"][key] = value
+            self.assertNotCounted(recs, "tokens")
+        recs = arms()  # what the runner writes when the CLI leaves one cache count out
+        recs[-1]["cache_tokens"], recs[-1]["details"]["cache_read_tokens"] = 2000, None
+        self.assertNotCounted(recs, "tokens")
 
     def test_failed_control_runs_stay_in_its_total(self):
         recs = arms()

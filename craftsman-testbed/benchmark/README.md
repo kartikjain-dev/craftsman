@@ -105,10 +105,11 @@ python3 compare_models.py results/runs.jsonl --control A --candidate B --vary mo
 
 Per task it prints `LOWER`, `NOT LOWER` or `NOT COUNTED` for tokens per accepted run. Failed runs stay in
 the totals. A task is `NOT COUNTED`, with every reason listed, when a run in either arm fails a gate, a run
-is missing, a listed setting differs or was not recorded, or the models that ran are `unknown` or
-`overridden`. The settings are the starting commit, plugin, CLI and harness versions, OS, permissions,
-tools, budget, timeout, cache state, brief, and the requested and observed model and effort. Each arm's
-model labels (`parent-only`, `mixed`, ...) are listed together. The runner does not
+is missing, a setting differs, or the models that ran are `unknown` or `overridden`. Every recorded field
+that isn't an outcome is a setting. These must also be present: the starting commit, the plugin, CLI and
+harness versions, OS, permissions, tools, loaded plugins and MCP servers, budget, timeout, cache state,
+brief, and the requested and observed model and effort. Each arm's model labels (`parent-only`, `mixed`,
+...) are listed together. The runner does not
 record per-agent models, brief variants, cache state or the tool set yet, so its records are not counted
 until it does; aggregate `modelUsage` can't show which specialist used which model.
 

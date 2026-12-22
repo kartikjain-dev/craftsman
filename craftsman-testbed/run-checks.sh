@@ -386,8 +386,8 @@ fi
 
 # ---------------------------------------------------------------------------
 # benchmark/compare_models.py, on synthetic records only (no model)
-# Proves: failed gates, unknown or overridden models, unmatched controls and
-# missing runs are never counted as an improvement
+# Covers: a failed gate in either arm, unknown or overridden models, settings that
+# differ or are missing, incomplete token counts and missing runs are not counted
 # ---------------------------------------------------------------------------
 if pybin=$(pick_python); then
   if compare_out=$("$pybin" -B "$TESTBED/tests/test_compare_models.py" 2>&1); then

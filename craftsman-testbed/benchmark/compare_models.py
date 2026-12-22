@@ -5,7 +5,8 @@
 
 Offline: reads the records, calls no model. Per task it prints LOWER, NOT LOWER or NOT COUNTED (with every
 reason) for tokens per accepted run. A run in either arm that failed a gate, whose models are unknown or
-overridden, or whose settings don't match makes the task NOT COUNTED. Failed runs stay in the totals.
+overridden, or whose settings don't match makes the task NOT COUNTED. Every field that isn't a known
+outcome counts as a setting, so a new one can't differ unnoticed. Failed runs stay in the totals.
 Models and effort are compared as observed, not as requested. Descriptive only: no significance test.
 
 Each record needs details.model_evidence, because aggregate modelUsage can't say which agent ran on what:
@@ -20,7 +21,15 @@ import json
 ALIASES = ("fable", "opus", "sonnet", "haiku")
 VARIES = {"model": "model", "effort": "effort", "brief": "prompt_sha256"}
 TOP_KEYS = ("base_sha", "plugin_version", "cli_version", "permissions", "model", "effort")
-DETAIL_KEYS = ("budget_usd", "timeout_seconds", "cache_state", "tools", "prompt_sha256", "harness_sha", "os")
+DETAIL_KEYS = ("budget_usd", "timeout_seconds", "cache_state", "tools", "prompt_sha256", "harness_sha", "os",
+               "loaded_plugins", "mcp_servers")
+# What a run produces. Any other field is a setting and must match, whether listed above or not.
+OUTCOMES = {"run_id", "task_id", "arm", "exit_status", "tests_pass", "regressions", "added_lines", "deleted_lines",
+            "changed_files", "unrelated_files", "evidence_score", "input_tokens", "output_tokens", "cache_tokens",
+            "duration_seconds", "cost", "artifact_link", "details"}
+DETAIL_OUTCOMES = {"timestamp_utc", "model_ids", "model_evidence", "cache_creation_tokens", "cache_read_tokens", "num_turns",
+                   "result_subtype", "subagents_used", "skills_used", "commands_run", "commands_failed",
+                   "visible_tests_exit_after", "checks_failed_after", "info_checks_after", "reviews", "repairs"}
 MAX_COUNT = 10 ** 12  # a larger token count is a broken record
 OBSERVED = {"model": "observed parent model", "effort": "observed parent effort"}
 
@@ -103,6 +112,19 @@ def count(v):
     return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX_COUNT
 
 
+def cache_tokens(r):
+    """The cached tokens, or None unless both parts were recorded and add up: the runner sums a missing part as 0."""
+    parts = [r["details"].get(k) for k in ("cache_creation_tokens", "cache_read_tokens")]
+    return r.get("cache_tokens") if all(map(count, parts)) and sum(parts) == r.get("cache_tokens") else None
+
+
+def effort_seen(r):
+    """Every agent ran at the effort it was given, and the parent's is the one the record names."""
+    cs = calls(r)
+    return bool(cs) and cs[0].get("effort_requested") == r.get("effort") and all(
+        c.get("effort_observed") not in (None, "", "cli-default") and c["effort_observed"] == c.get("effort_requested") for c in cs)
+
+
 def number(v):
     return count(v) or isinstance(v, float) and 0 <= v <= MAX_COUNT
 
@@ -111,7 +133,7 @@ def totals(runs):
     details = [r["details"] for r in runs]
     accepted = sum(not failed_gates(r) for r in runs)
     out = {"runs": len(runs), "accepted": accepted, "labels": sorted({evidence_label(r)[0] for r in runs})}
-    for name, values in (("fresh", [r.get("input_tokens") for r in runs]), ("cached", [r.get("cache_tokens") for r in runs]),
+    for name, values in (("fresh", [r.get("input_tokens") for r in runs]), ("cached", [cache_tokens(r) for r in runs]),
                          ("output", [r.get("output_tokens") for r in runs]), ("seconds", [r.get("duration_seconds") for r in runs]),
                          ("cost", [r.get("cost") for r in runs]), ("reviews", [d.get("reviews") for d in details]),
                          ("repairs", [d.get("repairs") for d in details])):
@@ -143,18 +165,29 @@ def compare(records, control, candidate, vary, runs):
             label, why = evidence_label(r)
             if label in ("unknown", "overridden"):
                 reasons.append(f"{r['run_id']}: models {label} ({why})")
-            if any(not c.get("effort_observed") or c["effort_observed"] != c.get("effort_requested") for c in calls(r)):
+            if not effort_seen(r):
                 reasons.append(f"{r['run_id']}: the requested effort was not observed")
+            loaded = [str(p).split("@")[0] for p in r["details"].get("loaded_plugins") or []]
+            if ("craftsman" in loaded) != bool(r.get("plugin_version")):
+                reasons.append(f"{r['run_id']}: the loaded plugins don't fit plugin_version")
+            if str(r["details"].get("harness_sha")).endswith("+dirty"):
+                reasons.append(f"{r['run_id']}: harness_sha is not a clean commit")
         # The arm without the plugin records null for it; a record without the key says nothing.
         sources = {k: (lambda r, k=k: r.get(k)) for k in TOP_KEYS}
         sources["plugin_version"] = lambda r: r["plugin_version"] or "none" if "plugin_version" in r else None
         sources.update({k: (lambda r, k=k: r["details"].get(k)) for k in DETAIL_KEYS})
         sources[OBSERVED["model"]] = lambda r: (calls(r) or [{}])[0].get("observed")
         sources[OBSERVED["effort"]] = lambda r: (calls(r) or [{}])[0].get("effort_observed")
+        required = set(sources)
+        for key in sorted({k for r in group for k in r} - OUTCOMES - required):
+            sources[key] = lambda r, k=key: r.get(k)
+        for key in sorted({k for r in group for k in r["details"]} - DETAIL_OUTCOMES - set(sources)):
+            sources[key] = lambda r, k=key: r["details"].get(k)
         for key, src in sources.items():
             varied = key if key in (VARIES[vary], OBSERVED.get(vary)) else None
-            left, right = {json.dumps(src(r)) for r in a}, {json.dumps(src(r)) for r in b}
-            if "null" in left | right:
+            left, right = ({json.dumps(sorted(map(str, v)) if isinstance(v, list) else v, sort_keys=True)
+                            for v in map(src, rs)} for rs in (a, b))
+            if key in required and {"null", '""'} & (left | right):
                 reasons.append(f"{key} is not recorded for every run")
             elif len(left) > 1 or len(right) > 1:
                 reasons.append(f"{key} changes within an arm")
