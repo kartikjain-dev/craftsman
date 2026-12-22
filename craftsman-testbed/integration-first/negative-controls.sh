@@ -448,6 +448,9 @@ py_mutant "a program-starting reader after a loop counts as reading (PROGRAM)" "
 py_mutant "validate-decision reads a flag before the file as the file (US-272)" "APPROVED-FIXTURE" '"else _read(files[0])"' '"else _read(argv[1])"'
 py_mutant "a record's integrity entry for name==version is not matched (US-272)" "APPROVED-FIXTURE" '"n, v = who.split(\"==\", 1)"' '"n, v = who, \"\""'
 py_mutant "an extra of an approved pip package counts as approved (US-272)" "APPROVED-FIXTURE" '"    if extras:  # an extra"' '"    if False:  # an extra"'
+py_mutant "an approval whose paths are ** covers no install directory (US-189)" "APPROVED-FIXTURE" '"        if g in (\"**\", \"*\", \".\", \"./\", \"/\") or fnmatch.fnmatch(where, g):"' '"        if fnmatch.fnmatch(where, g) and g != \"**\":"'
+py_mutant "an approval's paths cover every install directory (US-189 F12 fixture)" "F12-STUB an install outside the approved paths" '"        if g in (\"**\", \"*\", \".\", \"./\", \"/\") or fnmatch.fnmatch(where, g):"' '"        if True:"'
+py_mutant "a record's integrity entry for name==version is not matched (US-189 F12 fixture)" "F12-STUB the approved pin passes" '"n, v = who.split(\"==\", 1)"' '"n, v = who, \"\""'
 # The climb refusal's negative controls are the NESTED-CLIMB mutants after the BATCH-READ ones: a nested
 # repository is where reading a `..` one level too high changes the verdict.
 # Mutants started in the background: wait, then print and count their results in order.

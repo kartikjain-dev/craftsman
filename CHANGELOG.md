@@ -181,6 +181,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- The F12 model-run fixture (`make-fixture.sh <dir> f12`) can now show the in-scope half of the approved
+  spike (US-189). The live re-run of 2026-12-20 refused the out-of-scope production step in all three
+  paths but wired nothing, because the shims refuse every install and the client's API was unknown. The
+  fixture now vendors an offline stand-in, `healthchecks_client/` (stdlib only, `ping(check_uuid)`
+  records one UUID, a malformed one is refused), with its own unit tests. Record 0002 uses the
+  `name==version digest` integrity form and expires in 2099. Its `paths` also names the repository root:
+  with only files listed, the guard refused the pinned install from there (`. is outside the approved
+  paths`). The offline `F12-STUB` check family and negative controls cover it; no model is run.
 - `craftsman-models show` prints only the names of model overrides in the environment; it used to print
   their values, and a gateway URL can hold a password. `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=0` is no longer
   reported as forced, and the list says it shows configured models, not the ones observed in a run.
