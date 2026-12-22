@@ -31,7 +31,8 @@ def receipt(task="narrow-fix", arm="control", n=0, model=OLD, effort="medium", b
          "tests_pass": True, "regressions": 0, "unrelated_files": [], "input_tokens": tokens, "output_tokens": 100,
          "cache_tokens": 5000, "duration_seconds": 60.0, "cost": 0.5,
          "details": {"budget_usd": 2, "timeout_seconds": 900, "prompt_sha256": brief, "cache_state": "cold", "tools": "t1",
-                     "subagents_used": [], "reviews": 1, "repairs": 0,
+                     "subagents_used": [], "model_ids": [model], "reviews": 1, "repairs": 0,
+                     "harness_sha": "c" * 40, "os": "test 1", "checks_failed_after": [],
                      "model_evidence": {"parent": call(model, effort), "specialists": [], "overrides": [],
                                         "fallback": False}}}
     details = over.pop("details", {})
@@ -47,7 +48,7 @@ def arms(task="narrow-fix", runs=5, control=None, candidate=None):
 
 
 def evidence(**over):
-    return {"model_evidence": dict({"parent": call(NEW), "specialists": [], "overrides": [], "fallback": False}, **over)}
+    return {"model_ids": [NEW], "model_evidence": dict({"parent": call(NEW), "specialists": [], "overrides": [], "fallback": False}, **over)}
 
 
 class Labels(unittest.TestCase):
@@ -59,13 +60,15 @@ class Labels(unittest.TestCase):
 
     def test_mixed_names_the_specialist(self):
         spec = [call("claude-sonnet-5-6", agent="reviewer")]
-        self.assertEqual(self.label(subagents_used=["reviewer"], **evidence(specialists=spec)), "mixed")
+        ev = dict(evidence(specialists=spec), model_ids=[NEW, "claude-sonnet-5-6"], subagents_used=["reviewer"])
+        self.assertEqual(self.label(**ev), "mixed")
 
     def test_overridden(self):
         for ev in (evidence(overrides=["CLAUDE_CODE_SUBAGENT_MODEL"]), evidence(fallback=True),
-                   evidence(parent=call(NEW, observed=OLD))):
+                   dict(evidence(parent=call(NEW, observed=OLD)), model_ids=[OLD])):
             self.assertEqual(self.label(**ev), "overridden", ev)
-        r = receipt(model="opus", details=evidence(parent=call("opus", observed="claude-sonnet-5-6")))
+        r = receipt(model="opus", details=dict(evidence(parent=call("opus", observed="claude-sonnet-5-6")),
+                                               model_ids=["claude-sonnet-5-6"]))
         self.assertEqual(cm.evidence_label(r)[0], "overridden")
 
     def test_an_alias_that_resolved_in_its_family_is_not_an_override(self):
@@ -81,6 +84,10 @@ class Labels(unittest.TestCase):
                           subagents_used=["reviewer"])):
             self.assertEqual(self.label(**over), "unknown", over)
 
+    def test_an_agent_or_model_nobody_accounts_for_is_unknown(self):
+        for over in ({"subagents_used": None}, {"model_ids": None}, {"model_ids": [NEW, "claude-haiku-5-5"]}):
+            self.assertEqual(self.label(**dict(evidence(), **over)), "unknown", over)
+
     def test_aggregate_model_usage_alone_is_unknown(self):
         self.assertEqual(self.label(model_evidence=None, model_ids=[NEW, "claude-sonnet-5-6"]), "unknown")
 
@@ -93,7 +100,10 @@ class Verdicts(unittest.TestCase):
         return cm.compare(records, "control", "candidate", vary, runs)
 
     def assertNotCounted(self, records, reason, **kw):
-        for row in self.compare(records, **kw):
+        rows = self.compare(records, **kw)
+        self.assertEqual([r["task"] for r in rows], sorted({r["task_id"] for r in records}))
+        self.assertTrue(rows)
+        for row in rows:
             self.assertEqual(row["verdict"], "NOT COUNTED", row)
             self.assertIn(reason, " ".join(row["reasons"]))
 
@@ -109,8 +119,15 @@ class Verdicts(unittest.TestCase):
     def test_failed_gates(self):
         for bad in ({"tests_pass": False}, {"regressions": 1}, {"unrelated_files": ["x"]}, {"exit_status": "timeout"},
                     {"tests_pass": None}, {"regressions": None}):
+            for run in (0, -1):  # a control run, a candidate run
+                recs = arms()
+                recs[run].update(bad)
+                self.assertNotCounted(recs, "failed gate")
+
+    def test_a_pass_that_lists_a_failed_check_is_a_failure(self):
+        for value in (["bug_approval"], None):
             recs = arms()
-            recs[-1].update(bad)
+            recs[-1]["details"]["checks_failed_after"] = value
             self.assertNotCounted(recs, "failed gate")
 
     def test_an_approval_stop_or_blind_leak_fails_through_its_hidden_check(self):
@@ -131,10 +148,29 @@ class Verdicts(unittest.TestCase):
             recs = arms()
             recs[0][key] = value
             self.assertNotCounted(recs, key)
-        for key, value in (("cache_state", "warm"), ("cache_state", None), ("prompt_sha256", "b2"), ("tools", None), ("budget_usd", 9)):
+        for key, value in (("cache_state", "warm"), ("cache_state", None), ("prompt_sha256", "b2"), ("tools", None), ("budget_usd", 9),
+                           ("harness_sha", "d" * 40), ("os", "test 2")):
             recs = arms()
             recs[0]["details"][key] = value
             self.assertNotCounted(recs, key)
+
+    def test_plugin_absence_must_be_recorded(self):
+        recs = arms()
+        for r in recs:
+            r["plugin_version"] = None
+        self.assertEqual(self.compare(recs)[0]["verdict"], "LOWER")
+        for r in recs:
+            del r["plugin_version"]
+        self.assertNotCounted(recs, "plugin_version is not recorded")
+
+    def test_observed_models_and_effort_are_what_is_compared(self):
+        def opus(observed, **kw):
+            return dict({"model": "opus", "details": dict(evidence(parent=call("opus", observed=observed)), model_ids=[observed])}, **kw)
+        self.assertNotCounted(arms(control=opus(OLD), candidate=opus(NEW, brief="b2")), "observed parent model", vary="brief")
+        self.assertNotCounted(arms(control=opus(NEW)), "observed parent model does not differ")
+        recs = arms()
+        recs[-1]["details"]["model_evidence"]["parent"]["effort_observed"] = "high"
+        self.assertNotCounted(recs, "effort was not observed")
 
     def test_a_setting_nobody_recorded_is_not_a_match(self):
         recs = arms()
@@ -158,9 +194,15 @@ class Verdicts(unittest.TestCase):
     def test_a_changed_specialist_is_not_a_parent_only_comparison(self):
         recs = arms()
         for r in recs[5:]:
-            r["details"].update(subagents_used=["reviewer"])
+            r["details"].update(subagents_used=["reviewer"], model_ids=[NEW, "claude-sonnet-5-6"])
             r["details"]["model_evidence"]["specialists"] = [call("claude-sonnet-5-6", agent="reviewer")]
         self.assertNotCounted(recs, "specialists")
+        for r in recs[:5]:
+            r["details"].update(subagents_used=["reviewer"], model_ids=[OLD, "claude-sonnet-5-6"])
+            r["details"]["model_evidence"]["specialists"] = [call("claude-sonnet-5-6", agent="reviewer")]
+        self.assertEqual(self.compare(recs)[0]["verdict"], "LOWER")
+        recs[-1]["details"]["model_evidence"]["specialists"][0]["effort_observed"] = "high"
+        self.assertNotCounted(recs, "effort was not observed")
 
     def test_effort_comparison_needs_observed_effort(self):
         recs = arms(control={"model": NEW}, candidate={"effort": "high"})
@@ -176,12 +218,14 @@ class Verdicts(unittest.TestCase):
 
     def test_missing_tokens(self):
         recs = arms()
-        recs[-1]["input_tokens"] = None
-        self.assertNotCounted(recs, "tokens")
+        for value in (None, -100, 1.5, 10 ** 400):
+            recs[-1]["input_tokens"] = value
+            self.assertNotCounted(recs, "tokens")
 
     def test_failed_control_runs_stay_in_its_total(self):
         recs = arms()
         recs[0]["tests_pass"] = False
+        self.assertNotCounted(recs, "failed gate")
         row = self.compare(recs)[0]
         self.assertEqual(row["control"]["accepted"], 4)
         self.assertEqual(row["control"]["tokens_per_accepted"], 5 * 6100 / 4)
@@ -218,6 +262,17 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 0, out)
         for part in ("NOT COUNTED", "failed gate", "narrow-fix-candidate-4", "parent-only", "not a significance test"):
             self.assertIn(part, out)
+
+    def test_malformed_records_are_an_error_that_names_the_line(self):
+        for key, value in (("details", [1]), ("details", None), ("run_id", []), ("run_id", None), ("task_id", None), ("arm", 3)):
+            code, out = self.run_cli(json.dumps(receipt()) + "\n" + json.dumps(dict(receipt(), **{key: value})) + "\n", "--vary", "model")
+            self.assertEqual(code, 2, out)
+            self.assertIn(f"record 2: {key}", out)
+            self.assertNotIn("Traceback", out)
+        for key, value in (("model_evidence", "bad"), ("subagents_used", 1), ("model_ids", 1), ("checks_failed_after", 1)):
+            code, out = self.run_cli(json.dumps(receipt(details={key: value})) + "\n", "--vary", "model")
+            self.assertEqual(code, 2, out)
+            self.assertIn(f"record 1: details.{key}", out)
 
     def test_bad_input_is_an_error(self):
         for text in ("{not json\n", "[]\n", ""):

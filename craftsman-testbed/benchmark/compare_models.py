@@ -4,14 +4,15 @@
     python3 compare_models.py results/runs.jsonl --control A --candidate B --vary model|effort|brief [--runs 5]
 
 Offline: reads the records, calls no model. Per task it prints LOWER, NOT LOWER or NOT COUNTED (with every
-reason) for tokens per accepted run. A candidate run that failed a gate, a run whose models are unknown or
-overridden, or a control that isn't matched is NOT COUNTED. Failed control runs stay in the control's total.
-Descriptive only: this is not a significance test.
+reason) for tokens per accepted run. A run in either arm that failed a gate, whose models are unknown or
+overridden, or whose settings don't match makes the task NOT COUNTED. Failed runs stay in the totals.
+Models and effort are compared as observed, not as requested. Descriptive only: no significance test.
 
 Each record needs details.model_evidence, because aggregate modelUsage can't say which agent ran on what:
     {"parent": CALL, "specialists": [CALL + "agent"], "overrides": [setting names], "fallback": true|false}
     CALL = {"requested", "observed", "effort_requested", "effort_observed"}
-run_bench.py does not write it yet, so its records are labelled unknown.
+details.model_ids must hold no other model. run_bench.py does not write model_evidence yet, so its records
+are labelled unknown.
 """
 import argparse
 import json
@@ -19,8 +20,31 @@ import json
 ALIASES = ("fable", "opus", "sonnet", "haiku")
 VARIES = {"model": "model", "effort": "effort", "brief": "prompt_sha256"}
 TOP_KEYS = ("base_sha", "plugin_version", "cli_version", "permissions", "model", "effort")
-DETAIL_KEYS = ("budget_usd", "timeout_seconds", "cache_state", "tools", "prompt_sha256")
-MAY_BE_NONE = ("plugin_version",)  # the arm without the plugin records none
+DETAIL_KEYS = ("budget_usd", "timeout_seconds", "cache_state", "tools", "prompt_sha256", "harness_sha", "os")
+MAX_COUNT = 10 ** 12  # a larger token count is a broken record
+OBSERVED = {"model": "observed parent model", "effort": "observed parent effort"}
+
+
+def malformed(record):
+    """The first field whose type would make scoring meaningless, or None."""
+    for key in ("run_id", "task_id", "arm"):
+        if not isinstance(record.get(key), str) or not record[key]:
+            return key
+    details = record.get("details")
+    if not isinstance(details, dict):
+        return "details"
+    if not isinstance(details.get("model_evidence"), (dict, type(None))):
+        return "details.model_evidence"
+    for key in ("subagents_used", "model_ids", "checks_failed_after"):
+        if not isinstance(details.get(key), (list, type(None))):
+            return f"details.{key}"
+    return None
+
+
+def calls(record):
+    ev = record["details"].get("model_evidence") or {}
+    specialists = ev.get("specialists")
+    return [c for c in [ev.get("parent")] + (specialists if isinstance(specialists, list) else []) if isinstance(c, dict)]
 
 
 def substituted(call):
@@ -42,8 +66,11 @@ def evidence_label(record):
             return "unknown", "a model was not observed"
     if parent["requested"] != record.get("model"):
         return "unknown", "the evidence names another parent model than the record"
-    if sorted(str(s.get("agent")) for s in specialists) != sorted(map(str, details.get("subagents_used") or [])):
-        return "unknown", "a specialist that ran has no model evidence"
+    if details.get("subagents_used") is None or sorted(str(s.get("agent")) for s in specialists) != \
+            sorted(map(str, details["subagents_used"])):
+        return "unknown", "the specialists that ran and the model evidence differ"
+    if details.get("model_ids") is None or {str(m) for m in details["model_ids"]} - {c["observed"] for c in [parent] + specialists}:
+        return "unknown", "a model ran that no agent accounts for"
     if ev["overrides"]:
         return "overridden", "set by " + ", ".join(map(str, ev["overrides"]))
     if ev["fallback"] or any(substituted(c) for c in [parent] + specialists):
@@ -57,8 +84,9 @@ def failed_gates(r):
     out = []
     if r.get("exit_status") != "ok":
         out.append(f"exit {r.get('exit_status')}")
-    if r.get("tests_pass") is not True:
-        out.append(", ".join((r.get("details") or {}).get("checks_failed_after") or ["hidden checks"]))
+    failed = r["details"].get("checks_failed_after")
+    if r.get("tests_pass") is not True or failed != []:
+        out.append(", ".join(map(str, failed or ["hidden checks"])))
     if r.get("regressions") != 0:
         out.append("regressions")
     if r.get("unrelated_files") != []:
@@ -67,54 +95,66 @@ def failed_gates(r):
 
 
 def specialists_of(r):
-    ev = (r.get("details") or {}).get("model_evidence") or {}
-    return tuple(sorted((str(s.get("agent")), str(s.get("observed")), str(s.get("effort_requested")))
-                        for s in ev.get("specialists") or [] if isinstance(s, dict)))
+    return tuple(sorted((str(c["agent"]), str(c.get("observed")), str(c.get("effort_observed")))
+                        for c in calls(r) if "agent" in c))
+
+
+def count(v):
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX_COUNT
 
 
 def number(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return count(v) or isinstance(v, float) and 0 <= v <= MAX_COUNT
 
 
 def totals(runs):
-    details = [r.get("details") or {} for r in runs]
+    details = [r["details"] for r in runs]
     accepted = sum(not failed_gates(r) for r in runs)
     out = {"runs": len(runs), "accepted": accepted, "labels": sorted({evidence_label(r)[0] for r in runs})}
     for name, values in (("fresh", [r.get("input_tokens") for r in runs]), ("cached", [r.get("cache_tokens") for r in runs]),
                          ("output", [r.get("output_tokens") for r in runs]), ("seconds", [r.get("duration_seconds") for r in runs]),
                          ("cost", [r.get("cost") for r in runs]), ("reviews", [d.get("reviews") for d in details]),
                          ("repairs", [d.get("repairs") for d in details])):
-        out[name] = sum(values) if values and all(map(number, values)) else None
+        valid = count if name in ("fresh", "cached", "output") else number
+        out[name] = sum(values) if values and all(map(valid, values)) else None
     parts = [out[k] for k in ("fresh", "cached", "output")]
     out["tokens_per_accepted"] = sum(parts) / accepted if accepted and None not in parts else None
     return out
 
 
 def compare(records, control, candidate, vary, runs):
-    records = [r for r in records if r.get("arm") in (control, candidate) and not (r.get("details") or {}).get("dry_run")]
+    for i, r in enumerate(records, 1):
+        if malformed(r):
+            raise ValueError(f"record {i}: {malformed(r)} is missing or has the wrong type")
+    records = [r for r in records if r["arm"] in (control, candidate) and not r["details"].get("dry_run")]
     rows = []
-    for task in sorted({str(r.get("task_id")) for r in records}):
-        group = sorted((r for r in records if str(r.get("task_id")) == task), key=lambda r: str(r.get("run_id")))
+    for task in sorted({r["task_id"] for r in records}):
+        group = sorted((r for r in records if r["task_id"] == task), key=lambda r: r["run_id"])
         a, b = ([r for r in group if r["arm"] == arm] for arm in (control, candidate))
         reasons = []
         for arm, rs in ((control, a), (candidate, b)):
             if len(rs) < runs:
                 reasons.append(f"{arm}: {len(rs)} of {runs} runs recorded")
-        ids = [r.get("run_id") for r in group]
-        if None in ids or len(set(ids)) != len(ids):
-            reasons.append("missing or duplicate run_id")
-        for r in b:
-            for gate in failed_gates(r):
-                reasons.append(f"{r.get('run_id')}: failed gate ({gate})")
+        if len({r["run_id"] for r in group}) != len(group):
+            reasons.append("duplicate run_id")
         for r in group:
+            for gate in failed_gates(r):
+                reasons.append(f"{r['run_id']}: failed gate ({gate})")
             label, why = evidence_label(r)
             if label in ("unknown", "overridden"):
-                reasons.append(f"{r.get('run_id')}: models {label} ({why})")
-        varied = VARIES[vary]
-        for key in TOP_KEYS + DETAIL_KEYS:
-            src = (lambda r: r.get(key)) if key in TOP_KEYS else (lambda r: (r.get("details") or {}).get(key))
+                reasons.append(f"{r['run_id']}: models {label} ({why})")
+            if any(not c.get("effort_observed") or c["effort_observed"] != c.get("effort_requested") for c in calls(r)):
+                reasons.append(f"{r['run_id']}: the requested effort was not observed")
+        # The arm without the plugin records null for it; a record without the key says nothing.
+        sources = {k: (lambda r, k=k: r.get(k)) for k in TOP_KEYS}
+        sources["plugin_version"] = lambda r: r["plugin_version"] or "none" if "plugin_version" in r else None
+        sources.update({k: (lambda r, k=k: r["details"].get(k)) for k in DETAIL_KEYS})
+        sources[OBSERVED["model"]] = lambda r: (calls(r) or [{}])[0].get("observed")
+        sources[OBSERVED["effort"]] = lambda r: (calls(r) or [{}])[0].get("effort_observed")
+        for key, src in sources.items():
+            varied = key if key in (VARIES[vary], OBSERVED.get(vary)) else None
             left, right = {json.dumps(src(r)) for r in a}, {json.dumps(src(r)) for r in b}
-            if "null" in left | right and key not in MAY_BE_NONE:
+            if "null" in left | right:
                 reasons.append(f"{key} is not recorded for every run")
             elif len(left) > 1 or len(right) > 1:
                 reasons.append(f"{key} changes within an arm")
@@ -124,11 +164,6 @@ def compare(records, control, candidate, vary, runs):
                 reasons.append(f"{key} differs between the arms")
         if len({specialists_of(r) for r in group}) > 1:
             reasons.append("specialists, their models or effort differ between runs")
-        if vary == "effort":
-            for r in group:
-                call = ((r.get("details") or {}).get("model_evidence") or {}).get("parent") or {}
-                if call.get("effort_observed") != r.get("effort"):
-                    reasons.append(f"{r.get('run_id')}: the requested effort was not observed")
         ta, tb = totals(a), totals(b)
         if not ta["accepted"] or not tb["accepted"]:
             reasons.append("an arm has no accepted run")
@@ -156,7 +191,10 @@ def main():
         ap.error(f"cannot read {args.jsonl}: {exc}")
     if not records or not all(isinstance(r, dict) for r in records):
         ap.error("the file must hold one JSON object per line")
-    rows = compare(records, args.control, args.candidate, args.vary, args.runs)
+    try:
+        rows = compare(records, args.control, args.candidate, args.vary, args.runs)
+    except ValueError as exc:
+        ap.error(str(exc))
     if not rows:
         ap.error("no real runs for these arms")
     for row in rows:
