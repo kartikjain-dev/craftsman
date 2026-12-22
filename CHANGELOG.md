@@ -181,6 +181,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- `spec_verify.py` treats a reconciler as the reviewer when the names or sessions only look different: another
+  kind of dash, full-width letters or invisible characters (US-267). The leakage check is unchanged, and the
+  threat model now says it does not see through such spellings.
 - Read loops and listing finds next to the policy count as reads when they only read (US-189).
   - A `find` with only selecting or printing options, piped into `wc`/`head`/`tail`/`grep`/`cut`/`nl`/`sort`
     (no output file, temporary directory or compress program), is a read. `-exec`, `-delete`, `-fprint`,
