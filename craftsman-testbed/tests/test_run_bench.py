@@ -244,7 +244,7 @@ class Interrupted(unittest.TestCase):
                                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                       # a background shell starts its jobs with SIGINT ignored
                                       preexec_fn=lambda: [signal.signal(s, signal.SIG_IGN if nohup and s == signal.SIGHUP else signal.SIG_DFL)
-                                                          for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)])
+                                                          for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)])
             pids = []
             try:
                 deadline = time.monotonic() + 30
@@ -272,6 +272,24 @@ class Interrupted(unittest.TestCase):
 
     def test_ctrl_c(self):
         self.stop(signal.SIGINT)
+
+    def test_ctrl_backslash(self):
+        self.stop(signal.SIGQUIT)
+
+    def test_a_second_signal_does_not_cut_the_cleanup_short(self):
+        saved = {s: signal.getsignal(s) for s in rb.STOP_SIGNALS}
+        try:
+            for first in rb.STOP_SIGNALS:
+                for s in rb.STOP_SIGNALS:
+                    signal.signal(s, signal.SIG_DFL)
+                with self.assertRaises(SystemExit) as stopped:
+                    rb.stop(first, None)
+                self.assertEqual(stopped.exception.code, 128 + first)
+                self.assertEqual({signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)},
+                                 {signal.SIG_IGN})
+        finally:
+            for s, handler in saved.items():
+                signal.signal(s, handler)
 
     def test_terminated(self):
         self.stop(signal.SIGTERM)
