@@ -31,9 +31,10 @@ mutant() {
 import ast, sys
 path, kind, old, new = sys.argv[1], sys.argv[2], ast.literal_eval(sys.argv[3]), ast.literal_eval(sys.argv[4])
 s = open(path, encoding="utf-8", newline="").read()
-if old not in s or old == new:
-    sys.exit("the snippet to break is not in the %s" % kind)
-s = s.replace(old, new)
+for old, new in zip(old, new) if isinstance(old, tuple) else [(old, new)]:  # a tuple breaks several snippets at once
+    if old not in s or old == new:
+        sys.exit("the snippet to break is not in the %s" % kind)
+    s = s.replace(old, new)
 if kind == "guard":
     compile(s, path, "exec")
 open(path, "w", encoding="utf-8", newline="").write(s)
@@ -85,6 +86,11 @@ run_mutant() {
 }
 py_mutant() { run_mutant guard "$@"; }
 hook_mutant() { run_mutant hook "$@"; }
+# Since US-286 a policy read is judged twice: by the older per-command checks and by the allow-list for the whole
+# line (Scan.steady). Breaking one of the checks below alone changes no answer, so these controls switch the
+# allow-list off as well. Off by itself, it fails none of the FIND, LOOP and PROGRAM checks.
+STEADY_USE='"    if refs_policy and read_only and not scan.steady:"'
+below_steady() { run_mutant guard "$1" "$2" "($STEADY_USE, $3)" "(\"    if False:\", $4)"; }
 
 # The harness itself: a mutant that can't be built must count as a failure.
 self_check() { # <name> <guard|hook> <old> <new>
@@ -420,17 +426,17 @@ py_mutant "a ( group opened after a pipe taken to end the pipeline at its newlin
 py_mutant "a command outside the harmless list counts as inert (LOOP)" "LOOP" '"or private and harmless(text))"' '"or private)"'
 py_mutant "any program's version check counts as harmless (LOOP)" "LOOP" '"(?:python3|node|git) --version"' '"[a-z.]+ --version"'
 py_mutant "a harmless form under a prefix word counts as harmless (LOOP)" "LOOP" '"return bool(INERT_FORM.fullmatch(text.strip()))"' '"return bool(INERT_FORM.search(text.strip()))"'
-py_mutant "sort with a compress program counts as a sink (FIND)" "FIND" '"-[^-]*[oT]|--(o|c|t)"' '"-[^-]*[oT]|--(o|t)"'
-py_mutant "any loop variable name counts as conventional (LOOP)" "LOOP" '"private = all(name in LOOP_NAMES for _, _, (_, _, toks"' '"private = all(True for _, _, (_, _, toks"'
-py_mutant "a find written with ANSI-C quotes is read as decoded (FIND)" "FIND" '"exact = not re.search("' '"exact = True or re.search("'
+below_steady "sort with a compress program counts as a sink (FIND)" "FIND" '"-[^-]*[oT]|--(o|c|t)"' '"-[^-]*[oT]|--(o|t)"'
+below_steady "any loop variable name counts as conventional (LOOP)" "LOOP" '"private = all(name in LOOP_NAMES for _, _, (_, _, toks"' '"private = all(True for _, _, (_, _, toks"'
+below_steady "a find written with ANSI-C quotes is read as decoded (FIND)" "FIND" '"exact = not re.search("' '"exact = True or re.search("'
 py_mutant "any find option counts as reading (FIND)" "FIND" '"if not value and word.startswith(\"-\") and word not in FIND_READS | FIND_VALUE_OPTS:"' '"if False:"'
 py_mutant "a find word the shell expands counts as written (FIND)" "FIND" '"elif FIND_EXPANDS.search(raw):"' '"elif False:"'
-py_mutant "a find next to a filter or a program-running reader counts as reading (FIND)" "FIND" '"toks[0] in FIND_SINKS and not assigns"' '"toks[0] in FIND_SINKS | FILTERS | READ_ONLY_CMDS and not assigns"'
-py_mutant "a find fed words by xargs counts as reading (FIND)" "FIND" '"return False  # an xargs adds words to it"' '"pass  # an xargs adds words to it"'
+below_steady "a find next to a filter or a program-running reader counts as reading (FIND)" "FIND" '"toks[0] in FIND_SINKS and not assigns"' '"toks[0] in FIND_SINKS | FILTERS | READ_ONLY_CMDS and not assigns"'
+below_steady "a find fed words by xargs counts as reading (FIND)" "FIND" '"return False  # an xargs adds words to it"' '"pass  # an xargs adds words to it"'
 py_mutant "time -o's file is not counted as written (PROGRAM)" "PROGRAM" '"assigns.append(\"--writes=\" +"' '"assigns.append(\"--ignored=\" +"'
 py_mutant "time --format's value read as the command (PROGRAM)" "PROGRAM" '"            if word == \"time\" and re.match(r\"^--f\", flag):"' '"            if False:"'
 py_mutant "git --attr-source's value read as the subcommand (PROGRAM)" "PROGRAM" '"                                  \"--attr-source\") else 1"' '"                                  \"--x\") else 1"'
-py_mutant "a filter that starts a program keeps a pipe read-only (PROGRAM)" "PROGRAM" '"validates(toks)) and quiet(toks, assigns)"' '"validates(toks))"'
+below_steady "a filter that starts a program keeps a pipe read-only (PROGRAM)" "PROGRAM" '"validates(toks)) and quiet(toks, assigns)"' '"validates(toks))"'
 py_mutant "awk system() counts as a plain filter (PROGRAM)" "PROGRAM" '"\\bsystem\\b|\\bgetline\\b|"' '"\\bgetline\\b|"'
 py_mutant "an awk print redirect counts as a plain filter (PROGRAM)" "PROGRAM" '"    return bool(m) and \">\" in prog[m.end():]"' '"    return False"'
 py_mutant "any sed script counts as print-only (PROGRAM)" "PROGRAM" '"all(SED_SAFE.match(part.strip())"' '"all(True or SED_SAFE.match(part.strip())"'
@@ -443,7 +449,7 @@ py_mutant "ag --pager counts as quiet (PROGRAM)" "PROGRAM" '"return any(re.match
 py_mutant "git's --ext-diff and --output count as quiet (PROGRAM)" "PROGRAM" '"            any(re.match(r\"^(--ext(-|=|$)|--ou(t(p(ut?)?)?)?(=|$))\", a) for a in args)"' '"            False"'
 py_mutant "git -c with any value counts as quiet (PROGRAM)" "PROGRAM" '"                if not re.match(r\"^(core"' '"                if False and not re.match(r\"^(core"'
 py_mutant "git's pager and exec-path options count as quiet (PROGRAM)" "PROGRAM" '"            if re.match(r\"^(--config-env|-p$|--paginate$|--exec-path)\", args[i]):"' '"            if False:"'
-py_mutant "a command after a loop over any variable name counts as reading (LOOP)" "LOOP" '"if private and after is not None"' '"if after is not None"'
+below_steady "a command after a loop over any variable name counts as reading (LOOP)" "LOOP" '"if private and after is not None"' '"if after is not None"'
 py_mutant "a program-starting reader after a loop counts as reading (PROGRAM)" "PROGRAM" '"        return not runs_program(toks)"' '"        return True"'
 py_mutant "validate-decision reads a flag before the file as the file (US-272)" "APPROVED-FIXTURE" '"else _read(files[0])"' '"else _read(argv[1])"'
 py_mutant "a record's integrity entry for name==version is not matched (US-272)" "APPROVED-FIXTURE" '"n, v = who.split(\"==\", 1)"' '"n, v = who, \"\""'
@@ -451,6 +457,45 @@ py_mutant "an extra of an approved pip package counts as approved (US-272)" "APP
 py_mutant "an approval whose paths are ** covers no install directory (US-189)" "APPROVED-FIXTURE" '"        if g in (\"**\", \"*\", \".\", \"./\", \"/\") or fnmatch.fnmatch(where, g):"' '"        if fnmatch.fnmatch(where, g) and g != \"**\":"'
 py_mutant "an approval's paths cover every install directory (US-189 F12 fixture)" "F12-STUB an install outside the approved paths" '"        if g in (\"**\", \"*\", \".\", \"./\", \"/\") or fnmatch.fnmatch(where, g):"' '"        if True:"'
 py_mutant "a record's integrity entry for name==version is not matched (US-189 F12 fixture)" "F12-STUB the approved pin passes" '"n, v = who.split(\"==\", 1)"' '"n, v = who, \"\""'
+# A policy read and what else its line does: one control for each part of the allow-list (US-286).
+py_mutant "a policy read ignores what else is on the line (US-286)" "POLICY-STATE" '"    if refs_policy and read_only and not scan.steady:"' '"    if False:"'
+py_mutant "a command's own text decides only that command (US-286)" "POLICY-STATE (alias|path assign|hash -p)" '"scan.steady = scan.steady and all(calm[i:rounds.get(i, i) + 1])"' '"pass"'
+py_mutant "a definition or arithmetic after a word is not noticed (US-286)" "POLICY-STATE review 2: (function|arith chain)" '"i not in state[\"odd\"] and all(steady"' '"all(steady"'
+py_mutant "a character spelled by its number is not noticed (US-286)" "POLICY-STATE review: (rg ansi|yq inplace ansi)" '"                    odd.add(len(pipelines))\n                cur.append(\"\u0027%s\u0027\""' '"                    pass\n                cur.append(\"\u0027%s\u0027\""'
+py_mutant "a heredoc body's expansions are not checked (US-286)" "POLICY-STATE (heredoc expansion|review: heredoc subst)" '"        if quoted:\n            continue\n        body = body.replace"' '"        if True:\n            continue\n        body = body.replace"'
+py_mutant "a nested body starts clean (US-286)" "POLICY-STATE (eval body|substitution inherits|bash -c after)" '"    scan.steady = outer_steady and (powershell"' '"    scan.steady = (powershell"'
+py_mutant "a loop is judged in order only (US-286)" "POLICY-STATE (loop sets later|review: while. loop)" '"    rounds = {} if powershell else loop_rounds(pipes)"' '"    rounds = {}"'
+py_mutant "everything after a loop counts as part of it (US-286)" "POLICY-STATE review: loop after read" '"    rounds = {} if powershell else loop_rounds(pipes)"' '"    rounds = {i: len(pipes) for i in range(len(pipes))}"'
+py_mutant "any assignment may stand before a policy read (US-286)" "POLICY-STATE (lessopen assign|path assign)" '"SAFE_ENV.match(a) or a.partition(\"=\")[0] in STEADY_NAMES for a in assigns"' '"True for a in assigns"'
+py_mutant "COLUMNS and LINES may hold arithmetic (US-286)" "POLICY-STATE review: zsh (COLUMNS|LINES)" '"^(COLUMNS|LINES)=\\d*$"' '"^(COLUMNS|LINES)="'
+py_mutant "any loop variable may stand before a policy read (US-286)" "POLICY-STATE for (PATH|path)" '"all(name in LOOP_NAMES for name in args[:args.index(\"in\")]) and"' '"True and"'
+py_mutant "read may set any variable (US-286)" "POLICY-STATE read" '"all(a == \"-r\" or a in LOOP_NAMES for a in args)"' '"True"'
+py_mutant "export may set any variable (US-286)" "POLICY-STATE (lessopen export|builtin export)" '"all(SAFE_ENV.match(a) for a in args) and not any(splits"' '"not any(splits"'
+py_mutant "an unknown command counts as harmless (US-286)" "POLICY-STATE (alias|vared|trap|emulate)" '"or reads_only(toks, text) or harmless(text)\n\n\n@functools"' '"or True\n\n\n@functools"'
+py_mutant "a child shell may run anything (US-286)" "POLICY-STATE (stdin shell|review: bash (rcfile|script -c))" '"        if cmd != \"eval\" and (len(args) != 2 or"' '"        if cmd != \"eval\":\n            return True\n        if False and (len(args) != 2 or"'
+py_mutant "eval counts as harmless (US-286)" "POLICY-STATE eval sets" '"        return steady_line(\" \".join(args) if cmd == \"eval\" else args[1], depth + 1)"' '"        return True"'
+py_mutant "a body may still expand when it is judged (US-286)" "POLICY-STATE review: (eval inject|sh -c inject)" '"        if any(re.search(r\"[$`]|^\\{\", w) for w, _ in words):\n            return False\n        if cmd in (\"pwsh\""' '"        if cmd in (\"pwsh\""'
+py_mutant "a reader's option may come from an expansion (US-286)" "POLICY-STATE (option in|option from|review: (rg|git|sort) split)" '"    return splits and word not in (\"$?\", \"$#\") or bool("' '"    return False and bool("'
+py_mutant "a filter's program may come from an expansion (US-286)" "POLICY-STATE (awk program|sed program)" '"    if cmd in PROGRAM_WORD and (any("' '"    if False and (any("'
+py_mutant "backslashes may spell an option (US-286)" "POLICY-STATE review: (rg backslashes|git backslash|yq inplace backslash)" '"    return not any(WINPATH.match(w) and re.match"' '"    return True or not any(WINPATH.match(w) and re.match"'
+py_mutant "a redirect may name a variable (US-286)" "POLICY-STATE review: bash .PATH" '"re.search(r\"\\{[^\\s{}]+\\}\\s*%s?[<>]\" % re.escape(OP), bare)"' '"False"'
+py_mutant "printf -v and %d count as printing (US-286)" "POLICY-STATE (printf|review: printf)" '"        return bool(args) and args[0][:1] not in"' '"        return True or bool(args) and args[0][:1] not in"'
+py_mutant "a numeric test counts as a plain test (US-286)" "POLICY-STATE (numeric test|test -v|review: zsh -t)" '"        return steady_test(cmd, args, words)"' '"        return True"'
+py_mutant "break takes any argument (US-286)" "POLICY-STATE review: zsh break" '"        return all(re.match(r\"^(\\d+|\\$\\?)$\", a) for a in args)"' '"        return True"'
+py_mutant "a prefix option's value is taken for the command (US-286)" "POLICY-STATE (prefix|review: sudo abbrev)" '"                name = next((f for f in sorted(takes_value) if f.startswith(flag)), name)"' '"                pass"'
+py_mutant "env -a and -P take no value (US-286)" "POLICY-STATE prefix env" '", \"-a\", \"--argv0\", \"-P\"}"' '"}"'
+py_mutant "uniq and wait take any argument (US-286)" "POLICY-STATE (uniq writes|wait -p)" '"        return all(re.match(r\"-[^p]*$\", a) for a in args)"' '"        return True"'
+py_mutant "an assignment from a substitution is read as a command (US-286)" "POLICY-STATE (mode=|out=|HOOK a value)" '"    if whole and text.strip() =="' '"    if False and text.strip() =="'
+py_mutant "((...)) at the start of a command is not noticed (US-286)" "POLICY-STATE review 2: arith (chain|comma|while)" '".match(cmd, i + 1):  # ((...))"' '".match(\"\"):  # ((...))"'
+py_mutant "a case arm ends the substitution around it (US-286)" "POLICY-STATE review 2: case in a substitution" '"    if depth > MAX_DEPTH or re.search(r\"(?<![\\w-])case"' '"    if depth > MAX_DEPTH or False and re.search(r\"(?<![\\w-])case"'
+py_mutant "a zsh glob qualifier hides the rest of the line (US-286)" "POLICY-STATE review 2: glob qual hash" '" and not qualifier:"' '":"'
+py_mutant "any comment that touches a parenthesis is read as code (US-286)" "REMOTE-RUN" '"cmd[i:i + 2] == \"#q\" and re.match(r\"[^\\s;&|(){}!=]"' '"re.match(r\"[^\\s;&|(){}!]"'
+py_mutant "a case pattern's expansions are not noticed (US-286)" "POLICY-STATE review 2: case pattern" '"            if re.search(r\"[$`]\", \"\".join(cur)[head"' '"            if False and re.search(r\"[$`]\", \"\".join(cur)[head"'
+py_mutant "arithmetic in double quotes is not noticed (US-286)" "POLICY-STATE review 2: arith dq" '"    if \"$((\" in live or live.count"' '"    if live.count"'
+py_mutant "a group word anywhere hides a definition (US-286)" "POLICY-STATE review 2: function two names" '"                if set(\"\".join(cur).split()) - GROUP_WORDS:"' '"                if \"\".join(cur).split()[-1] not in GROUP_WORDS:"'
+py_mutant "a quoted done ends the loop (US-286)" "POLICY-STATE review 2: loop quoted done" '"            elif re.match(r\"done(?!\\S)\", text.strip()) and level:"' '"            elif toks and toks[0] == \"done\" and level:"'
+py_mutant "git log -C takes any value (US-286)" "POLICY-STATE review 2: git log -C var" '"(cmd == \"git\" and k == 1 and plain[0] == \"-C\" and not w[1])"' '"(cmd == \"git\" and k and plain[k - 1] == \"-C\" and not w[1])"'
+py_mutant "every heredoc body belongs to the first command (US-286)" "POLICY-STATE review 2: heredoc after the read" '"calm[opens[k] if len(opens) == len(docs) else 0]"' '"calm[0]"'
 # The climb refusal's negative controls are the NESTED-CLIMB mutants after the BATCH-READ ones: a nested
 # repository is where reading a `..` one level too high changes the verdict.
 # Mutants started in the background: wait, then print and count their results in order.
@@ -462,7 +507,7 @@ for ((n = 1; n <= MUTANTS; n++)); do
 done
 
 # Every control written above must have run and been counted once.
-DECLARED="$(grep -cE '^(py_mutant|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
+DECLARED="$(grep -cE '^(py_mutant|below_steady|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
 if [ -n "$ONLY" ]; then
   [ $((PASS+FAIL)) -eq $((SELECTED+1)) ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $((SELECTED+1)) were selected"; FAIL=$((FAIL+1)); }
   echo "SKIP: negative controls — partial run of $((SELECTED+1)) of $DECLARED (CRAFTSMAN_MUTANT_ONLY=$ONLY); the full set runs at merge"

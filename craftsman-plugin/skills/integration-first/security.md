@@ -142,7 +142,10 @@ PowerShell tools. In every mode, warn and off included:
   (`curl`, `wget`, `/usr/bin/curl` …; use WebFetch), writing an approved state into a decision
   record (self-approval), a policy downgrade (including deleting the file or the `mode` key) or an
   unknown mode, any Bash command that touches the policy file or `.craftsman/` and isn't read-only
-  (a `for` loop that only reads it, with nothing after it that expands a variable, is read-only),
+  (a `for` loop that only reads it, with nothing after it that expands a variable, is read-only; a read
+  counts as one only when everything before it in the command, around it and in the same loop or pipeline
+  is on a short list of commands that can't change what it runs, so `npm test; cat <policy>` is refused:
+  read the policy in a command of its own, with a plain reader such as `cat` or `grep`),
   rewriting remote-tracking refs, and guard failure (unreadable input, a helper crash, non-zero
   exit, bad output or a timeout: deny malformed input and any call that looks mandatory-class or
   writes a manifest, ask otherwise; missing Python: the same calls are denied, the rest run);
@@ -229,6 +232,13 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   (`cd $p; cd x*; cd ..`) is a place the text doesn't settle, whether or not `$p` is set: it is judged as
   this project. The case that matters is a nested repository with a binary its parent lacks, or the other
   way round. Control: the sandbox.
+- **What the shell already carries when the call starts:** an alias, function, `PATH` or `LESSOPEN` from the
+  user's profile, a program given by its path (`/tmp/x/cat`), and a reader that writes through an option
+  the guard doesn't list (`yq -s`, `file -C`, `bat cache --build`). Also a file whose name is an option,
+  picked up by a glob (`rg *`), and git configuration in another folder (`git -C <dir>`). In PowerShell, and
+  in text handed to `pwsh`, `powershell` or `cmd /c`, the rest of the command is not checked at all
+  (`Set-Alias gc Remove-Item; gc <policy>`). Control: the
+  sandbox's write rules.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,

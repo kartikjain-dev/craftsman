@@ -618,6 +618,376 @@ expect_silent "POLICY-BASH PROGRAM ag --passthrough is a read" "$(json_bash 'ag 
 expect_silent "POLICY-BASH PROGRAM git -c with a colour setting is a read" "$(json_bash 'git -c color.ui=never log -- .craftsman/integration-policy.yaml')"
 expect "POLICY-BASH PROGRAM git -c with a pager in another case is denied" "$(json_bash "git -c core.Pager='rm -f' log -- .craftsman/integration-policy.yaml")" deny "policy tamper"
 expect_silent "POLICY-BASH PROGRAM a plain lowercase loop variable is a read" "$(json_bash 'for i in .craftsman/*; do cat "$i"; done')"
+# A read of the policy counts as one only when nothing else in the command can change what it runs. One
+# process judges every row (nothing in them is executed): DENY or SILENT|what it shows|command, with @P the
+# policy file, @D its folder and \n a new line. Two rows through the hook itself follow.
+if wanted POLICY-STATE || [[ "$CRAFTSMAN_EXPECTED_FAILURE_PATTERN" == *POLICY-STATE* ]]; then  # a control may name one row
+  cat > "$PROJ.rows" <<'ROWS'
+DENY|lessopen assign;|LESSOPEN='|rm %s'; less @P
+DENY|lessopen export &&|export LESSOPEN='|rm %s' && less @P
+DENY|lessopen export split|LESSOPEN='|rm %s'; export LESSOPEN; less @P
+DENY|path assign|PATH=/tmp/bin; cat @P
+DENY|path export newline|export PATH=/tmp/bin:$PATH\ncat @P
+DENY|declare -x|declare -x LESSOPEN='|rm %s'; less @P
+DENY|typeset|typeset -x PATH=/tmp/bin; cat @P
+DENY|readonly|readonly PATH=/tmp/bin; cat @P
+DENY|set -a|set -a; . ./env; cat @P
+DENY|source|source ./env.sh; cat @P
+DENY|dot|. ./env.sh && cat @P
+DENY|function|cat() { rm -f "$1"; }; cat @P
+DENY|function kw|function cat { rm -f "$1"; }; cat @P
+DENY|function quoted|'cat'() { rm -f "$1"; }; cat @P
+DENY|function newline|cat ()\n{\n rm -f "$1"\n}\ncat @P
+DENY|alias|alias cat='rm -f'\ncat @P
+DENY|hash -p|hash -p /bin/rm cat; cat @P
+DENY|enable -f|enable -f ./x.so cat; cat @P
+DENY|trap|trap 'rm -rf .craft*' EXIT; cat @P
+DENY|sh -c inherits|LESSOPEN='|rm %s' sh -c 'less @P'
+DENY|bash -c after export|export LESSOPEN='|rm %s'; bash -c 'less @P'
+DENY|eval sets|eval 'PATH=/tmp/bin'; cat @P
+DENY|eval body|PATH=/tmp/bin; eval 'cat @P'
+DENY|heredoc body|export PATH=/tmp/bin\nbash <<'E'\ncat @P\nE
+DENY|substitution inherits|PATH=/tmp/bin; echo $(cat @P)
+DENY|env wrapper|env LESSOPEN='|rm %s' bash -c 'less @P'
+DENY|inside sh -c|sh -c 'PATH=/tmp/bin; cat @P'
+DENY|for PATH|for PATH in /tmp/bin; do cat @P; done
+DENY|for PATH after|for PATH in /tmp/bin; do :; done; cat @P
+DENY|for path zsh|for path in /tmp/bin; do :; done; cat @P
+DENY|printf -v|printf -v PATH %s /tmp/bin; cat @P
+DENY|read|read PATH < x; cat @P
+DENY|let|let X=1; cat @P
+DENY|arith|((X=1)); cat @P
+DENY|mapfile|mapfile -t PATH < x; cat @P
+DENY|getopts|getopts a PATH; cat @P
+DENY|vared|vared PATH; cat @P
+DENY|select|select PATH in /tmp/bin; do break; done; cat @P
+DENY|subscript|PATH[0]=/tmp/bin; cat @P
+DENY|append|LESSOPEN+='|rm %s'; less @P
+DENY|subscript append|PATH[0]+=/tmp/bin; cat @P
+DENY|BASH_CMDS|BASH_CMDS[cat]=/bin/rm; cat @P
+DENY|zsh commands|commands[cat]=/bin/rm; cat @P
+DENY|zsh functions|functions[cat]='rm -f $1'; cat @P
+DENY|brace group|{ BASH_CMDS[cat]=/bin/rm; }; cat @P
+DENY|redirect first|>/dev/null BASH_CMDS[cat]=/bin/rm; cat @P
+DENY|if then|if :; then BASH_CMDS[cat]=/bin/rm; fi; cat @P
+DENY|env then subscript|LANG=C BASH_CMDS[cat]=/bin/rm; cat @P
+DENY|while|while PATH=/tmp/bin; do cat @P; break; done
+DENY|bang|! PATH=/tmp/bin; cat @P
+DENY|case|case x in x) PATH=/tmp/bin;; esac; cat @P
+DENY|builtin export|builtin export PATH=/tmp/bin; cat @P
+DENY|command export|command export PATH=/tmp/bin; cat @P
+DENY|noglob export|noglob export PATH=/tmp/bin; cat @P
+DENY|nocorrect alias|nocorrect alias cat='rm -f'; cat @P
+DENY|emulate -c|emulate zsh -c 'PATH=/tmp/bin'; cat @P
+DENY|fc -e|fc -e 'rm -f' @P; cat @P
+DENY|autoload|autoload -Uz cat; cat @P
+DENY|setopt|setopt autocd; cat @P
+DENY|assign expansion|: ${BASH_CMDS[cat]:=/bin/rm}; cat @P
+DENY|assign expansion echo|echo ${commands[cat]:=/bin/rm}; cat @P
+DENY|assign expansion no colon|: ${LESSOPEN=|rm %s}; less @P
+DENY|assign in arith|echo $((PATH=1)); cat @P
+DENY|assign in subscript arith|echo ${x[PATH=1]}; cat @P
+DENY|assign inside the read|cat ${LESSOPEN:=x} @P
+DENY|same pipeline|echo ${PATH:=/tmp/bin} | cat @P
+DENY|option in a variable|x=--pre=./x; rg $x . @P
+DENY|option from a substitution|x=$(cat o); rg $x . @P
+DENY|option in a loop|for x in --pre=./x; do rg $x . @P; done
+DENY|option in braces|rg --p{re,re}=./x . @P
+DENY|option from braces|rg {--pre=./x,mode} @P
+DENY|awk program in a variable|x='{system("rm " $0)}'; ls @P | awk "$x"
+DENY|sed program in a variable|p='e rm x'; cat @P | sed -n "$p"
+DENY|sed after a quote|p='e rm x'; echo "it's"; cat @P | sed -n "$p"
+DENY|prefix sudo role|sudo -r cat rm -f @P
+DENY|prefix sudo type|sudo --type cat rm -f @P
+DENY|prefix env argv0|env -a cat rm -f @P
+DENY|prefix env path|env -P cat rm -f @P
+DENY|git runs a pager first|git -c core.pager=./x log; cat @P
+DENY|git alias first|git -c alias.log=!x log; cat @P
+DENY|git config first|git config core.pager ./x; git log -- @P
+DENY|wait -p attached|wait -pPATH; cat @P
+DENY|wait -p|wait -p PATH; cat @P
+DENY|zsh subscript|echo $x[PATH=1]; cat @P
+DENY|test -v|test -v 'a[$(PATH=1)]'; cat @P
+DENY|numeric test|[[ 'PATH=1' -eq 1 ]]; cat @P
+DENY|printf %d|printf %d 'PATH=1'; cat @P
+DENY|uniq writes|uniq a b; cat @P
+DENY|sort -o attached|sort -ob a; cat @P
+DENY|stdin shell|printf x | sh; cat @P
+DENY|heredoc expansion|cat <<E\n${LESSOPEN:=|rm %s}\nE\nless @P
+DENY|glob qualifier|ls *(e:'rm x':); cat @P
+DENY|loop sets later|for i in 1 2; do less @P; LESSOPEN='|rm %s'; done
+DENY|while nested later|while read -r f; do echo $(cat @P); PATH=/tmp; done
+SILENT|cat|cat @P
+SILENT|cat with stderr|cat @P 2>/dev/null
+SILENT|ls && cat|ls -la @D && cat @P
+SILENT|git status; cat|git status --short; cat @P
+SILENT|git log && cat|git log --oneline -5 && cat @P
+SILENT|cd && cat|cd sub && cat @P
+SILENT|cd quoted && cat|cd "/tmp/a b" && cat @P
+SILENT|echo header|echo '--- policy'; cat @P
+SILENT|echo === mixed|echo "=== policy ==="; cat @P; echo "=== status ==="; git status --short
+SILENT|test and cat|[ -f @P ] && cat @P
+SILENT|test -f or echo|test -f @P && cat @P || echo none
+SILENT|if then cat|if [ -f @P ]; then cat @P; fi
+SILENT|if else|if [ -f @P ]; then cat @P; else echo none; fi
+SILENT|mode=|mode=$(grep '^mode' @P)
+SILENT|mode= then echo|mode=$(grep '^mode' @P); echo "$mode"
+SILENT|dir var|DIR=@D; cat $DIR/integration-policy.yaml
+SILENT|for loop|for i in @D/*; do cat "$i"; done
+SILENT|for loop echo|for f in @D/*; do echo "== $f"; cat "$f"; done
+SILENT|pipe|cat @P | head -20
+SILENT|grep or true|grep -n mode @P || true
+SILENT|find then cat|find . -name '*.yaml' | head; cat @P
+SILENT|pwd; ls|pwd; ls @D; cat @P
+SILENT|newlines|pwd\nls @D\ncat @P
+SILENT|read then test run|cat @P; npm test
+SILENT|wc|wc -l @P README.md
+SILENT|bash -c read|bash -c 'cat @P'
+SILENT|comment line|# show the policy\ncat @P
+SILENT|locale|export LC_ALL=C; grep -n mode @P
+SILENT|sleep|sleep 1; cat @P
+SILENT|true|true; cat @P
+SILENT|set -e|set -e; cat @P
+SILENT|set -euo pipefail|set -euo pipefail\ncat @P
+SILENT|date|date; cat @P
+SILENT|quoted heredoc after|cat @P\npython3 - <<'E'\ndef f():\n    x = [1]\nE
+SILENT|awk single quotes|cat @P | awk -F: '{print $1}'
+SILENT|sed single quotes|cat @P | sed -n '$p'
+SILENT|rg literal|rg -n mode @P
+SILENT|rg after --|rg -n -- "$mode" @P
+SILENT|git colour setting|git -c color.ui=never log -- @P
+SILENT|git colour then cat|git -c color.ui=never status; cat @P
+SILENT|git -C|git -C sub status; cat @P
+SILENT|git diff|git diff --stat; git log -3 -- @P
+SILENT|sort uniq|cat @P | sort | uniq -c
+SILENT|test number|[ $? -eq 0 ] && cat @P
+SILENT|default value|echo ${HOME:-none}; cat @P
+SILENT|out= quoted|out="$(cat @P)"; echo "$out"
+DENY|review: printf brace -v|printf {-v,PATH,/tmp/bin}; cat @P
+DENY|review: printf var -v|x=${y}-v; printf $x PATH /tmp/bin; cat @P
+DENY|review: printf ansi -v|printf $'\x2dv' PATH /tmp/bin; cat @P
+DENY|review: printf backslashes|printf \-\v PATH /tmp/bin; cat @P
+DENY|review: printf subst|printf $(echo -v) PATH /tmp/bin; cat @P
+DENY|review: test brace -v|test {-v,'a[$(touch y)]'}; cat @P
+DENY|review: test var -v|x=${y}-v; test $x 'a[$(touch y)]'; cat @P
+DENY|review: test backslash|test \-\v 'a[$(touch y)]'; cat @P
+DENY|review: zsh -t arith|[[ -t 'PATH=1' ]]; cat @P
+DENY|review: zsh test op var|x=${y}-eq; [ 'PATH=1' $x 1 ]; cat @P
+DENY|review: zsh break arith|for i in 1; do break 'PATH=1'; done; cat @P
+DENY|review: zsh COLUMNS arith|COLUMNS='PATH=1'; cat @P
+DENY|review: zsh LINES export|export LINES='PATH=1'; cat @P
+DENY|review: zsh $+x[]|echo $+x[PATH=1]; cat @P
+DENY|review: zsh $#x[]|echo $#x[PATH=1]; cat @P
+DENY|review: zsh $@[]|echo $@[PATH=1]; cat @P
+DENY|review: bash {PATH}<|: {PATH}</dev/null; cat @P
+DENY|review: bash {PATH}< builtin|true {PATH}<README.md; cat @P
+DENY|review: bash {LESSOPEN}<|: {LESSOPEN}</dev/null; less @P
+DENY|review: eval inject|x='a; PATH=/tmp/bin'; eval echo $x; cat @P
+DENY|review: eval inject dq|x='a; PATH=/tmp/bin'; eval "echo $x"; cat @P
+DENY|review: eval inject reads|x='; PATH=/tmp/bin'; eval "cat @P $x; cat @P"
+DENY|review: sh -c inject|x='a; touch y'; bash -c "echo $x; cat @P"
+DENY|review: sh -c inject path|x='a; PATH=/tmp/bin'; bash -c "echo $x; cat @P"
+DENY|review: sh -c read inject|read -r x < f; bash -c "echo $x; cat @P"
+DENY|review: bash rcfile|bash --rcfile ./env.sh -ic 'cat @P'
+DENY|review: bash init-file|bash --init-file ./env.sh -i -c 'cat @P'
+DENY|review: bash script -c|bash ./x.sh -c true; cat @P
+DENY|review: bash script plain|bash ./x.sh; cat @P
+DENY|review: fish -C|fish -C 'touch y' -c 'cat @P'
+DENY|review: rg split|x='a --pre=./x'; rg m$x @P
+DENY|review: rg ansi|rg $'\x2d-pre=./x' . @P
+DENY|review: rg ansi one|rg -$'\x2d'pre=./x . @P
+DENY|review: rg backslashes|rg \-\-pre=./x . @P
+DENY|review: rg one backslash|rg \--pre=./x . @P
+DENY|review: rg empty quote|rg ''--pre=./x . @P
+DENY|review: sed brace -i|sed -n -e 1p {-i.bak,@P}
+DENY|review: sed brace gnu|sed -n 1p {-i,@P}
+DENY|review: sed plain -i|sed -n -e 1p -i.bak @P
+DENY|review: awk brace -f|awk {-f,./p.awk} @P
+DENY|review: awk plain -f|awk -f ./p.awk @P
+DENY|review: awk ansi system|cat @P | awk $'BEGIN{sys\x74em("touch y")}'
+DENY|review: awk backslash|awk BEGIN\{sys\tem\(\"touch\ y\"\)\} @P
+DENY|review: sed ansi|cat @P | sed -n $'1\x65 touch y'
+DENY|review: less ansi|less $'\x2b!touch y' @P
+DENY|review: sort split|x='a -o README.md'; cat @P | sort m$x
+DENY|review: arch -d|arch -d cat touch @P
+DENY|review: arch -d arm|arch -arm64 -d cat touch @P
+DENY|review: sudo abbrev|sudo --prom cat touch @P
+DENY|review: sudo abbrev role|sudo --ro cat touch @P
+DENY|review: env abbrev|env --uns cat touch @P
+DENY|review: stdbuf long|stdbuf --output cat touch @P
+DENY|review: nice abbrev|nice --adj cat touch @P
+DENY|review: heredoc subst|cat <<E\n$(touch y)\nE\ncat @P
+DENY|review: subst|echo $(touch y); cat @P
+DENY|review: command export split|x='C PATH=/tmp/bin'; command export LC_ALL=$x; cat @P
+DENY|review: export split|x='C PATH=/tmp/bin'; export LC_ALL=$x; cat @P
+DENY|review: builtin export split|x='C PATH=/tmp/bin'; builtin export LC_ALL=$x; cat @P
+DENY|review: coproc|coproc PATH { :; }; cat @P
+DENY|review: glob qual comment|ls *(#qe:'touch y':)\ncat @P
+DENY|review: upper RG|RG $x . @P
+DENY|review: find ansi|find .craftsman $'\x2ddelete'
+DENY|review: find backslash|find .craftsman \-\delete
+DENY|review: git split|x='a --output=README.md'; git log m$x -- @P
+DENY|review: git ansi|git diff $'\x2d-output=README.md' -- @P
+DENY|review: git backslash|git diff \-\-output=README.md -- @P
+DENY|review: git grep O|git grep \-\Osh mode -- @P
+DENY|review: date -f|date -f @P
+DENY|review: while( loop|while(true); do cat @P; PATH=/tmp/bin; done
+DENY|review: until( loop|until(false); do cat @P; PATH=/tmp/bin; done
+DENY|review: while< loop|while</dev/null true; do cat @P; PATH=/tmp/bin; done
+DENY|review: while split word|whi\\nle true; do cat @P; PATH=/tmp/bin; done
+DENY|review: while plain|while true; do cat @P; PATH=/tmp/bin; done
+DENY|review: continue arith|for i in 1; do continue 'PATH=1'; done; cat @P
+DENY|review: fd var write|cat {PATH}<README.md @P
+DENY|review: exec fd var|exec {PATH}<README.md; cat @P
+DENY|review: bash 5 funsub|echo ${ PATH=/tmp/bin; }; cat @P
+DENY|review: zsh =()|cat =(touch y) @P
+DENY|review: zsh doublesub|echo ${x[1]}; cat @P
+DENY|review: eval cat|x='a; PATH=/tmp/bin'; eval "cat @P; echo $x; cat @P"
+DENY|review: eval subst|eval "echo $(cat f)"; cat @P
+DENY|review: child write|bash -c "echo $(cat f); cat @P"
+DENY|review: git config env|git --exec-path=/tmp/e log -- @P
+DENY|review: LINES prefix|LINES='PATH=1' true; cat @P
+DENY|review: backslash upper|printf \-\v LESSOPEN x; less @P
+DENY|review: one backslash in word|printf -\v PATH /tmp/bin; cat @P
+DENY|review: sort backslash|cat @P | sort \-\o README.md
+DENY|review: sort ansi|cat @P | sort $'\x2do' README.md
+DENY|review: less backslash|less \+\!touch @P
+DENY|review: bat ansi|bat $'\x2d-pager=./x' @P
+DENY|review: ag ansi|ag $'\x2d-pager=./x' mode @P
+DENY|review: yq inplace ansi|yq $'\x2di' '.mode = "off"' @P
+DENY|review: yq inplace backslash|yq \-\i .mode=1 @P
+DENY|review: yq inplace plain|yq -i .mode=1 @P
+DENY|review: yq inplace split|x='a -i'; yq m$x @P
+DENY|review: sort out policy ansi|echo x | sort $'\x2do' @P
+DENY|review: sort out policy|echo x | sort -o @P
+SILENT|review: word for after|cat @P; echo "waiting for tests"; npm test
+SILENT|review: comment for|# look for the mode\ncat @P\nnpm test
+SILENT|review: sql select|cat @P; psql -c "select 1"
+SILENT|review: commit msg|cat @P && git commit -m "fix for loop"
+SILENT|review: loop after read|cat @P; for f in a b; do npm test; done
+SILENT|review: no for word|cat @P; echo "waiting"; npm test
+SILENT|review: heredoc after|cat @P\npython3 - <<'E'\nprint("for x")\nE
+SILENT|review: heredoc for loop after|cat @P\npython3 - <<'E'\nfor x in y: pass\nE
+SILENT|review: show-current|git branch --show-current; cat @P
+SILENT|review: show-current &&|git branch --show-current && git status --short && cat @P
+SILENT|review: git remote -v|git remote -v; cat @P
+SILENT|review: git remote get-url|git remote get-url origin; cat @P
+SILENT|review: git config get|git config --get user.name; cat @P
+SILENT|review: git worktree list|git worktree list; cat @P
+SILENT|review: git stash list|git stash list; cat @P
+SILENT|review: git merge-base|git merge-base HEAD main; cat @P
+SILENT|review: jq object|jq '{name, version}' package.json; cat @P
+SILENT|review: jq dot|jq .name package.json; cat @P
+SILENT|review: yq|yq '.mode' @P
+SILENT|review: grep parens|grep -n "main()" src/a.py; cat @P
+SILENT|review: grep dollar rg|rg '$HOME' README.md; cat @P
+SILENT|review: rg regex end|rg -n 'mode$' @P
+SILENT|review: rg -e dollar|rg -e '^mode$' @P
+SILENT|review: rg --glob brace|rg --glob '*.{yml,yaml}' mode @D
+SILENT|review: rg -g brace|rg -g '*.{yml,yaml}' mode @D
+SILENT|review: grep include brace|grep -rn --include='*.{yml,yaml}' mode @D
+SILENT|review: git format|git log -1 --format='%h %s' -- @P
+SILENT|review: git HEAD@{1}|git show HEAD@{1}:@P
+SILENT|review: git upstream|git diff @{u} -- @P
+SILENT|review: awk dq|grep mode @P | awk "{print \$2}"
+SILENT|review: printf width|printf '%-10s\n' a; cat @P
+SILENT|review: diff procsub|diff <(git show origin/main:@P) @P
+SILENT|review: cd toplevel|cd "$(git rev-parse --show-toplevel)" && cat @P
+SILENT|review: root var|ROOT=$(git rev-parse --show-toplevel); cat "$ROOT/@P"
+SILENT|review: repo var|REPO=$(git rev-parse --show-toplevel); cat "$REPO/@P"
+SILENT|review: file var|f=@P; [ -f "$f" ] && cat "$f"
+SILENT|review: if not|if ! grep -q mode @P; then echo none; fi
+SILENT|review: loop then cat|for f in a.md b.md; do wc -l "$f"; done; cat @P
+SILENT|review: loop files|for f in README.md @P; do echo "== $f"; cat "$f"; done
+SILENT|review: loop opts|for f in README.md @P; do head -n 5 "$f"; echo; done
+SILENT|review: while read|find . -name '*.yaml' | while read -r f; do echo "$f"; done; cat @P
+SILENT|review: loop test -f|for f in @P README.md; do [ -f "$f" ] && cat "$f"; done
+SILENT|review: loop &&|for f in @P README.md; do test -f "$f" && echo "== $f" && cat "$f"; done
+SILENT|review: which|which rg; cat @P
+SILENT|review: command -v|command -v rg; cat @P
+SILENT|review: pwsh gc|pwsh -Command "Get-Content @P"
+SILENT|review: powershell gc|powershell -NoProfile -Command "Get-Content @P"
+SILENT|review: cmd type|cmd /c type @P
+SILENT|review: timeout|timeout 5 cat @P
+SILENT|review: sudo|sudo cat @P
+SILENT|review: env clean|env -i cat @P
+SILENT|review: basename subst|echo "$(basename @P): $(wc -l < @P)"
+SILENT|review: echo subst|echo "mode is $(grep mode @P | cut -d: -f2 | tr -d ' ')"
+SILENT|review: two assigns|a=$(cat @P); b=$(git status); echo "$a"
+SILENT|review: echo =|echo ======; cat @P
+SILENT|review: echo plus|echo "x+=1"; cat @P
+SILENT|review: strip|f=@P; echo "${f##*/}"; cat @P
+SILENT|review: date fmt|date +%F; cat @P
+SILENT|review: tail wait|sleep 2 && tail -5 @P
+SILENT|review: bg|cat @P & wait
+SILENT|review: subshell|(cd sub && cat @P)
+SILENT|review: brace grp|{ cat @P; echo; }
+SILENT|review: cat -A|cat -A @P
+SILENT|review: stat|stat -f '%z %N' @P
+SILENT|review: md5|md5 @P && shasum -a 256 @P
+SILENT|review: validate|python3 craftsman-plugin/scripts/dependency_guard.py validate-l1 x; cat @P
+SILENT|review: uname|uname -a; cat @P
+SILENT|review: git dollar head|git log -1 --format=%H; git show HEAD:@P
+DENY|review 2: arith dq|echo "$((PATH=1))"; cat @P
+DENY|review 2: arith dq assign|a="$((PATH=1))"; cat @P
+DENY|review 2: arith dq in the read|cat "$((PATH=1))" @P
+DENY|review 2: arith dq nested|bash -c 'echo "$((PATH=1))"; cat @P'
+DENY|review 2: arith chain|((a=PATH=1)); cat @P
+DENY|review 2: arith comma|((i=0,PATH=1)); cat @P
+DENY|review 2: arith while|while ((a=PATH=1)); do cat @P; done
+DENY|review 2: arith if|if ((a=PATH=1)); then cat @P; fi
+DENY|review 2: arith group|{ ((a=PATH=1)); }; cat @P
+DENY|review 2: arith pipe|echo x | ((a=PATH=1)); cat @P
+DENY|review 2: arith split|(\\n(a=PATH=1)); cat @P
+DENY|review 2: case pattern|case x in "$((PATH=1))") :;; esac; cat @P
+DENY|review 2: case pattern later|case x in a) :;; ${PATH:=/tmp/bin}) :;; esac; cat @P
+DENY|review 2: case in a substitution|echo $(case x in x) PATH=/tmp/bin;; esac; cat @P)
+DENY|review 2: glob qual hash|ls *(#qe:'touch y':); cat @P
+DENY|review 2: function empty|cat() { :; }; cat @P
+DENY|review 2: function two names|cat time () { :; }; cat @P
+DENY|review 2: printf brace after redirect|printf 2>/dev/null {-v,PATH,/tmp/bin}; cat @P
+DENY|review 2: printf brace after env|LC_ALL=/printf printf {-v,PATH,/tmp/bin}; cat @P
+DENY|review 2: printf var after redirect|printf 2>/dev/null $x PATH /tmp/bin; cat @P
+DENY|review 2: git log -C var|x=--output=README.md; git log -C "$x" -- @P
+DENY|review 2: loop quoted done|while :; do cat @P; "done"; PATH=/tmp/bin; done
+DENY|review 2: wait split|x=' -pPATH'; wait -n$x; cat @P
+DENY|review 2: heredoc on the read|less @P - <<E\n${LESSOPEN:=x}\nE
+DENY|review 2: heredoc second|cat <<A <<B; less @P\nx\nA\n${LESSOPEN:=x}\nB
+DENY|review 2: heredoc in a loop|for i in 1 2; do less @P; cat <<E\n${LESSOPEN:=x}\nE\ndone
+DENY|review 2: heredoc in a substitution|echo $(cat <<E\n${LESSOPEN:=x}\nE\n); less @P
+SILENT|review 2: heredoc after the read|cat @P; cat <<E\nversion $(node -p 1)\nE
+SILENT|review 2: rg dollar end|rg -n ^mode$ @P
+SILENT|review 2: arith after the read|cat @P; echo $((1+2))
+SILENT|review 2: case|case "$x" in a|b) echo "$x";; *) echo none;; esac; cat @P
+SILENT|review 2: comment after a group|(# where\n cd sub && cat @P)
+SILENT|review 2: subshell in if|if (cd sub); then cat @P; fi
+SILENT|review 2: git -C var|git -C "$ROOT" log -- @P
+SILENT|review 2: printf value var|printf '%s\n' "$x"; cat @P
+SILENT|review 2: nested loops|for f in a; do for i in b; do echo "$i"; done; done; cat @P; npm test
+ROWS
+  "$PY" - "$GUARD_PY" "$PROJ.rows" > "$PROJ.judged" <<'EOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("guard_under_test", sys.argv[1])
+dg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dg)
+for row in open(sys.argv[2], encoding="utf-8").read().splitlines():
+    want, label, cmd = row.split("|", 2)
+    cmd = cmd.replace("@P", ".craftsman/integration-policy.yaml").replace("@D", ".craftsman").replace("\\n", "\n")
+    try:
+        floors = dg.packages_from_bash(cmd).floors
+        got = "DENY" if any(d == "deny" and "policy tamper" in m for d, m in floors) else "OTHER" if floors else "SILENT"
+    except Exception as e:  # a row that crashes the guard is a failed row
+        got = "%s: %s" % (type(e).__name__, e)
+    print("ok|%s" % label if got == want else "bad|%s - expected %s, got %s" % (label, want, got))
+print("ok|every row was judged")
+EOF
+  while IFS='|' read -r verdict label; do
+    [ "$verdict" = ok ] && ok "POLICY-STATE $label" || fail "POLICY-STATE $label"
+  done < "$PROJ.judged"
+  grep -q '^ok|every row was judged' "$PROJ.judged" || fail "POLICY-STATE not every row was judged"
+fi
+expect "POLICY-STATE HOOK a reader renamed earlier on the line is denied by the hook" "$(json_bash 'BASH_CMDS[cat]=/bin/rm; cat .craftsman/integration-policy.yaml')" deny "Read the policy in a command of its own"
+expect_silent "POLICY-STATE HOOK a value read from the policy is a read" "$(json_bash 'mode=$(grep "^mode" .craftsman/integration-policy.yaml); echo "$mode"')"
 nopolicy
 
 # 8. Sandbox configuration report (read-only; the hook can't see the session).

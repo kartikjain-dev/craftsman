@@ -182,12 +182,13 @@ PREFIX_WORDS = {"sudo", "env", "command", "then", "do", "else", "elif", "!", "{"
                 "setsid", "caffeinate", "ionice", "unbuffer", "chronic", "start", "start-process", "saps", "winpty",
                 "cross-env", "arch"}
 PREFIX_VALUE_FLAGS = {"sudo": {"-u", "-g", "-C", "-h", "-p", "-U", "-D", "-R", "-T", "--user", "--group", "--chdir",
-                               "--host", "--prompt", "--chroot", "--other-user", "--close-from"}, "doas": {"-u", "-C"},
+                               "--host", "--prompt", "--chroot", "--other-user", "--close-from",
+                               "-r", "-t", "--role", "--type"}, "arch": {"-d", "-e", "-arch"}, "doas": {"-u", "-C"},
                       "xargs": {"-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a", "--max-args", "--max-procs",
                                                             "--delimiter", "--arg-file", "-J", "-R", "-S"},
                       "exec": {"-a"},
                       "nice": {"-n", "--adjustment"}, "time": {"-f", "-o"},
-                      "env": {"-u", "-C", "--unset", "--chdir"}, "stdbuf": {"-i", "-o", "-e"}, "ionice": {"-c", "-n", "-p"},
+                      "env": {"-u", "-C", "--unset", "--chdir", "-a", "--argv0", "-P"}, "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"}, "ionice": {"-c", "-n", "-p"},
                       "timeout": {"-s", "--signal", "-k", "--kill-after"},
                       "gtimeout": {"-s", "--signal", "-k", "--kill-after"}, "caffeinate": {"-t", "-w"},
                       "start-process": {"-workingdirectory", "-verb", "-windowstyle", "-credential"}}
@@ -209,7 +210,8 @@ READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep
                   "get-item", "gi", "get-childitem", "gci", "dir", "get-filehash", "write-output", "write-host"}
 # The only environment a quiet reader or filter may be given: locale and display settings. Anything else
 # (LESSOPEN, PAGER, BAT_OPTS, LD_PRELOAD, RIPGREP_CONFIG_PATH ...) can name a program for it to start.
-SAFE_ENV = re.compile(r"^(LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|COLUMNS|LINES|GREP_COLOR\w*)=|^(GIT_)?PAGER=(cat)?$")
+# zsh evaluates COLUMNS and LINES as arithmetic, which can assign: numbers only.
+SAFE_ENV = re.compile(r"^(LC_\w+|LANG|LANGUAGE|TZ|TERM|NO_COLOR|GREP_COLOR\w*)=|^(COLUMNS|LINES)=\d*$|^(GIT_)?PAGER=(cat)?$")
 # Options a reader that could start a program may still take, all spelled out (getopt abbreviations,
 # such as ag --pag, are not on these lists).
 QUIET_READER_OPTS = {
@@ -547,6 +549,9 @@ def split_heredocs(cmd):
 CASE_HEAD = re.compile(r"^(case\s+\S+\s+in)\s+\S", re.S)
 
 
+GROUP_WORDS = {"while", "until", "if", "then", "else", "elif", "do", "!", "time", "{"}  # may stand before a ( ) group
+
+
 def shell_parts(cmd, powershell=False, state=None):
     """Parse shell syntax before anything is classified. Returns a list of
     pipelines; each pipeline is a list of (simple command text, [bodies of the
@@ -563,6 +568,9 @@ def shell_parts(cmd, powershell=False, state=None):
     ands, joined, closed, piped = [], False, False, False
     groups, group, standing, opened, wheres = [], (), (), 0, []
     cases, pattern = 0, False  # open case statements; True while a pattern is being read
+    # Pipelines with ((, an expanding case pattern before them, a ( after a word (a function, a zsh glob)
+    # or a $'\\x2d' the text hides.
+    odd = set()
     braces, braced = [], set()  # open { } groups: True for one that is a later part of a pipeline
 
     def last():
@@ -635,6 +643,8 @@ def shell_parts(cmd, powershell=False, state=None):
         if c == "$" and cmd[i + 1:i + 2] == "'" and not powershell:
             m = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S).match(cmd, i)
             if m:  # ANSI-C quoting: \' does not close it
+                if re.search(r"\\[xuUcC0-7M]", m.group(1)):
+                    odd.add(len(pipelines))
                 cur.append("'%s'" % m.group(1).replace("\\'", ""))
                 i = m.end()
                 continue
@@ -649,7 +659,8 @@ def shell_parts(cmd, powershell=False, state=None):
             cur.append(c)
             i += 1
             continue
-        if c == "#" and (not cur or last().isspace()):
+        qualifier = not powershell and cmd[i:i + 2] == "#q" and re.match(r"[^\s;&|(){}!=]\(", cmd[max(0, i - 2):i])
+        if c == "#" and (not cur or last().isspace()) and not qualifier:  # zsh: *(#q...) is no comment
             j = cmd.find("\n", i)
             i = n if j < 0 else j
             continue
@@ -664,6 +675,8 @@ def shell_parts(cmd, powershell=False, state=None):
             continue
         if c == ")" and in_pattern():  # a case pattern ends: what came before it is not a command
             head = CASE_HEAD.match("".join(cur).strip())
+            if re.search(r"[$`]", "".join(cur)[head.end(1) if head else 0:]):  # and the shell expands it
+                odd.add(len(pipelines))
             cur[:] = [head.group(1)] if head else []
             flush_pipe()
             pattern = False
@@ -695,7 +708,11 @@ def shell_parts(cmd, powershell=False, state=None):
             continue
         if c == "(":  # a subshell keeps its pipeline; after a word it starts a new command
             if "".join(cur).strip():
+                if set("".join(cur).split()) - GROUP_WORDS:
+                    odd.add(len(pipelines))
                 flush_pipe()
+            if re.compile(r"(?:\\\n)*\(").match(cmd, i + 1):  # ((...)) calculates, and can assign
+                odd.add(len(pipelines))
             opened += 1
             group += (opened,)
             i += 1
@@ -728,7 +745,7 @@ def shell_parts(cmd, powershell=False, state=None):
     flush_pipe()
     if state is not None:
         state["open"], state["and"], state["subshell"], state["where"] = q is not None, ands, groups, wheres
-        state["braced"] = braced
+        state["braced"], state["odd"] = braced, odd
     return pipelines
 
 
@@ -804,7 +821,9 @@ def strip_prefix(toks):
             if split:  # env -S 'cmd args' is a command line of its own
                 toks = tokens_of(split.group(1) or (toks.pop(0) if toks else "")) + toks
                 continue
-            name, value = short_value(flag, takes_value)
+            name, value = short_value(flag, takes_value) if word != "arch" else ("", "")
+            if re.match(r"^--\w[^=]*$", flag):  # a long option may be shortened: sudo --prom is --prompt
+                name = next((f for f in sorted(takes_value) if f.startswith(flag)), name)
             if word == "time" and re.match(r"^--f", flag):  # --format FMT (any unique abbreviation) takes a word
                 if "=" not in flag and toks:
                     toks.pop(0)
@@ -818,6 +837,8 @@ def strip_prefix(toks):
                 name, value = next((f for f in takes_value if f.startswith(flag.lower())), ""), ""
             if toks and not value and (name or flag) in takes_value:
                 value = toks.pop(0)
+            if word == "arch" and flag == "-e":
+                assigns.append(value)
             if word == "xargs" and re.match(r"^(-[IJi]|--rep)", name or flag):
                 mark = value or (re.sub(r"^(-i|--[a-z]+=?)", "", flag) if not name else "") or "{}"
                 assigns.append("--placeholder=" + mark)
@@ -1277,6 +1298,7 @@ class Scan:
         self.project_installs = []  # (command, dirs): installs of the whole project with scripts on
         self.judged = set()  # commands behind a wrapper already judged: (words, environment, dirs)
         self.reading = False  # every command in the text being read only reads
+        self.steady = True  # nothing so far in the call can change what a later command word runs
         self.sources = []  # (variable, value): registries named through the environment
 
     def floor(self, decision, msg):
@@ -1605,6 +1627,15 @@ def simple(text):
     words, redirs = split_redirects(tokens_of(text))
     toks, assigns = strip_prefix(words)
     return toks, assigns, redirs
+
+
+def simple_part(text, nested):
+    """simple() for one part of shell_parts(): `name=$(...)` alone is an assignment, not a command named by the
+    substitution's second word."""
+    whole = re.match(r"""^\s*([A-Za-z_]\w*=)("?)\$\(""", text) if len(nested) == 1 else None
+    if whole and text.strip() == whole.group(0).strip() + nested[0] + ")" + whole.group(2):
+        return [], [whole.group(1) + "$()"], []
+    return simple(text)
 
 
 def _has_fetch_or_decode(body, depth):
@@ -2178,11 +2209,9 @@ REGISTRY_HOSTS = ("pypi.org", "pythonhosted.org", "pypi.python.org", "npmjs.org"
                   "crates.io", "rubygems.org", "pub.dev", "proxy.golang.org", "sum.golang.org", "pkg.go.dev",
                   "repo1.maven.org", "repo.maven.apache.org", "search.maven.org", "central.sonatype.com",
                   "nuget.org", "packagist.org", "deps.dev", "scorecard.dev", "osv.dev", "libraries.io",
-                  "hub.docker.com", "registry-1.docker.io", "anaconda.org", "conda.anaconda.org")
-
-
-REGISTRY_HOSTS = REGISTRY_HOSTS + ("pypi.io", "jsr.io", "hex.pm", "plugins.gradle.org", "maven.google.com",
-                                   "securityscorecards.dev", "npmmirror.com")
+                  "hub.docker.com", "registry-1.docker.io", "anaconda.org", "conda.anaconda.org",
+                  "pypi.io", "jsr.io", "hex.pm", "plugins.gradle.org", "maven.google.com",
+                  "securityscorecards.dev", "npmmirror.com")
 REGISTRY_NAME = re.compile(r"(?<![\w-])(?:%s)\.?(?![\w-])" %"|".join(re.escape(h) for h in REGISTRY_HOSTS), re.I)
 # A URL operand: a scheme, or a host followed by a path (`registry.npmjs.org/x`).
 URL_HOST = re.compile(r"""^(?:-[-\w]*[=:])?['"]?(?:([a-z][\w+.-]*://)(?:[^/@\s]*@)?([\w.-]+\.[a-z]{2,}\.?)(?::\d+)?(?:[/?#'"]|$)"""
@@ -2286,6 +2315,9 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         return scan
     cmd = cmd.replace(OP, "")
     scan.said = scan.said or ("" if powershell else cmd)
+    outer_steady = scan.steady
+    if not powershell and "<<" in cmd:  # a heredoc's body is judged first, by all of the command around it
+        scan.steady = outer_steady and steady_line(cmd, depth)
     if powershell:
         cmd, bodies = split_here_strings(cmd)
         for body in bodies:
@@ -2331,7 +2363,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan.sources += [(n.lower(), v.strip("'\"")) for form in SOURCE_SET for n, v in form.findall(cmd)
                      if v.strip("'\"") and not DEFAULT_SOURCE.match(v.strip("'\""))]
     state, fetched = {}, False
-    pipes = [[(text, nested) + simple(text) for text, nested in pipe] for pipe in shell_parts(cmd, powershell, state)]
+    pipes = [[(text, nested) + (simple(text) if powershell else simple_part(text, nested)) for text, nested in pipe]
+             for pipe in shell_parts(cmd, powershell, state)]
     entry_dirs = possible = here = scan.dirs
     entry_course = scan.course
     rows = courses_along(pipes, state, scan.course, scan.start, powershell, scan.said)
@@ -2351,8 +2384,18 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                          for parsed in pipes for _, _, toks, assigns, _ in parsed):
         scan.floor("ask", "approval-source change: GIT_CONFIG_* variables can point origin, and so every owner "
                           "approval, somewhere else")
+    scan.steady = outer_steady and (powershell or not state["open"])
+    calm = [powershell or i not in state["odd"] and all(steady(*part, depth) for part in parsed) for i, parsed in enumerate(pipes)]
+    if not powershell and docs and pipes:  # the nth body is expanded by the pipeline with the nth <<
+        opens = [i for i, parsed in enumerate(pipes) for part in parsed for _ in re.findall(re.escape(OP) + r"<<(?!<)", part[0])]
+        for k, doc in enumerate(docs):
+            calm[opens[k] if len(opens) == len(docs) else 0] &= steady_docs([doc], depth)
+    rounds = {} if powershell else loop_rounds(pipes)
     for i, (parsed, after, row) in enumerate(zip(pipes, state["and"], rows)):
         kinds = []
+        # This pipeline counts too: its own environment and substitutions come before what it runs. So does the rest of
+        # a loop it opens, which comes before the loop's next round.
+        scan.steady = scan.steady and all(calm[i:rounds.get(i, i) + 1])
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
         scan.dirs = here = here if after else possible
         read_only_pipe = all(not toks or (toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or
@@ -2400,7 +2443,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None][None in possible:])
                 here = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
         fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
-    scan.dirs, scan.course, scan.reading = entry_dirs, entry_course, outer_reading
+    scan.dirs, scan.course, scan.reading, scan.steady = entry_dirs, entry_course, outer_reading, outer_steady
     if state["open"] and depth == 0:
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
     return scan
@@ -2529,6 +2572,203 @@ def reads_only(toks, text=None, assigns=()):
     return False
 
 
+# --------------------------------------------------------------------------
+# What may stand next to a read of the policy. An allow-list: a command it does not know counts as able to change what
+# the reader runs. The text is judged as the shell reads it, quotes included, because an expansion can become an option.
+# --------------------------------------------------------------------------
+
+# Words that change no shell state whatever follows them (their expansions are checked in the text).
+STEADY_WORDS = {"true", "false", ":", "pwd", "date", "sleep", "case", "esac", "fi", "done", "}", "which", "uname"}
+# Variables a script may set before a read: no shell gives them a meaning, and no reader looks at them.
+STEADY_NAMES = LOOP_NAMES | {"mode", "DIR", "ROOT", "REPO", "root", "repo", "out", "result", "count", "content", "a", "b"}
+STEADY_SET = re.compile(r"^([-+][euxf]*o?|pipefail|errexit|nounset|xtrace)$")
+# git subcommands that only read when these words follow them.
+GIT_LOOKS = {("branch", "--show-current"), ("remote", "get-url"), ("config", "--get"), ("worktree", "list"), ("stash", "list")}
+# The only ${...} that can neither assign nor run something: ${name}, ${#name}, ${name:-text}, ${name#text}, ${name%text}.
+PLAIN_EXPANSION = re.compile(r"\$\{#?\w+(?:(?::?-|##?|%%?)[^{}$`=\[\]]*)?\}")
+PLAIN_FORMAT = re.compile(r"^(?:[^%]|%%|%-?\d*[sbq])*$", re.S)
+TEST_OPS = {"=", "==", "!=", "=~", "<", ">", "-nt", "-ot", "-ef", "-a", "-o", "!"}
+NUMERIC_TEST = {"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
+# A piece of a word: an escape, a '...' string, a "..." string (also one that never closes) or one other character.
+PIECE = re.compile(r"""\\.|'[^']*(?:'|$)|"(?:\\.|[^"\\])*(?:"|$)|.""", re.S)
+# Readers with an option that starts a program or writes, and filters whose program is an argument.
+OPTION_RISK = {"rg", "ag", "bat", "git", "less", "more", "view", "sort", "gsort", "jq", "yq"}
+PROGRAM_WORD = {"awk", "gawk", "mawk", "nawk", "sed", "gsed"}
+
+
+def raw_words(text, nested=()):
+    """[(word, splits)] as the shell sees them: quotes gone, and `q` for each character that is only a letter there. So
+    a $, ` or { left in a word is one the shell expands, and `splits` marks a word that an unquoted expansion can turn
+    into several. The bodies of substitutions, judged on their own, are cut out first."""
+    for body in nested:
+        if not body.startswith("("):  # $((...)) stays for plain_text()
+            text = text.replace("$(" + body + ")", "$()", 1).replace("`" + body + "`", "$()", 1)
+    text = re.sub(r"\$(?=\s|$)", "q", text)  # with nothing after it, a $ is only a letter
+    words, word, splits = [], None, False
+    for piece in PIECE.findall(text) + [" "]:
+        if piece.isspace():
+            if word is not None:
+                words.append((word, splits))
+            word, splits = None, False
+            continue
+        word = word or ""
+        if piece[0] == "\\":
+            word += "q" if piece[1:] in ("$", "`", "{", "[", " ") else piece[1:]
+        elif piece[0] == "'":
+            word += re.sub(r"[$`{\[\s]", "q", piece[1:].rstrip("'"))
+        elif piece[0] == '"':
+            inner = re.sub(r"\\.", "q", piece[1:-1] if len(piece) > 1 and piece[-1] == '"' else piece[1:], flags=re.S)
+            word += re.sub(r"(?<!\$)\{|\s", "q", inner)
+        else:
+            word += piece
+            splits = splits or piece in "$`"
+    return words
+
+
+def may_be_option(word, splits):
+    """Could the shell turn this word into an option, or into several words? `$?` and `$#` are numbers."""
+    return splits and word not in ("$?", "$#") or bool(re.match(r"[$`{]|[-+].*[$`{]", word))
+
+
+def plain_text(text, words):
+    """False when one command's text holds a form its parsed words don't show: an expansion that can assign or
+    calculate, `name[...]=`, `name+=`, `{name}<file`, or an option spelled with backslashes that tokens_of() takes for a
+    Windows path."""
+    live = " ".join(w for w, _ in words)
+    if "$((" in live or live.count("${") != len(PLAIN_EXPANSION.findall(live)) or re.search(r"\$[^\s\w]{0,2}[\w@*?]*\[", live):
+        return False
+    bare = "".join('""' if x[0] in "'\"" else x for x in PIECE.findall(text))
+    subscript = re.search(r"""[\w"]\[""", bare)
+    if subscript and re.search(r"\]\+?=", bare[subscript.end():]) or re.search(r"(?<![\w-])[A-Za-z_]\w*\+=", bare) or \
+            re.search(r"\{[^\s{}]+\}\s*%s?[<>]" % re.escape(OP), bare):
+        return False
+    return not any(WINPATH.match(w) and re.match(r"[-+]", re.sub(r"""[\\'"]""", "", w)) for w in text.split())
+
+
+def steady_test(cmd, args, words):
+    """test, [ and [[: no operator, option or number may come from an expansion, since -v and the numeric operators
+    evaluate their operand."""
+    if cmd != "[[" and any(splits and w not in ("$?", "$#") or w.startswith("{") for w, splits in words):
+        return False
+    args = [a for a in args if a not in ("]", "]]")]
+    if {"-v", "-R"} & set(args):
+        return False
+    for k, a in enumerate(args):
+        near = args[max(0, k - 1):k] + args[k + 1:k + 2]
+        if a in NUMERIC_TEST and not all(re.match(r"^(\d+|\$[#?])$", side) for side in near) or \
+                a == "-t" and not all(side.isdigit() for side in args[k + 1:k + 2]) or \
+                a.startswith("$") and len(args) > 1 and not any(side in TEST_OPS | NUMERIC_TEST or re.match(r"^-[a-zA-Z]$", side)
+                                                                for side in near):
+            return False
+    return True
+
+
+def steady(text, nested, toks, assigns, redirs, depth):
+    """One command that can't change what a later command word on the line runs: no variable, function, alias, option
+    or file a reader looks at."""
+    if not all(steady_line(body, depth + 1) for body in nested) or bash_write_targets(toks or [":"], redirs):
+        return False
+    words = raw_words(text, nested)
+    if not plain_text(text, words):
+        return False
+    if not toks:
+        return all(SAFE_ENV.match(a) or a.partition("=")[0] in STEADY_NAMES for a in assigns)
+    cmd, args = toks[0], toks[1:]
+    at = next((k for k, (w, _) in enumerate(words) if cmd_name(w.lstrip("({")) == cmd and not re.match(r"\w+=", w)), None)
+    if at is None:
+        return False
+    words = words[at + 1:]
+    if cmd == "read":
+        return all(a == "IFS=" for a in assigns) and all(a == "-r" or a in LOOP_NAMES for a in args)
+    if not quiet(toks, assigns):
+        return False
+    if cmd in PROGRAM_WORD and (any(re.search(r"[$`]|^\{", w) for w, _ in words) or
+                                any(x[0] == "\\" for x in PIECE.findall(text))):
+        return False
+    if cmd in OPTION_RISK:
+        plain = [w for w, _ in words]
+        ends = plain.index("--") if "--" in plain else len(words)
+        if any(may_be_option(*w) and not (cmd == "git" and k == 1 and plain[0] == "-C" and not w[1])
+               for k, w in enumerate(words[:ends])):
+            return False
+    if cmd in ("bash", "sh", "zsh", "dash", "ksh", "eval", "pwsh", "powershell", "cmd"):
+        # Its text is judged as written, so nothing in it may still expand; and a shell gets nothing but that text.
+        if any(re.search(r"[$`]|^\{", w) for w, _ in words):
+            return False
+        if cmd in ("pwsh", "powershell", "cmd"):
+            return windows_shell_code(toks)[0] == "code"
+        if cmd != "eval" and (len(args) != 2 or not re.match(r"^-[leux]*c[leux]*$", args[0])):
+            return False
+        return steady_line(" ".join(args) if cmd == "eval" else args[1], depth + 1)
+    if cmd == "for":
+        return "in" in args and all(name in LOOP_NAMES for name in args[:args.index("in")]) and \
+            not any(word.startswith("-") for word in args)  # an option for the reader in the loop
+    if cmd in ("cd", "pushd", "popd"):
+        return all(a in ("-", "--", "-P", "-L") or not re.match(r"[-+]", a) for a in args)
+    if cmd == "set":
+        return bool(args) and all(STEADY_SET.match(a) for a in args)
+    if cmd in ("break", "continue", "exit"):  # zsh evaluates the number
+        return all(re.match(r"^(\d+|\$\?)$", a) for a in args)
+    if cmd == "export":
+        return all(SAFE_ENV.match(a) for a in args) and not any(splits for _, splits in words)
+    if cmd == "printf":  # -v sets a variable; %d and * evaluate their argument as arithmetic in some shells
+        return bool(args) and args[0][:1] not in ("-", "$", "`") and not may_be_option(*words[0]) and \
+            not any(w.startswith("{") for w, _ in words) and bool(PLAIN_FORMAT.match(args[0]))
+    if cmd in ("test", "[", "[["):
+        return steady_test(cmd, args, words)
+    if cmd in ("uniq", "wait"):  # uniq's second operand is a file it writes; wait -p NAME sets a variable
+        return all(re.match(r"-[^p]*$", a) for a in args) and not any(splits for _, splits in words)
+    if cmd in ("sort", "gsort"):
+        return not any(re.match(r"-[^-]*[oT]|--(o|c|t)", a) for a in args)
+    if cmd == "git":  # quiet() has judged its options: -c color.ui= is fine
+        sub, rest = git_subcommand(toks)
+        return sub in READ_ONLY_GIT | {"merge-base"} or (sub, (rest or [""])[0]) in GIT_LOOKS or _after_reads(toks)
+    return cmd in STEADY_WORDS | FILTERS or reads_only(toks, text) or harmless(text)
+
+
+@functools.lru_cache(maxsize=4096)
+def steady_line(cmd, depth):
+    """Every command of a whole text is steady()."""
+    if depth > MAX_DEPTH or re.search(r"(?<![\w-])case\s", cmd) and not re.search(r"(?<![\w-])esac(?![\w-])", cmd):
+        return False  # the ) of a case pattern was taken for the end of a $(...)
+    state, (cmd, docs) = {}, split_heredocs(cmd)
+    pipes = shell_parts(cmd, False, state)
+    return not state["open"] and not state["odd"] and steady_docs(docs, depth) and all(
+        steady(text, nested, *simple_part(text, nested), depth) for pipe in pipes for text, nested in pipe)
+
+
+def steady_docs(docs, depth):
+    """The heredoc bodies the shell expands hold no expansion that can assign or calculate, and their substitutions
+    are steady_line()."""
+    for _, quoted, body in docs:
+        if quoted:
+            continue
+        body = body.replace("\\\n", "")
+        if body.count("${") != len(PLAIN_EXPANSION.findall(body)) or re.search(r"\$\(\(|\$[^\s\w]{0,2}[\w@*?]*\[", body) or \
+                not all(steady_line(_balanced(body, m.end())[0], depth + 1) for m in re.finditer(r"\$\((?!\()", body)) or \
+                not all(steady_line(part, depth + 1) for part in body.split("`")[1::2]):
+            return False
+    return True
+
+
+def loop_rounds(pipes):
+    """{pipeline that opens an outermost loop: the pipeline that holds its `done`}. A loop with no `done` found (zsh's
+    `while x { ... }`) runs to the end of the text."""
+    rounds, level, start = {}, 0, 0
+    for i, parsed in enumerate(pipes):
+        for text, _, toks, _, _ in parsed:
+            if LOOP_OPEN.match(text.strip()) or toks and toks[0] in ("for", "select"):
+                if not level:
+                    start = i
+                    rounds[i] = len(pipes)
+                level += 1
+            elif re.match(r"done(?!\S)", text.strip()) and level:  # a quoted "done" is a command
+                level -= 1
+                if not level:
+                    rounds[start] = i
+    return rounds
+
+
 def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=None):
     """One simple command (already tokenized, prefix stripped)."""
     if depth > MAX_DEPTH:
@@ -2615,6 +2855,10 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
                  validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
+    if refs_policy and read_only and not scan.steady:
+        scan.floor("deny", "policy tamper: another part of this command may change what `%s` runs (a variable, function, "
+                           "alias or anything this guard doesn't know to be harmless). Read the policy in a command of "
+                           "its own, with a plain reader such as cat or grep" % " ".join(toks)[:120])
     if refs_policy and not read_only:
         scan.floor("deny", "policy tamper: `%s` touches the integration policy and may write or delete it. "
                            "Only the owner changes the policy, through the Edit/Write tools or by hand"
