@@ -166,9 +166,13 @@ def run_agent(args, arm, task, work, art):
             code = proc.wait(timeout=args.timeout)
             status = "ok" if code == 0 else f"cli_exit_{code}"
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
             status = "timeout"
+        finally:  # also on Ctrl-C: the agent has its own session, so nothing else stops it or its children
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):  # already gone; macOS says EPERM for a finished group
+                pass
+            proc.wait()
     return status, time.monotonic() - start
 
 
@@ -420,6 +424,17 @@ def self_test(args):
     return 1 if failures else 0
 
 
+# Ctrl-C, a termination signal, a closed terminal and Ctrl-\. Windows has only some of them.
+STOP_SIGNALS = [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT") if hasattr(signal, name)]
+
+
+def stop(number, _frame):
+    """Leave through the cleanup: stop the agent, then redact. A second signal must not cut that short."""
+    for sig in STOP_SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
+    sys.exit(128 + number)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--task", action="append", help="task id (repeatable); default: all tasks")
@@ -483,4 +498,7 @@ def main():
 
 
 if __name__ == "__main__":
+    for sig in STOP_SIGNALS:
+        if signal.getsignal(sig) != signal.SIG_IGN:  # nohup and background jobs ignore some on purpose
+            signal.signal(sig, stop)
     sys.exit(main())

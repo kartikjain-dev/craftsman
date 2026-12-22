@@ -9,9 +9,11 @@ captured run: an assistant message names its model, and parent_tool_use_id the a
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -219,6 +221,84 @@ class Record(unittest.TestCase):
         reasons = cm.compare(recs, "a", "b", "model", 2)[0]["reasons"]
         self.assertEqual({x.split(": ")[-1] for x in reasons},
                          {"the requested effort was not observed", "observed parent effort is not recorded for every run"})
+
+
+class Interrupted(unittest.TestCase):
+    """Stopping the runner must stop the agent too: it would keep spending and write after the redaction."""
+
+    @staticmethod
+    def alive(pid):
+        return subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True).stdout.strip()[:1] not in ("", "Z")
+
+    def stop(self, sig, nohup=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            fake = tmp / "claude"
+            # A child of the agent (a tool it runs) must go as well.
+            fake.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && {{ echo fake; exit 0; }}\necho \"$HOME/early\"\nsleep 30 &\n"
+                            f"echo \"$$ $!\" > '{tmp}/pids.new'; mv '{tmp}/pids.new' '{tmp}/pids'\nsleep 1\necho \"$HOME/late\"\nwait\n")
+            fake.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
+            runner = subprocess.Popen([sys.executable, "-B", str(BENCH / "run_bench.py"), "--live", "--task", "bug-narrow-discount",
+                                       "--arm", "baseline", "--model", OPUS, "--claude", str(fake), "--out", str(tmp / "out")],
+                                      env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      # a background shell starts its jobs with SIGINT ignored
+                                      preexec_fn=lambda: [signal.signal(s, signal.SIG_IGN if nohup and s == signal.SIGHUP else signal.SIG_DFL)
+                                                          for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)])
+            pids = []
+            try:
+                deadline = time.monotonic() + 30
+                while not (tmp / "pids").exists():
+                    self.assertIsNone(runner.poll(), "the runner ended before the agent started")
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.05)
+                pids = (tmp / "pids").read_text().split()
+                if nohup:
+                    runner.send_signal(signal.SIGHUP)
+                    time.sleep(0.5)
+                    self.assertIsNone(runner.poll(), "nohup must keep the run going")
+                runner.send_signal(sig)
+                self.assertEqual(runner.wait(timeout=30), 128 + sig)  # its own handler ran
+                time.sleep(1.2)  # longer than the agent waits before its late line
+                left = [p for p in pids if self.alive(p)]
+                saved = "".join(p.read_text(errors="replace") for p in (tmp / "out").rglob("transcript.jsonl"))
+            finally:
+                runner.kill()
+                runner.wait()
+                for p in filter(self.alive, pids):
+                    os.kill(int(p), signal.SIGKILL)
+            self.assertEqual(left, [])
+            self.assertEqual(saved, "~/early\n")
+
+    def test_ctrl_c(self):
+        self.stop(signal.SIGINT)
+
+    def test_ctrl_backslash(self):
+        self.stop(signal.SIGQUIT)
+
+    def test_a_second_signal_does_not_cut_the_cleanup_short(self):
+        saved = {s: signal.getsignal(s) for s in rb.STOP_SIGNALS}
+        try:
+            for first in rb.STOP_SIGNALS:
+                for s in rb.STOP_SIGNALS:
+                    signal.signal(s, signal.SIG_DFL)
+                with self.assertRaises(SystemExit) as stopped:
+                    rb.stop(first, None)
+                self.assertEqual(stopped.exception.code, 128 + first)
+                self.assertEqual({signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)},
+                                 {signal.SIG_IGN})
+        finally:
+            for s, handler in saved.items():
+                signal.signal(s, handler)
+
+    def test_terminated(self):
+        self.stop(signal.SIGTERM)
+
+    def test_terminal_closed(self):
+        self.stop(signal.SIGHUP)
+
+    def test_nohup_keeps_the_run_until_it_is_stopped(self):
+        self.stop(signal.SIGTERM, nohup=True)
 
 
 if __name__ == "__main__":
