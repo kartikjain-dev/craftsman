@@ -701,6 +701,9 @@ DENY|prefix sudo role|sudo -r cat rm -f @P
 DENY|prefix sudo type|sudo --type cat rm -f @P
 DENY|prefix env argv0|env -a cat rm -f @P
 DENY|prefix env path|env -P cat rm -f @P
+DENY|git runs a pager first|git -c core.pager=./x log; cat @P
+DENY|git alias first|git -c alias.log=!x log; cat @P
+DENY|git config first|git config core.pager ./x; git log -- @P
 DENY|wait -p attached|wait -pPATH; cat @P
 DENY|wait -p|wait -p PATH; cat @P
 DENY|zsh subscript|echo $x[PATH=1]; cat @P
@@ -752,11 +755,179 @@ SILENT|awk single quotes|cat @P | awk -F: '{print $1}'
 SILENT|sed single quotes|cat @P | sed -n '$p'
 SILENT|rg literal|rg -n mode @P
 SILENT|rg after --|rg -n -- "$mode" @P
+SILENT|git colour setting|git -c color.ui=never log -- @P
+SILENT|git colour then cat|git -c color.ui=never status; cat @P
+SILENT|git -C|git -C sub status; cat @P
 SILENT|git diff|git diff --stat; git log -3 -- @P
 SILENT|sort uniq|cat @P | sort | uniq -c
 SILENT|test number|[ $? -eq 0 ] && cat @P
 SILENT|default value|echo ${HOME:-none}; cat @P
 SILENT|out= quoted|out="$(cat @P)"; echo "$out"
+DENY|review: printf brace -v|printf {-v,PATH,/tmp/bin}; cat @P
+DENY|review: printf var -v|x=${y}-v; printf $x PATH /tmp/bin; cat @P
+DENY|review: printf ansi -v|printf $'\x2dv' PATH /tmp/bin; cat @P
+DENY|review: printf backslashes|printf \-\v PATH /tmp/bin; cat @P
+DENY|review: printf subst|printf $(echo -v) PATH /tmp/bin; cat @P
+DENY|review: test brace -v|test {-v,'a[$(touch y)]'}; cat @P
+DENY|review: test var -v|x=${y}-v; test $x 'a[$(touch y)]'; cat @P
+DENY|review: test backslash|test \-\v 'a[$(touch y)]'; cat @P
+DENY|review: zsh -t arith|[[ -t 'PATH=1' ]]; cat @P
+DENY|review: zsh test op var|x=${y}-eq; [ 'PATH=1' $x 1 ]; cat @P
+DENY|review: zsh break arith|for i in 1; do break 'PATH=1'; done; cat @P
+DENY|review: zsh COLUMNS arith|COLUMNS='PATH=1'; cat @P
+DENY|review: zsh LINES export|export LINES='PATH=1'; cat @P
+DENY|review: zsh $+x[]|echo $+x[PATH=1]; cat @P
+DENY|review: zsh $#x[]|echo $#x[PATH=1]; cat @P
+DENY|review: zsh $@[]|echo $@[PATH=1]; cat @P
+DENY|review: bash {PATH}<|: {PATH}</dev/null; cat @P
+DENY|review: bash {PATH}< builtin|true {PATH}<README.md; cat @P
+DENY|review: bash {LESSOPEN}<|: {LESSOPEN}</dev/null; less @P
+DENY|review: eval inject|x='a; PATH=/tmp/bin'; eval echo $x; cat @P
+DENY|review: eval inject dq|x='a; PATH=/tmp/bin'; eval "echo $x"; cat @P
+DENY|review: eval inject reads|x='; PATH=/tmp/bin'; eval "cat @P $x; cat @P"
+DENY|review: sh -c inject|x='a; touch y'; bash -c "echo $x; cat @P"
+DENY|review: sh -c inject path|x='a; PATH=/tmp/bin'; bash -c "echo $x; cat @P"
+DENY|review: sh -c read inject|read -r x < f; bash -c "echo $x; cat @P"
+DENY|review: bash rcfile|bash --rcfile ./env.sh -ic 'cat @P'
+DENY|review: bash init-file|bash --init-file ./env.sh -i -c 'cat @P'
+DENY|review: bash script -c|bash ./x.sh -c true; cat @P
+DENY|review: bash script plain|bash ./x.sh; cat @P
+DENY|review: fish -C|fish -C 'touch y' -c 'cat @P'
+DENY|review: rg split|x='a --pre=./x'; rg m$x @P
+DENY|review: rg ansi|rg $'\x2d-pre=./x' . @P
+DENY|review: rg ansi one|rg -$'\x2d'pre=./x . @P
+DENY|review: rg backslashes|rg \-\-pre=./x . @P
+DENY|review: rg one backslash|rg \--pre=./x . @P
+DENY|review: rg empty quote|rg ''--pre=./x . @P
+DENY|review: sed brace -i|sed -n -e 1p {-i.bak,@P}
+DENY|review: sed brace gnu|sed -n 1p {-i,@P}
+DENY|review: sed plain -i|sed -n -e 1p -i.bak @P
+DENY|review: awk brace -f|awk {-f,./p.awk} @P
+DENY|review: awk plain -f|awk -f ./p.awk @P
+DENY|review: awk ansi system|cat @P | awk $'BEGIN{sys\x74em("touch y")}'
+DENY|review: awk backslash|awk BEGIN\{sys\tem\(\"touch\ y\"\)\} @P
+DENY|review: sed ansi|cat @P | sed -n $'1\x65 touch y'
+DENY|review: less ansi|less $'\x2b!touch y' @P
+DENY|review: sort split|x='a -o README.md'; cat @P | sort m$x
+DENY|review: arch -d|arch -d cat touch @P
+DENY|review: arch -d arm|arch -arm64 -d cat touch @P
+DENY|review: sudo abbrev|sudo --prom cat touch @P
+DENY|review: sudo abbrev role|sudo --ro cat touch @P
+DENY|review: env abbrev|env --uns cat touch @P
+DENY|review: stdbuf long|stdbuf --output cat touch @P
+DENY|review: nice abbrev|nice --adj cat touch @P
+DENY|review: heredoc subst|cat <<E\n$(touch y)\nE\ncat @P
+DENY|review: subst|echo $(touch y); cat @P
+DENY|review: command export split|x='C PATH=/tmp/bin'; command export LC_ALL=$x; cat @P
+DENY|review: export split|x='C PATH=/tmp/bin'; export LC_ALL=$x; cat @P
+DENY|review: builtin export split|x='C PATH=/tmp/bin'; builtin export LC_ALL=$x; cat @P
+DENY|review: coproc|coproc PATH { :; }; cat @P
+DENY|review: glob qual comment|ls *(#qe:'touch y':)\ncat @P
+DENY|review: upper RG|RG $x . @P
+DENY|review: find ansi|find .craftsman $'\x2ddelete'
+DENY|review: find backslash|find .craftsman \-\delete
+DENY|review: git split|x='a --output=README.md'; git log m$x -- @P
+DENY|review: git ansi|git diff $'\x2d-output=README.md' -- @P
+DENY|review: git backslash|git diff \-\-output=README.md -- @P
+DENY|review: git grep O|git grep \-\Osh mode -- @P
+DENY|review: date -f|date -f @P
+DENY|review: while( loop|while(true); do cat @P; PATH=/tmp/bin; done
+DENY|review: until( loop|until(false); do cat @P; PATH=/tmp/bin; done
+DENY|review: while< loop|while</dev/null true; do cat @P; PATH=/tmp/bin; done
+DENY|review: while split word|whi\\nle true; do cat @P; PATH=/tmp/bin; done
+DENY|review: while plain|while true; do cat @P; PATH=/tmp/bin; done
+DENY|review: continue arith|for i in 1; do continue 'PATH=1'; done; cat @P
+DENY|review: fd var write|cat {PATH}<README.md @P
+DENY|review: exec fd var|exec {PATH}<README.md; cat @P
+DENY|review: bash 5 funsub|echo ${ PATH=/tmp/bin; }; cat @P
+DENY|review: zsh =()|cat =(touch y) @P
+DENY|review: zsh doublesub|echo ${x[1]}; cat @P
+DENY|review: eval cat|x='a; PATH=/tmp/bin'; eval "cat @P; echo $x; cat @P"
+DENY|review: eval subst|eval "echo $(cat f)"; cat @P
+DENY|review: child write|bash -c "echo $(cat f); cat @P"
+DENY|review: git config env|git --exec-path=/tmp/e log -- @P
+DENY|review: LINES prefix|LINES='PATH=1' true; cat @P
+DENY|review: backslash upper|printf \-\v LESSOPEN x; less @P
+DENY|review: one backslash in word|printf -\v PATH /tmp/bin; cat @P
+DENY|review: sort backslash|cat @P | sort \-\o README.md
+DENY|review: sort ansi|cat @P | sort $'\x2do' README.md
+DENY|review: less backslash|less \+\!touch @P
+DENY|review: bat ansi|bat $'\x2d-pager=./x' @P
+DENY|review: ag ansi|ag $'\x2d-pager=./x' mode @P
+DENY|review: yq inplace ansi|yq $'\x2di' '.mode = "off"' @P
+DENY|review: yq inplace backslash|yq \-\i .mode=1 @P
+DENY|review: yq inplace plain|yq -i .mode=1 @P
+DENY|review: yq inplace split|x='a -i'; yq m$x @P
+DENY|review: sort out policy ansi|echo x | sort $'\x2do' @P
+DENY|review: sort out policy|echo x | sort -o @P
+SILENT|review: word for after|cat @P; echo "waiting for tests"; npm test
+SILENT|review: comment for|# look for the mode\ncat @P\nnpm test
+SILENT|review: sql select|cat @P; psql -c "select 1"
+SILENT|review: commit msg|cat @P && git commit -m "fix for loop"
+SILENT|review: loop after read|cat @P; for f in a b; do npm test; done
+SILENT|review: no for word|cat @P; echo "waiting"; npm test
+SILENT|review: heredoc after|cat @P\npython3 - <<'E'\nprint("for x")\nE
+SILENT|review: heredoc for loop after|cat @P\npython3 - <<'E'\nfor x in y: pass\nE
+SILENT|review: show-current|git branch --show-current; cat @P
+SILENT|review: show-current &&|git branch --show-current && git status --short && cat @P
+SILENT|review: git remote -v|git remote -v; cat @P
+SILENT|review: git remote get-url|git remote get-url origin; cat @P
+SILENT|review: git config get|git config --get user.name; cat @P
+SILENT|review: git worktree list|git worktree list; cat @P
+SILENT|review: git stash list|git stash list; cat @P
+SILENT|review: git merge-base|git merge-base HEAD main; cat @P
+SILENT|review: jq object|jq '{name, version}' package.json; cat @P
+SILENT|review: jq dot|jq .name package.json; cat @P
+SILENT|review: yq|yq '.mode' @P
+SILENT|review: grep parens|grep -n "main()" src/a.py; cat @P
+SILENT|review: grep dollar rg|rg '$HOME' README.md; cat @P
+SILENT|review: rg regex end|rg -n 'mode$' @P
+SILENT|review: rg -e dollar|rg -e '^mode$' @P
+SILENT|review: rg --glob brace|rg --glob '*.{yml,yaml}' mode @D
+SILENT|review: rg -g brace|rg -g '*.{yml,yaml}' mode @D
+SILENT|review: grep include brace|grep -rn --include='*.{yml,yaml}' mode @D
+SILENT|review: git format|git log -1 --format='%h %s' -- @P
+SILENT|review: git HEAD@{1}|git show HEAD@{1}:@P
+SILENT|review: git upstream|git diff @{u} -- @P
+SILENT|review: awk dq|grep mode @P | awk "{print \$2}"
+SILENT|review: printf width|printf '%-10s\n' a; cat @P
+SILENT|review: diff procsub|diff <(git show origin/main:@P) @P
+SILENT|review: cd toplevel|cd "$(git rev-parse --show-toplevel)" && cat @P
+SILENT|review: root var|ROOT=$(git rev-parse --show-toplevel); cat "$ROOT/@P"
+SILENT|review: repo var|REPO=$(git rev-parse --show-toplevel); cat "$REPO/@P"
+SILENT|review: file var|f=@P; [ -f "$f" ] && cat "$f"
+SILENT|review: if not|if ! grep -q mode @P; then echo none; fi
+SILENT|review: loop then cat|for f in a.md b.md; do wc -l "$f"; done; cat @P
+SILENT|review: loop files|for f in README.md @P; do echo "== $f"; cat "$f"; done
+SILENT|review: loop opts|for f in README.md @P; do head -n 5 "$f"; echo; done
+SILENT|review: while read|find . -name '*.yaml' | while read -r f; do echo "$f"; done; cat @P
+SILENT|review: loop test -f|for f in @P README.md; do [ -f "$f" ] && cat "$f"; done
+SILENT|review: loop &&|for f in @P README.md; do test -f "$f" && echo "== $f" && cat "$f"; done
+SILENT|review: which|which rg; cat @P
+SILENT|review: command -v|command -v rg; cat @P
+SILENT|review: pwsh gc|pwsh -Command "Get-Content @P"
+SILENT|review: powershell gc|powershell -NoProfile -Command "Get-Content @P"
+SILENT|review: cmd type|cmd /c type @P
+SILENT|review: timeout|timeout 5 cat @P
+SILENT|review: sudo|sudo cat @P
+SILENT|review: env clean|env -i cat @P
+SILENT|review: basename subst|echo "$(basename @P): $(wc -l < @P)"
+SILENT|review: echo subst|echo "mode is $(grep mode @P | cut -d: -f2 | tr -d ' ')"
+SILENT|review: two assigns|a=$(cat @P); b=$(git status); echo "$a"
+SILENT|review: echo =|echo ======; cat @P
+SILENT|review: echo plus|echo "x+=1"; cat @P
+SILENT|review: strip|f=@P; echo "${f##*/}"; cat @P
+SILENT|review: date fmt|date +%F; cat @P
+SILENT|review: tail wait|sleep 2 && tail -5 @P
+SILENT|review: bg|cat @P & wait
+SILENT|review: subshell|(cd sub && cat @P)
+SILENT|review: brace grp|{ cat @P; echo; }
+SILENT|review: cat -A|cat -A @P
+SILENT|review: stat|stat -f '%z %N' @P
+SILENT|review: md5|md5 @P && shasum -a 256 @P
+SILENT|review: validate|python3 craftsman-plugin/scripts/dependency_guard.py validate-l1 x; cat @P
+SILENT|review: uname|uname -a; cat @P
+SILENT|review: git dollar head|git log -1 --format=%H; git show HEAD:@P
 ROWS
   "$PY" - "$GUARD_PY" "$PROJ.rows" > "$PROJ.judged" <<'EOF'
 import importlib.util, sys
