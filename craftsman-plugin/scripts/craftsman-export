@@ -79,8 +79,8 @@ render_agent() {
         *)        die "$(basename "$file"): no '# tier:' comment on its model line" ;;
     esac
     # Agents granted Edit/Write may change the workspace; everything else is read-only.
-    local can_write=$'\n *- *(Edit|Write)\n'
-    if [[ $'\n'"$fm"$'\n' =~ $can_write ]]; then
+    # grep without -q reads to the end, so printf is never cut off (see has_line).
+    if [ -n "$(printf '%s\n' "$fm" | grep -E '^ *- *(Edit|Write)$')" ]; then
         sandbox=workspace-write
     else
         sandbox=read-only
