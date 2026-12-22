@@ -23,6 +23,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - [Compatibility and releases](docs/compatibility.md): the tools and systems tested, what is unknown,
   what a release must pass and how to go back. `craftsman-testbed/smoke_install.py` installs a checkout
   into the real Claude Code and Codex CLIs in a throwaway home, without a login or a model call.
+- `ui-craft/slop.md`: a checklist of visual defaults nobody chose ("AI slop"), for new screens,
+  restyles and UI reviews. The project's design system wins over it. `ui-designer` reads it, and
+  `reviewer` reports choices of look as LOW and real defects by impact.
+- `caveats-and-status/prose.md`: the `docs-writer` agent's prose rules, now shared, with new rules for
+  product text and for prompts whose output users read. `commit-craft`, `ui-designer` and `reviewer`
+  point to it. `docs-writer` and `reviewer` also carry what they need inline, because an agent can be
+  refused a read outside the project; a test checks that `docs-writer`'s copy matches the shared rules.
 - `benchmark/compare_models.py`: offline comparison of two benchmark arms that differ in one variable
   (model, effort or brief). It labels each run's models parent-only, mixed, overridden or unknown, and
   counts nothing with a failed gate, missing attribution or an unmatched control. Tested on synthetic

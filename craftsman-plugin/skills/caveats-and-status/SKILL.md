@@ -58,7 +58,7 @@ whole Caveats section rather than emitting a table with a placeholder row.
   empty, the caveat is either not actionable — say why in that cell — or it belongs in Status under
   "Not covered" instead.
 - Keep both sections brief: no padding, and no summary that repeats what the response already
-  said. The `docs-writer` agent's prose rules apply here too.
+  said. The rules in [prose.md](prose.md) apply here too.
 - Run the verification and read its actual output *before* writing the "Verified" line — the
   claim comes after the evidence, never before. Report failures honestly, with the actual error
   output, not a softened summary. This format stands alone; it does not depend on any other

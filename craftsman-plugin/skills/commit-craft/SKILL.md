@@ -79,7 +79,7 @@ Examples: `feat/search-filters`, `fix/quiz-empty-wordlist`, `chore/pin-actions-s
 - **Small and focused** beats large and sweeping — easier to review, safer to revert.
 - **Title:** same imperative style as a commit subject.
 - **Body:** what changed and *why*, how it was tested/verified, and links to any issue it closes
-  (`Closes #123`). Write the prose to the "Prose rules" subsection of the `docs-writer` agent:
+  (`Closes #123`). Write the prose to the `caveats-and-status` skill's `prose.md`:
   point first, concrete detail, no padding. The footer below is still required. End the PR body
   with:
 
