@@ -1,0 +1,27 @@
+diff --git a/src/reports/export.py b/src/reports/export.py
+new file mode 100644
+index 0000000..03b16c0
+--- /dev/null
++++ b/src/reports/export.py
+@@ -0,0 +1,7 @@
++import csv
++
++
++def write_csv(rows, name):
++    out = attachment(name, "text/csv")
++    csv.writer(out).writerows(rows)
++    return out
+diff --git a/src/reports/views.py b/src/reports/views.py
+index 896c8e2..4a39722 100644
+--- a/src/reports/views.py
++++ b/src/reports/views.py
+@@ -1,2 +1,9 @@
++from .export import write_csv
++
++
+ def report_list(request):
+     return render(rows(request))
++
++
++def export_filtered_rows(request):
++    return write_csv(rows(request), "report.csv")

@@ -13,8 +13,8 @@
   "repo": "example/shop",
   "base_sha": "3f1c2a9e8b7d6c5f4e3d2c1b0a9f8e7d6c5b4a39",
   "head_sha": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07",
-  "requirement_hash": "sha256:456973882a01c2f456c96ddd456c3db071d327fadad65a386ad75716aafea3fa",
-  "input_snapshot_hash": "sha256:5d41402abc4b2a76b9719d911017c592ae0fd7b6c1ef2f1e0b6c1d8e3b4a7c90",
+  "requirement_hash": "456973882a01c2f456c96ddd456c3db071d327fadad65a386ad75716aafea3fa",
+  "input_snapshot_hash": "355902281a70c341598b298e72890ce9a18c3d75dd2e3e8b5c016aada3109397",
   "observed_spec": {
     "summary": "Adds an export endpoint under src/reports that streams the filtered queryset through csv.writer.",
     "findings": [
@@ -64,7 +64,7 @@
   "started_at": "2026-01-10T10:00:00Z",
   "finished_at": "2026-01-10T10:20:00Z",
   "seal": {
-    "digest": "sha256:b5c81c724f26108c83fe795c4c28e1a6ae499579acdbda29cd4848b2130903e5",
+    "digest": "c833ed504fca2e0e0e175a444d46f11827d0bde253f53875b01409c45f4d611e",
     "sealed_at": "2026-01-10T10:21:00Z"
   }
 }

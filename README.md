@@ -43,7 +43,9 @@ project to get started.
 
 Use a disposable checkout or a small project with a known bug. Run `/craftsman:doctor` to check the installation, then `/craftsman:init` to review proposed project setup. Try `/craftsman:quick` for a narrow fix or `/craftsman:orchestrate` for a multi-step task. Inspect the diff, run the tests yourself, and compare the final status to the actual output.
 
-Craftsman is native to Claude Code; a Codex CLI export is documented in the [plugin reference](./craftsman-plugin/README.md). Other agent integrations are not claimed as supported.
+Craftsman is native to Claude Code; a Codex CLI export is documented in the [plugin reference](./craftsman-plugin/README.md). Other agent integrations are not claimed as supported. [Compatibility](./docs/compatibility.md) lists what was tested, and where.
+
+[graphify](https://pypi.org/project/graphifyy/) is optional. In a project without `graphify-out/graph.json` its hooks do nothing and the agents search the code as usual. To add a graph, install the `graphifyy` package and run `graphify .` in the project.
 
 [Safety and permissions](./docs/safety.md) · [Benchmark protocol](./docs/benchmark-protocol.md) · [Report a problem](https://github.com/kartikjain-dev/craftsman/issues)
 

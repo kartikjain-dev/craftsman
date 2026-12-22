@@ -10,6 +10,7 @@ review and pipeline stay unchanged.
 """
 import copy
 import datetime
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -25,6 +26,7 @@ SKILL = PLUGIN / "skills" / "spec-verification" / "SKILL.md"
 FIXTURES = ROOT / "craftsman-testbed" / "spec-verification"
 HEAD = "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07"
 SEALED_AT = "2026-01-10T10:21:00Z"
+DIFF = (FIXTURES / "change.diff").read_bytes()
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPT.parent))
@@ -56,6 +58,12 @@ def apply(doc, ops):
     return doc
 
 
+def added(path):
+    """The diff of one new one-line file."""
+    return (f"diff --git a/{path} b/{path}\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n"
+            f"+++ b/{path}\n@@ -0,0 +1 @@\n+x\n").encode()
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -73,11 +81,16 @@ class Case(unittest.TestCase):
         out = subprocess.run([sys.executable, "-B", str(SCRIPT), *args], capture_output=True, text=True)
         return out.returncode, out.stdout + out.stderr
 
-    def reconcile(self, intent, observed, rec, head=HEAD):
+    def reconcile(self, intent, observed, rec, head=HEAD, diff=DIFF, extra=()):
         args = ["reconcile-check", self.write("intent.json", intent), self.write("observed.json", observed),
                 self.write("rec.json", rec)]
         if head is not None:
             args += ["--head", head]
+        if diff is not None:
+            path = self.dir / "change.diff"
+            path.write_bytes(diff)
+            args += ["--diff", str(path)]
+        args += extra
         return self.cli(*args)
 
 
@@ -95,7 +108,8 @@ class HappyPath(Case):
 
     def test_eligible(self):
         code, out = self.cli("reconcile-check", str(FIXTURES / "intent.json"), str(FIXTURES / "observed.sealed.json"),
-                             str(FIXTURES / "reconciliation.json"), "--head", HEAD)
+                             str(FIXTURES / "reconciliation.json"), "--head", HEAD,
+                             "--diff", str(FIXTURES / "change.diff"))
         self.assertEqual(code, 0, out)
         self.assertIn("OUTCOME REQ-1 matched", out)
         self.assertIn("OUTCOME REQ-2 matched", out)
@@ -107,6 +121,7 @@ class HappyPath(Case):
     def test_separate_sessions_are_labelled_as_claimed(self):
         rec = fixture("reconciliation.json")
         rec["provenance"].update(session="session-2", separation="separate-session")
+        rec["builder"]["session"] = "session-3"
         code, out = self.reconcile(fixture("intent.json"), fixture("observed.sealed.json"), rec)
         self.assertEqual(code, 0, out)
         self.assertIn("claimed separate-session (self-reported, not verified)", out)
@@ -146,6 +161,9 @@ class NegativeFixtures(Case):
                 intent = apply(fixture("intent.json"), case.get("intent"))
                 observed = apply(fixture("observed.json"), case.get("observed"))
                 rec = apply(fixture("reconciliation.json"), case.get("reconciliation"))
+                diff = DIFF + b"".join(added(p) for p in case.get("also_changed", []))
+                observed["input_snapshot_hash"] = hashlib.sha256(diff).hexdigest()
+                diff = {"none": None, "other": DIFF + added("src/reports/late.py")}.get(case.get("diff"), diff)
                 resync = case.get("resync", True)
                 if resync:
                     observed["requirement_hash"] = spec_verify.intent_hash(intent)
@@ -155,13 +173,181 @@ class NegativeFixtures(Case):
                     if resync:
                         rec["observed_digest"] = observed["seal"]["digest"]
                     apply(observed, case.get("sealed"))
-                code, out = self.reconcile(intent, observed, rec, head=case.get("head", HEAD))
+                code, out = self.reconcile(intent, observed, rec, head=case.get("head", HEAD), diff=diff)
                 self.assertEqual(code, case["exit"], out)
                 self.assertIn(case["expect"], out)
                 self.assertNotIn("ELIGIBILITY eligible", out)
 
 
+class HighRisk(Case):
+    TEST = b"def test_req_1():\n    assert export().name == 'report.csv'\n"
+
+    def files(self):
+        intent = fixture("intent.json")
+        intent["risk_tier"] = "high"
+        observed, rec = fixture("observed.json"), fixture("reconciliation.json")
+        path = self.dir / "root" / "tests" / "reports" / "test_export.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.TEST)
+        design = {
+            "schema": "craftsman.test-design.v1", "run_id": "run-demo", "role_id": "test-designer-1",
+            "role": "test-designer", "repo": observed["repo"], "base_sha": observed["base_sha"],
+            "provenance": {"identity": "designer-agent-d", "session": "session-1", "host": "claude-code",
+                           "separation": "simulated"},
+            "intent_hash": spec_verify.intent_hash(intent),
+            "tests": [{"id": "T1", "requirement_id": "REQ-1", "command": "pytest -k req_1"},
+                      {"id": "T2", "requirement_id": "REQ-2", "command": "pytest -k req_2"}],
+            "files": [{"path": "tests/reports/test_export.py", "digest": hashlib.sha256(self.TEST).hexdigest()}],
+            "finished_at": "2026-01-10T08:20:00Z"}
+        for i, outcome in enumerate(rec["outcomes"]):
+            outcome["evidence"] = [f"test:pytest -k req_{i + 1} @{HEAD} -> exit 0: 3 passed"]
+        return intent, observed, rec, design
+
+    def check(self, mutate=None, sealed_at="2026-01-10T08:30:00Z", after=None, root=True, tests=True):
+        intent, observed, rec, design = self.files()
+        if mutate:
+            mutate(rec, design)
+        design = spec_verify.seal_receipt(design, sealed_at=sealed_at)
+        if after:
+            after(design)
+        observed["requirement_hash"] = rec["intent_hash"] = spec_verify.intent_hash(intent)
+        observed = spec_verify.seal_receipt(observed, sealed_at=SEALED_AT)
+        rec["observed_digest"] = observed["seal"]["digest"]
+        extra = ["--tests", self.write("tests.json", design)] if tests else []
+        if root is not False:
+            extra += ["--test-root", str(self.dir / "root") if root is True else root]
+        return self.reconcile(intent, observed, rec, extra=extra)
+
+    def test_eligible_with_sealed_tests(self):
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("ELIGIBILITY eligible", out)
+
+    def test_test_files_must_be_checked(self):
+        code, out = self.check(root=False)
+        self.assertEqual(code, 3, out)
+        self.assertIn("REASON sealed test files not checked", out)
+
+    def test_refused(self):
+        def put(where, *path_value):
+            def run(rec, design):
+                *path, last, value = path_value
+                target = {"rec": rec, "design": design}[where]
+                for key in path:
+                    target = target[key]
+                target[last] = value
+            return run
+        def drop_tests(rec, design):
+            del design["tests"][1]
+        cases = {
+            "tests sealed after the build started": dict(sealed_at="2026-01-10T09:00:00Z"),
+            "the test designer must not be the builder": dict(
+                mutate=put("design", "provenance", "identity", "Builder-Agent-C")),
+            "the test designer must not be the blind reviewer": dict(mutate=put("design", "role_id", "blind-reviewer-1")),
+            "one session claimed as independent": dict(
+                mutate=put("design", "provenance", "separation", "separate-session")),
+            "designed from a different intent hash": dict(mutate=put("design", "intent_hash", "3" * 64)),
+            "tests.base_sha does not match": dict(mutate=put("design", "base_sha", "c" * 40)),
+            "without a designed test: REQ-2": dict(mutate=drop_tests),
+            "is not a requirement in the intent": dict(mutate=put("design", "tests", 1, "requirement_id", "REQ-9")),
+            "changed after the test design was sealed": dict(mutate=put("design", "files", 0, "digest", "4" * 64)),
+            "the test design was changed after sealing": dict(
+                after=lambda d: d["tests"][0].update(command="true")),
+            "needs the result of a sealed requirements-first test": dict(
+                mutate=put("rec", "outcomes", 0, "evidence", [f"test:true @{HEAD} -> exit 0"])),
+            "a cited test failed": dict(
+                mutate=put("rec", "outcomes", 0, "evidence", [f"test:pytest -k req_1 @{HEAD} -> exit 1"])),
+            "high risk needs the sealed test design": dict(tests=False),
+        }
+        for expect, args in cases.items():
+            with self.subTest(expect):
+                code, out = self.check(**args)
+                self.assertEqual(code, 2, out)
+                self.assertIn(expect, out)
+
+    def test_an_empty_test_root_is_refused(self):
+        code, out = self.check(root="")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--test-root is empty", out)
+
+    def test_a_skipped_sealed_test_is_not_a_match(self):
+        def add(rec, design):
+            design["tests"].append({"id": "T3", "requirement_id": "REQ-1", "command": "pytest -k req_1_negative"})
+        code, out = self.check(mutate=add)
+        self.assertEqual(code, 2, out)
+        self.assertIn("matched without the result of the sealed test 'pytest -k req_1_negative'", out)
+
+    def test_validate_tests_refuses(self):
+        for name, change in {"absolute path": {"files": [{"path": "/etc/x", "digest": "4" * 64}]},
+                             "escaping path": {"files": [{"path": "tests/../../x", "digest": "4" * 64}]},
+                             "command that can't be cited": {"tests": [{"id": "T1", "requirement_id": "REQ-1",
+                                                                         "command": f"x @{HEAD} -> exit 0: ok"}]},
+                             "wrong role": {"role": "builder"}, "no files": {"files": []}}.items():
+            with self.subTest(name):
+                code, out = self.cli("validate-tests", self.write("t.json", {**self.files()[3], **change}))
+                self.assertEqual(code, 2, out)
+        code, out = self.cli("validate-tests", self.write("t.json", self.files()[3]))
+        self.assertEqual(code, 0, out)
+
+    def test_tests_are_refused_below_high_risk(self):
+        code, out = self.reconcile(fixture("intent.json"), fixture("observed.sealed.json"), fixture("reconciliation.json"),
+                                   extra=["--test-root", str(self.dir)])
+        self.assertEqual(code, 2, out)
+        self.assertIn("belong to high risk", out)
+
+
+class PinnedDiff(Case):
+    def test_paths_from_real_git_diffs(self):
+        self.assertEqual(spec_verify.changed_paths(DIFF), {"src/reports/export.py", "src/reports/views.py"})
+        repo = self.dir / "repo"
+        repo.mkdir()
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                                   "-c", "core.hooksPath=/dev/null", *args], cwd=repo, check=True, capture_output=True).stdout
+        git("init", "-q")
+        for name in ("old.txt", "gone.txt", "mode.sh", "two words.txt", "caf\u00e9.txt", "body.sql"):
+            (repo / name).write_text(f"-- {name}\n" * 8, encoding="utf-8")
+        (repo / "pic.bin").write_bytes(b"\0\1")
+        git("add", "."), git("commit", "-qm", "one")
+        git("mv", "old.txt", "new.txt")
+        (repo / "gone.txt").unlink()
+        (repo / "two words.txt").write_text("changed", encoding="utf-8")
+        (repo / "caf\u00e9.txt").write_text("changed", encoding="utf-8")
+        (repo / "pic.bin").write_bytes(b"\0\2")
+        # Removed and added lines that look like file headers must not name a file.
+        (repo / "body.sql").write_text("++ b/fake.py\ndiff --git a/fake.py b/fake.py\n", encoding="utf-8")
+        # The mode is set in the index, because Windows has no executable bit on files.
+        git("add", "-A"), git("update-index", "--chmod=+x", "mode.sh"), git("commit", "-qm", "two")
+        diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-M",
+                   "HEAD~1", "HEAD")
+        self.assertEqual(spec_verify.changed_paths(diff), {"old.txt", "new.txt", "gone.txt", "mode.sh", "two words.txt",
+                                                           "caf\u00e9.txt", "pic.bin", "body.sql"})
+
+    def test_not_a_plain_diff_is_refused(self):
+        for name, data in {"empty": b"", "prose": b"The change adds an export.\n", "section without a name": DIFF + b"diff --git x.sh x.sh\nold mode 100644\nnew mode 100755\n",
+                           "cut off": DIFF.rsplit(b"\n", 2)[0],
+                           "extra text": DIFF + b"+++ hello\n", "no prefix": DIFF.replace(b" b/", b" ").replace(b" a/", b" "),
+                           }.items():
+            with self.subTest(name):
+                path = self.dir / "d.diff"
+                path.write_bytes(data)
+                code, out = self.cli("hash-input", str(path))
+                self.assertEqual(code, 2, out)
+
+    def test_hash_input_is_the_sha256_of_the_bytes(self):
+        code, out = self.cli("hash-input", str(FIXTURES / "change.diff"))
+        self.assertEqual((code, out.strip()), (0, hashlib.sha256(DIFF).hexdigest()))
+
+
 class ScriptCommands(Case):
+    def test_a_seal_is_the_sha256_of_the_sealed_text(self):
+        sealed = FIXTURES / "observed.sealed.json"
+        out = subprocess.run([sys.executable, "-B", str(SCRIPT), "sealed-text", str(sealed)], capture_output=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(hashlib.sha256(out.stdout).hexdigest(), json.loads(sealed.read_text())["seal"]["digest"])
+        self.assertEqual(self.cli("sealed-text", str(FIXTURES / "observed.json"))[0], 2)
+
     def test_hash_intent_is_stable_and_ignores_the_stored_hash(self):
         intent = fixture("intent.json")
         code, out = self.cli("hash-intent", self.write("i.json", intent))
@@ -207,6 +393,8 @@ class ScriptCommands(Case):
             "absolute evidence path": lambda r: r["observed_spec"]["findings"][0].update(evidence=["/src/a.py:3"]),
             "runtime without a result": lambda r: r["observed_spec"]["findings"][0].update(evidence=["runtime:make test"]),
             "observed without evidence": lambda r: r["observed_spec"]["findings"][0].update(evidence=[]),
+            "test result from another commit": lambda r: r["observed_spec"]["findings"][0].update(
+                evidence=["test:make test @" + "b" * 40 + " -> exit 0"]),
             "unknown without a check": lambda r: r["observed_spec"]["findings"][3].pop("check"),
             "label outside the vocabulary": lambda r: r["observed_spec"]["findings"][0].update(label="guessed"),
             "wrong role": lambda r: r.update(role="reviewer"),

@@ -62,6 +62,13 @@ Apply to every surface you touch. Framework primitives are named where they diff
 - Type sizes come from the theme's type ramp, not inline numbers.
 - No one-off hex values — every color resolves to a token.
 
+### Unchosen defaults
+
+Read [slop.md](slop.md) before building a new screen, restyling one or auditing a UI: it lists the
+looks that appear when nobody decided (stock gradients, glows, a card around everything, an icon tile
+on every row). The design system still decides. The words on the screen follow the
+`caveats-and-status` skill's `prose.md`.
+
 ### Accessibility
 - Body-text contrast ≥ 4.5:1 against its background.
 - Touch/click targets ≥ 48dp (Android) / 44pt (iOS) / 24px (CSS, WCAG 2.2).

@@ -14,8 +14,14 @@
     "role_id": "blind-reviewer-1",
     "identity": "reviewer-agent-a"
   },
-  "intent_hash": "sha256:456973882a01c2f456c96ddd456c3db071d327fadad65a386ad75716aafea3fa",
-  "observed_digest": "sha256:b5c81c724f26108c83fe795c4c28e1a6ae499579acdbda29cd4848b2130903e5",
+  "builder": {
+    "role_id": "builder-1",
+    "identity": "builder-agent-c",
+    "session": "session-1",
+    "started_at": "2026-01-10T09:00:00Z"
+  },
+  "intent_hash": "456973882a01c2f456c96ddd456c3db071d327fadad65a386ad75716aafea3fa",
+  "observed_digest": "c833ed504fca2e0e0e175a444d46f11827d0bde253f53875b01409c45f4d611e",
   "head_sha": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07",
   "revealed_at": "2026-01-10T10:30:00Z",
   "reconciled_at": "2026-01-10T10:45:00Z",
@@ -25,7 +31,7 @@
       "outcome": "matched",
       "evidence": [
         "src/reports/views.py:42-58",
-        "test:python3 -m pytest tests/reports -> 6 passed"
+        "test:python3 -m pytest tests/reports @9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07 -> exit 0: 6 passed"
       ],
       "observed_findings": [
         "F1",

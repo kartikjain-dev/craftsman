@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Install this checkout into the real Claude Code and Codex CLIs, in a throwaway home.
+
+    python3 craftsman-testbed/smoke_install.py [claude] [codex]      (macOS and Linux)
+
+No login, no model call, and nothing outside a temporary directory is written. With no names it checks
+both CLIs. A CLI that is not installed is reported as SKIP and makes the run fail, so a missing tool is
+never read as a pass; name only the CLIs you want checked to leave one out.
+"""
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import shutil
+import sys
+import tempfile
+
+REPO = Path(__file__).resolve().parents[1]
+PLUGIN = REPO / "craftsman-plugin"
+SKILLS = {p.parent.name for p in PLUGIN.glob("skills/*/SKILL.md")}
+COMMANDS = {p.stem for p in PLUGIN.glob("commands/*.md")}
+AGENTS = {p.stem for p in PLUGIN.glob("agents/*.md")}
+HOOKS = set(json.loads((PLUGIN / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"])
+MCP_SERVERS = set(json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"])
+
+
+def run(env, *args, cwd=None):
+    out = subprocess.run([str(a) for a in args], env=env, cwd=cwd, capture_output=True, encoding="utf-8", timeout=120)
+    assert out.returncode == 0, f"{args[0]} {args[1]}: exit {out.returncode}\n{out.stdout[-1500:]}{out.stderr[-1500:]}"
+    return out.stdout
+
+
+def same(what, found, expected):
+    assert found == expected, f"{what}: missing {sorted(expected - found)}, unexpected {sorted(found - expected)}"
+
+
+def claude(home, env):
+    env = {**env, "CLAUDE_CONFIG_DIR": str(home / "claude")}
+    run(env, "claude", "plugin", "validate", "--strict", PLUGIN)
+    run(env, "claude", "plugin", "marketplace", "add", REPO)
+    run(env, "claude", "plugin", "install", "craftsman@craftsman")
+    details = run(env, "claude", "plugin", "details", "craftsman@craftsman")
+
+    def listed(kind):
+        match = re.search(rf"^\s*{kind} \(\d+\)  (.*)$", details, re.M)
+        assert match, f"no {kind} line in the plugin details"
+        return {name.strip() for name in match.group(1).split("  (")[0].split(",")}
+    same("skills and commands", listed("Skills"), SKILLS | COMMANDS)
+    same("agents", listed("Agents"), AGENTS)
+    same("hook events", listed("Hooks"), HOOKS)
+    same("MCP servers", listed("MCP servers"), MCP_SERVERS)
+    run(env, "claude", "plugin", "uninstall", "craftsman@craftsman")
+    assert "craftsman@craftsman" not in run(env, "claude", "plugin", "list"), "still listed after uninstall"
+    run(env, "claude", "plugin", "marketplace", "remove", "craftsman")
+    assert "craftsman" not in run(env, "claude", "plugin", "marketplace", "list"), "marketplace still listed"
+
+
+def codex(home, env):
+    export = PLUGIN / "scripts" / "craftsman-export"
+    project = home / "project"
+    project.mkdir()
+    run(env, "git", "init", "-q", cwd=project)
+    seen = lambda: run(env, "codex", "debug", "prompt-input", cwd=project)  # noqa: E731
+    skill_line = lambda name: re.compile(rf"(?m)(?:^|\\n)- {re.escape(name)}: ")  # noqa: E731
+    run(env, export, "codex")
+    same("agent files", {p.stem.removeprefix("craftsman_").replace("_", "-") for p in (home / ".codex/agents").glob("craftsman_*.toml")}, AGENTS)
+    prompt = seen()
+    same("skills Codex offers the model", {s for s in SKILLS if skill_line(s).search(prompt)}, SKILLS)
+    run(env, export, "codex", "--uninstall")
+    left = [str(p.relative_to(home)) for d in (".codex/agents", ".agents/skills") for p in (home / d).glob("*")]
+    left += [str(p.relative_to(home)) for p in (home / ".codex").glob("craftsman*")]
+    assert not left, f"left after uninstall: {left}"
+    prompt = seen()
+    same("skills after uninstall", {s for s in SKILLS if skill_line(s).search(prompt)}, set())
+
+
+def main(names):
+    checks = {"claude": claude, "codex": codex}
+    unknown = set(names) - set(checks)
+    if unknown:
+        sys.exit(f"unknown CLI: {', '.join(sorted(unknown))}")
+    failed = False
+    for name in names or checks:
+        if not shutil.which(name):
+            print(f"SKIP {name}: not installed, so not checked")
+            failed = True
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TMPDIR", "TEMP", "LANG") if k in os.environ}
+            env.update(HOME=str(home), USERPROFILE=str(home), TERM="dumb")
+            version = run(env, name, "--version").strip().splitlines()[0]
+            try:
+                checks[name](home, env)
+                print(f"PASS {name} ({version}, {platform.system()} {platform.release()})")
+            except (AssertionError, subprocess.TimeoutExpired) as exc:
+                print(f"FAIL {name} ({version}): {exc}")
+                failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
