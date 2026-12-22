@@ -268,6 +268,13 @@ if pybin=$(pick_python); then
   case "${OSTYPE:-}" in
     msys*|cygwin*) startup_bash="$(cygpath -aw "$BASH")" ;;
   esac
+  # craftsman-models: exact pins and rollback, no override values printed; command frontmatter is quoted.
+  if setup_out=$(CRAFTSMAN_TEST_BASH="$startup_bash" "$pybin" -B "$TESTBED/tests/test_models_setup.py" 2>&1); then
+    ok "model setup: pins, rollback, redaction and frontmatter tests"
+  else
+    printf '%s\n' "$setup_out"
+    fail "model setup: pins, rollback, redaction and frontmatter tests"
+  fi
   if startup_out=$(CRAFTSMAN_TEST_BASH="$startup_bash" "$pybin" -B "$TESTBED/tests/test_startup_text.py" 2>&1); then
     ok "startup text: triggers, rules and size tests"
   else

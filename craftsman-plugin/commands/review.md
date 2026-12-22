@@ -1,6 +1,6 @@
 ---
 description: Route a code-review request directly to the reviewer agent — no full orchestrator pipeline.
-argument-hint: [--blind] <file path, diff, or description of what to review>
+argument-hint: "[--blind] <file path, diff, or description of what to review>"
 ---
 
 The user wants a code review without the overhead of the full orchestrator pipeline.

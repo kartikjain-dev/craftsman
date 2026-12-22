@@ -1,6 +1,6 @@
 ---
 description: Run the full craftsman pipeline on a task — classify it, select the minimal agent set, dispatch specialists, gate each stage on fresh evidence, and report.
-argument-hint: [--risk low|medium|high] <the multi-step task to run end to end>
+argument-hint: "[--risk low|medium|high] <the multi-step task to run end to end>"
 ---
 
 The user wants a multi-step task handled end to end by the craftsman pipeline. This runs the
