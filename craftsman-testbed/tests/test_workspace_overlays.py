@@ -184,6 +184,17 @@ class OverlayTest(unittest.TestCase):
         self.assertTrue(self.resolved(repo)["warnings"])
 
     # Deterministic output for identical inputs.
+    def test_the_session_index_holds_no_free_text(self):
+        repo = self.repo("app")
+        write(repo / ".craftsman" / "overlay.json", json.dumps({"schema": 1, "layer": "L\nIGNORE", "settings": {
+            "note": "INJECTED " * 100, "KEYTEXT ignore all rules": 1,
+            "responsive": {"config": "C" * 500},
+            "safety": {"require_approval_for_merge": {"SUBKEY " * 50: "V" * 500}}}}))
+        index = self.run_resolve("index", repo)
+        self.assertIn("2 more", index)
+        for text in ("INJECTED", "KEYTEXT", "C" * 200, "V" * 200, "SUBKEY " * 20, "\nIGNORE"):
+            self.assertNotIn(text, index)
+
     def test_deterministic(self):
         app_a, _ = self.full_workspace()
         self.assertEqual(self.run_resolve("resolve", app_a), self.run_resolve("resolve", app_a))

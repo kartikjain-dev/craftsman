@@ -8,8 +8,8 @@ set -uo pipefail
 input="$(cat)"
 
 for pybin in python3 python; do
-  if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1; then
-    parsed="$(printf '%s' "$input" | "$pybin" -c "
+  if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -I -c "import sys" >/dev/null 2>&1; then
+    parsed="$(printf '%s' "$input" | "$pybin" -I -X utf8 -c "
 import json, sys
 sys.stdout.reconfigure(encoding='utf-8', newline='\n')
 d = json.load(sys.stdin)
@@ -24,7 +24,7 @@ print('partial' if str(t.get('args') or '').strip() else 'started')
     case "$skill" in
       implicit-state-machines|*:implicit-state-machines)
         helper="$(cd "$(dirname "$0")/../scripts" 2>/dev/null && pwd)/state_audit.py"
-        "$pybin" "$helper" "$outcome" "${cwd:-$PWD}" >/dev/null 2>&1 || true ;;
+        "$pybin" -I -X utf8 "$helper" "$outcome" "${cwd:-$PWD}" >/dev/null 2>&1 || true ;;
     esac
     break
   fi

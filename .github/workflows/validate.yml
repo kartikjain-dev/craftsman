@@ -4,6 +4,9 @@ name: validate
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -15,7 +18,7 @@ jobs:
           python-version: "3.x"
 
       - name: Install PyYAML and codespell
-        run: pip install --quiet pyyaml codespell
+        run: pip install --quiet pyyaml==6.0.5 codespell==2.4.3
 
       - name: Validate plugin structure (claude CLI, best-effort)
         run: |

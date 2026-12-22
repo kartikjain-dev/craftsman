@@ -37,16 +37,16 @@ fi
 input=""
 [ -t 0 ] || input="$(cat 2>/dev/null || true)"
 for pybin in python3 python; do
-    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1; then
-        cwd="$(printf '%s' "$input" | "$pybin" -c "import json,sys; print(json.load(sys.stdin).get('cwd') or '')" 2>/dev/null || true)"
-        audit_note="$("$pybin" "${PLUGIN_ROOT}/scripts/state_audit.py" due "${cwd:-$PWD}" 2>/dev/null || true)"
+    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -I -c "import sys" >/dev/null 2>&1; then
+        cwd="$(printf '%s' "$input" | "$pybin" -I -X utf8 -c "import json,sys; print(json.load(sys.stdin).get('cwd') or '')" 2>/dev/null || true)"
+        audit_note="$("$pybin" -I -X utf8 "${PLUGIN_ROOT}/scripts/state_audit.py" due "${cwd:-$PWD}" 2>/dev/null || true)"
         if [ -n "$audit_note" ]; then
             reminder="${reminder}"$'\n\n'"${audit_note}"
         fi
         # Private layered workspace configuration (skills/workspace-overlays):
         # only the list of overlay files is injected, never their contents, and
         # nothing at all when no overlay applies to this repository.
-        overlay_note="$("$pybin" -B "${PLUGIN_ROOT}/skills/workspace-overlays/scripts/resolve.py" index "${cwd:-$PWD}" 2>/dev/null || true)"
+        overlay_note="$("$pybin" -I -X utf8 -B "${PLUGIN_ROOT}/skills/workspace-overlays/scripts/resolve.py" index "${cwd:-$PWD}" 2>/dev/null || true)"
         if [ -n "$overlay_note" ]; then
             reminder="${reminder}"$'\n\n'"${overlay_note}"
         fi
@@ -58,7 +58,7 @@ done
 proj="${cwd:-$PWD}"
 if [ -f "${proj}/graphify-out/graph.json" ]; then
     graph_time="$(date -r "${proj}/graphify-out/graph.json" +%s 2>/dev/null || stat -c %Y "${proj}/graphify-out/graph.json" 2>/dev/null || true)"
-    commit_time="$(git -C "$proj" log -1 --format=%ct 2>/dev/null || true)"
+    commit_time="$(GIT_NO_LAZY_FETCH=1 git -C "$proj" log -1 --no-show-signature --format=%ct 2>/dev/null || true)"
     if [ -n "$graph_time" ] && [ -n "$commit_time" ] && [ "$graph_time" -lt "$commit_time" ]; then
         reminder="${reminder}"$'\n\n'"graphify-out/graph.json is older than this repo's last commit, so it may miss recent code. Offer to rebuild it (graphify .) before relying on it, and confirm any graph answer against the files."
     fi

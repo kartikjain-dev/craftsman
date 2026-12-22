@@ -18,7 +18,7 @@ input="$(cat)"
 
 pick_python() {
   for pybin in python3 python; do
-    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1; then
+    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -I -c "import sys" >/dev/null 2>&1; then
       printf '%s' "$pybin"; return 0
     fi
   done
@@ -28,7 +28,7 @@ pick_python() {
 file_path=""
 session_id=""
 if pybin=$(pick_python); then
-  parsed="$(printf '%s' "$input" | "$pybin" -c "
+  parsed="$(printf '%s' "$input" | "$pybin" -I -X utf8 -c "
 import json, sys
 d = json.load(sys.stdin)
 t = d.get('tool_input', d)
@@ -44,8 +44,16 @@ fi
 
 # 1. Session marker for the Stop close-out hook.
 if [ -n "$session_id" ]; then
-  marker_dir="${TMPDIR:-/tmp}/craftsman-hooks"
-  mkdir -p "$marker_dir" 2>/dev/null || true
+  # A folder of this user's own, closed to others: /tmp can be shared. The same test is in stop-closeout.
+  marker_dir="${TMPDIR:-/tmp}/craftsman-hooks-${UID:-0}"
+  mkdir -m 700 "$marker_dir" 2>/dev/null || true
+  case "$(ls -ld "$marker_dir" 2>/dev/null)" in
+    drwx------*) [ -O "$marker_dir" ] || session_id="" ;;
+    d*) case "${OSTYPE:-}" in msys*|cygwin*) ;; *) session_id="" ;; esac ;;
+    *) session_id="" ;;
+  esac
+fi
+if [ -n "$session_id" ]; then
   : > "$marker_dir/edited-$session_id" 2>/dev/null || true
 fi
 
@@ -67,9 +75,9 @@ esac
 #    per session, on the first one, so it never nags.
 if [ -n "${pybin:-}" ] && [ -n "$session_id" ]; then
   helper="$(cd "$(dirname "$0")/../scripts" 2>/dev/null && pwd)/state_audit.py"
-  kinds="$(printf '%s' "$input" | "$pybin" "$helper" scan 2>/dev/null | paste -sd ',' - | sed 's/,/, /g')"
+  kinds="$(printf '%s' "$input" | "$pybin" -I -X utf8 "$helper" scan 2>/dev/null | paste -sd ',' - | sed 's/,/, /g')"
   if [ -n "$kinds" ]; then
-    state_marker="${TMPDIR:-/tmp}/craftsman-hooks/state-$session_id"
+    state_marker="$marker_dir/state-$session_id"
     first="no"
     [ -f "$state_marker" ] || first="yes"
     grep -qxF "$file_path" "$state_marker" 2>/dev/null || printf '%s\n' "$file_path" >> "$state_marker" 2>/dev/null || true

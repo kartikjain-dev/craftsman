@@ -58,4 +58,6 @@ claude plugin marketplace add ./craftsman-previous
 claude plugin install craftsman@craftsman
 ~~~
 
+Version 0.14.0 and earlier can run Python files from the project you open; see the 0.15.0 security entry in the [changelog](https://github.com/kartikjain-dev/craftsman/blob/main/CHANGELOG.md). Use them only with projects you trust.
+
 For Codex, run `craftsman-previous/craftsman-plugin/scripts/craftsman-export codex` again. A faulty release is fixed by a new version. Published tags are never moved.

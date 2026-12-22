@@ -13,7 +13,7 @@ pick_python() {
   # alias — `command -v python3` finds it, but running it fails. So each
   # candidate is sanity-checked by actually running it, not just located.
   for pybin in python3 python; do
-    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1; then
+    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -I -c "import sys" >/dev/null 2>&1; then
       printf '%s' "$pybin"
       return 0
     fi
@@ -24,7 +24,7 @@ pick_python() {
 should_hint() {
   local pybin
   pybin=$(pick_python) || return 1
-  printf '%s' "$input" | "$pybin" -c "
+  printf '%s' "$input" | "$pybin" -I -X utf8 -c "
 import json, sys
 d = json.load(sys.stdin)
 tool = d.get('tool_name', '')

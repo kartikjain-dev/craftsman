@@ -21,8 +21,8 @@ input="$(cat)"
 extract_command() {
   local pybin out
   for pybin in python3 python; do
-    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -c "import sys" >/dev/null 2>&1; then
-      out=$(printf '%s' "$input" | PYTHONIOENCODING=utf-8 "$pybin" -c "
+    if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -I -c "import sys" >/dev/null 2>&1; then
+      out=$(printf '%s' "$input" | "$pybin" -I -X utf8 -c "
 import json, sys
 d = json.load(sys.stdin)
 t = d.get('tool_input', d) if isinstance(d, dict) else {}

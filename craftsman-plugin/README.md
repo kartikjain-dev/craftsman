@@ -98,7 +98,7 @@ skill — the parts of craftsman that touch a rendered surface rather than a sou
 | Server | What it gives the UI workflow |
 |---|---|
 | **`figma`** ([remote](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/), `https://mcp.figma.com/mcp`) | Reads design context — variables, component structure, screenshots — so `ui-designer` implements against the real spec instead of inferring it from a description. |
-| **`chrome-devtools`** ([Google's official server](https://github.com/ChromeDevTools/chrome-devtools-mcp), `npx chrome-devtools-mcp@latest`) | Drives a real Chrome. This is what closes `ui-designer`'s biggest gap: a build check proves a UI compiles, not that it renders, and the four states `ui-craft` demands — hover, focus, pressed, disabled — only exist in a live browser. |
+| **`chrome-devtools`** ([Google's official server](https://github.com/ChromeDevTools/chrome-devtools-mcp), pinned to 1.17.0) | Drives a real Chrome. This is what closes `ui-designer`'s biggest gap: a build check proves a UI compiles, not that it renders, and the four states `ui-craft` demands — hover, focus, pressed, disabled — only exist in a live browser. |
 
 Both are **opt-in at install time**: a plugin's MCP servers go through the same per-server
 approval as a project `.mcp.json`, so neither connects until you approve it. Decline both and
@@ -122,8 +122,9 @@ Two things worth knowing before you approve:
   `C:\Program Files\Git\bin\bash.exe`, then `C:\Program Files (x86)\...`, then `bash` on PATH).
   If no bash is found, the advisory hooks skip silently, but the dependency guard can't check
   anything, so every Bash, PowerShell, Edit and Write call is blocked until bash is available.
-- **Optional**: a working `python` or `python3` on PATH. The graphify hooks use it to parse tool
-  input; without it they fall back to a regex heuristic (Bash hook) or skip (Read hook).
+- **Python**: a working `python` or `python3` on PATH. Without it the dependency guard refuses installs,
+  package runners and edits to manifests, the integration policy and decision records. The other hooks
+  use it to parse tool input; they fall back to a simpler check or skip.
 - **Recommended**: the `graphify` CLI/skill — it powers recurring-bug detection *and* query-first
   codebase navigation. `/craftsman:init` detects whether it's installed and offers to install the
   `graphifyy` package (on explicit confirmation) if it's missing. Everything else still works

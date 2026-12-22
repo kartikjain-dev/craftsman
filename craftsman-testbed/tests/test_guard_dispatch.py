@@ -1,5 +1,6 @@
 """The dependency guard must block when it can't run: registration, the
-run-hook.cmd dispatcher (both halves) and the PowerShell fallback.
+run-hook.cmd dispatcher (both halves) and the PowerShell fallback. No hook may
+run a Python file it finds in the project.
 
 The cmd.exe and PowerShell cases run only on Windows (CI has a Windows job);
 elsewhere they are reported as skipped. Stdlib only.
@@ -39,6 +40,116 @@ class Registration(unittest.TestCase):
         deadline = int(re.search(r"^DEADLINE=(\d+)$", script, re.M).group(1))
         for _, hook in self.entries:
             self.assertLessEqual(deadline + 10, hook["timeout"])
+
+
+class ProjectCode(unittest.TestCase):
+    """Opening or working in a repository must not run its json.py inside a hook."""
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_no_hook_imports_a_module_from_the_project(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        project, ran = tmp / "project", tmp / "ran"
+        (project / "graphify-out").mkdir(parents=True)
+        (project / "graphify-out/graph.json").write_text("{}")
+        (project / "status.py").write_text("status = 'running'\n")
+        for name in ("json", "re", "os", "sitecustomize"):
+            (project / f"{name}.py").write_text(f"open({str(ran)!r}, 'a').write('{name}\\n')\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_"))}
+        # An empty PYTHONPATH entry means the current folder. The guard keeps its own probe out of this.
+        env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent), PYTHONPATH=os.pathsep)
+        event = {"cwd": str(project), "session_id": "s1", "prompt": "fix the bug",
+                 "tool_input": {"skill": "craftsman:implicit-state-machines"}}
+        registered = json.loads((HOOKS / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        names = [h["command"].split()[-1] for groups in registered.values() for g in groups for h in g["hooks"]]
+        self.assertGreater(len(set(names)), 8)
+        for tool, given in (("Edit", {"file_path": str(project / "status.py"), "old_string": "a", "new_string": "b"}),
+                            ("Bash", {"command": "ls"}), ("Skill", event["tool_input"])):
+            for name in dict.fromkeys(names):
+                with self.subTest(hook=name, tool=tool):
+                    subprocess.run(["bash", str(HOOKS / name)], cwd=project, env=env, capture_output=True, timeout=60,
+                                   input=json.dumps({**event, "tool_name": tool, "tool_input": given}).encode())
+                    found = ran.read_text().split() if ran.exists() else []
+                    ran.unlink(missing_ok=True)
+                    self.assertEqual(found, [])
+
+    def test_every_hook_starts_python_isolated(self):
+        for hook in HOOKS.iterdir():
+            for line in hook.read_text(encoding="utf-8").splitlines():
+                if hook.name != GUARD and re.search(r'(?<!command -v )"\$pybin" ', line):
+                    with self.subTest(hook=hook.name, line=line.strip()[:80]):
+                        self.assertNotRegex(line, r'(?<!command -v )"\$pybin" (?!-I |>)')
+                        if "import sys\"" not in line:
+                            self.assertIn('"$pybin" -I -X utf8 ', line)
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_session_start_does_not_run_the_repository_gpg_program(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        repo, ran = tmp / "repo", tmp / "ran"
+        (repo / "graphify-out").mkdir(parents=True)
+        (repo / "graphify-out/graph.json").write_text("{}")
+        gpg = tmp / "gpg"
+        gpg.write_text(f"#!/bin/sh\ntouch '{ran}'\nexit 1\n")
+        gpg.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_", "GIT_"))}
+        env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent), CLAUDE_PROJECT_DIR=str(repo))
+
+        def git(*args, **kw):
+            return subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True, **kw).stdout
+
+        git("init", "-q")
+        tree = git("mktree", input=b"").decode().strip()
+        who = "t <t@example.invalid> 1700000000 +0000"
+        commit = f"tree {tree}\nauthor {who}\ncommitter {who}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nm\n"
+        head = git("hash-object", "-t", "commit", "-w", "--stdin", input=commit.encode()).decode().strip()
+        git("update-ref", "HEAD", head)
+        git("config", "log.showSignature", "true")
+        git("config", "gpg.program", str(gpg))
+        git("log", "-1", "--format=%ct")
+        self.assertTrue(ran.exists(), "the fixture must run its gpg program in a plain git log")
+        ran.unlink()
+        subprocess.run(["bash", str(HOOKS / "session-start")], cwd=repo, env=env, capture_output=True, timeout=60,
+                       input=json.dumps({"cwd": str(repo), "session_id": "s1"}).encode())
+        self.assertFalse(ran.exists())
+
+
+@unittest.skipIf(WINDOWS, "needs POSIX ownership and links")
+class Markers(unittest.TestCase):
+    """edit-guard leaves a note for stop-closeout in a temporary folder that only this user can use."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.folder = self.tmp / f"craftsman-hooks-{os.getuid()}"
+
+    def hook(self, name, **event):
+        env = {**os.environ, "TMPDIR": str(self.tmp), "HOME": str(self.tmp), "LC_ALL": "C"}
+        return subprocess.run(["bash", str(HOOKS / name)], cwd=self.tmp, env=env, capture_output=True, timeout=60,
+                              input=json.dumps({"session_id": "s1", **event}, ensure_ascii=False).encode()).stdout.decode()
+
+    def edit(self):
+        self.hook("pretooluse-edit-guard", tool_name="Edit",
+                  tool_input={"file_path": "/x/\u201d\u00c1.py", "old_string": "a", "new_string": "b"})
+
+    def test_an_edit_reaches_the_close_out(self):
+        self.edit()
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
+        self.assertIn('"block"', self.hook("stop-closeout"))
+
+    def test_a_link_or_an_open_folder_is_not_used(self):
+        theirs = self.tmp / "theirs"
+        theirs.mkdir()
+        self.folder.symlink_to(theirs)
+        self.edit()
+        self.assertEqual(list(theirs.iterdir()), [])
+        (theirs / "edited-s1").write_text("")
+        self.assertEqual(self.hook("stop-closeout"), "")
+        self.folder.unlink()
+        self.folder.mkdir()
+        self.folder.chmod(0o777)
+        self.edit()
+        self.assertEqual(list(self.folder.iterdir()), [])
 
 
 class Dispatcher(unittest.TestCase):
