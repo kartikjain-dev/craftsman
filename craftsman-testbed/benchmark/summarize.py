@@ -50,7 +50,7 @@ def main():
             f"{sum(ev)}/{len(ev)}" if ev else "n/a",
             med_range([r["duration_seconds"] for r in rs], 1),
             med_range([r["cost"] for r in rs], 4),
-            med_range([(r["input_tokens"] or 0) + (r["output_tokens"] or 0) for r in rs if r["input_tokens"] is not None]),
+            med_range([r["input_tokens"] + r["output_tokens"] for r in rs if None not in (r["input_tokens"], r["output_tokens"])]),
             med_range([r["added_lines"] + r["deleted_lines"] for r in rs]),
         ])
     widths = [max(len(c), *(len(row[i]) for row in rows)) if rows else len(c) for i, c in enumerate(cols)]

@@ -59,7 +59,8 @@ def calls(record):
 
 def substituted(call):
     want, got = call["requested"], call["observed"]
-    return f"-{want}-" not in got if want in ALIASES else re.sub(r"-20\d{6}$", "", got) != re.sub(r"-20\d{6}$", "", want)
+    # A request without a release date may be answered by a dated release of the same model.
+    return f"-{want}-" not in got if want in ALIASES else got != want and re.sub(r"-20\d{6}$", "", got) != want
 
 
 def evidence_label(record):
@@ -116,7 +117,7 @@ def count(v):
 
 
 def cache_tokens(r):
-    """The cached tokens, or None unless both parts were recorded and add up: the runner sums a missing part as 0."""
+    """The cached tokens, or None unless both parts were recorded and add up."""
     parts = [r["details"].get(k) for k in ("cache_creation_tokens", "cache_read_tokens")]
     return r.get("cache_tokens") if all(map(count, parts)) and sum(parts) == r.get("cache_tokens") else None
 

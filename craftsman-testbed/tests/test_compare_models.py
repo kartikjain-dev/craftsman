@@ -92,9 +92,10 @@ class Labels(unittest.TestCase):
             self.assertEqual(self.label(**dict(evidence(), **over)), "unknown", over)
 
     def test_a_dated_release_of_the_requested_model_is_not_an_override(self):
-        for seen, label in ((NEW + "-20261201", "parent-only"), (NEW + "-fast", "overridden")):
-            ev = dict(evidence(parent=call(NEW, observed=seen)), model_ids=[seen])
-            self.assertEqual(self.label(**ev), label)
+        for asked, seen, label in ((NEW, NEW + "-20261201", "parent-only"), (NEW, NEW + "-fast", "overridden"),
+                                   (NEW + "-20261001", NEW + "-20261201", "overridden"), (NEW + "-20261001", NEW, "overridden")):
+            ev = dict(evidence(parent=call(asked, observed=seen)), model_ids=[seen])
+            self.assertEqual(cm.evidence_label(receipt(model=asked, details=ev))[0], label, (asked, seen))
 
     def test_aggregate_model_usage_alone_is_unknown(self):
         self.assertEqual(self.label(model_evidence=None, model_ids=[NEW, "claude-sonnet-5-6"]), "unknown")
@@ -304,7 +305,7 @@ class Verdicts(unittest.TestCase):
         recs = arms()
         recs[-1]["output_tokens"] = 0
         self.assertNotCounted(recs, "tokens")
-        recs = arms()  # what the runner writes when the CLI leaves one cache count out
+        recs = arms()  # one cache count missing, but a total all the same
         recs[-1]["cache_tokens"], recs[-1]["details"]["cache_read_tokens"] = 2000, None
         self.assertNotCounted(recs, "tokens")
 

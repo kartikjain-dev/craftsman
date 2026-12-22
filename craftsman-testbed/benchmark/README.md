@@ -5,7 +5,7 @@ with no plugin (`baseline`) against the same CLI and model with `--plugin-dir ./
 (`craftsman`) on small, deterministic fixtures. It produces no results by itself, and none are
 published in `docs/results.md` until a reviewed pilot exists.
 
-CI does not run the benchmark. `run-checks.sh` and `validate.yml` never call the runner, and a real run
+CI does not run the benchmark. `run-checks.sh` and `validate.yml` never call it with a real CLI, and a real run
 needs a logged-in `claude` CLI and costs money. `run-checks.sh` only tests `compare_models.py` on
 synthetic records, and what the runner records with a fake CLI.
 
@@ -66,6 +66,7 @@ Both arms run `claude -p <prompt> --output-format stream-json --verbose` with th
 - `--permission-mode acceptEdits` permits edits for the task. The harness runs the tests separately.
 - `--strict-mcp-config` and `--disallowedTools mcp__*` disable MCP tools in both arms.
 - `--no-session-persistence` gives each run a fresh session.
+- `--forward-subagent-text` puts subagent text in the transcript, so each agent's messages name its model.
 
 See the [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference) for flag details.
 

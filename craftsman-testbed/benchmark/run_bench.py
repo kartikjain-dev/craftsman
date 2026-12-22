@@ -186,14 +186,16 @@ def model_evidence(info, model, effort):
 
     The CLI documents neither the effort an agent ran at nor a fallback event. So effort_observed stays None, and
     a fallback is one agent's messages naming more than one model."""
-    if not info["models"].get(None):
-        return None
+    if not info["models"].get(None) or set(info["models"]) - {None} - {call[0] for call in info["agent_calls"]}:
+        return None  # no parent message, or messages from an agent whose call was not seen
     asked = {None: (model, effort)}
     specialists = []
-    for call_id, kind, caller, wanted in info["agent_calls"]:
+    for call_id, kind, caller, wanted, wanted_effort in info["agent_calls"]:
         own_model, own_effort = agent_defaults(kind)
-        above = asked.get(caller, (None, None))
-        asked[call_id] = (wanted or own_model or above[0], own_effort or above[1])
+        # Only these are known to inherit. Another agent's definition isn't readable here, so its request is unknown.
+        inherits = kind.startswith("craftsman:") or kind == "general-purpose"
+        above = asked.get(caller, (None, None)) if inherits else (None, None)
+        asked[call_id] = (wanted or own_model or above[0], wanted_effort or own_effort or above[1])
         specialists.append(dict(agent=kind, **evidence_call(asked[call_id], info["models"].get(call_id))))
     return {"parent": evidence_call(asked[None], info["models"][None]), "specialists": specialists,
             "overrides": sorted(k for k, v in os.environ.items() if v and MODEL_OVERRIDE_ENV.search(k)),
@@ -207,12 +209,12 @@ def evidence_call(asked, seen):
 def token_totals(result):
     """Tokens of every agent. The result's own `usage` leaves out subagents; modelUsage has them. A count that is
     missing for any model is None, not 0."""
-    models = [m for m in (result.get("modelUsage") or {}).values() if isinstance(m, dict)]
+    models = [m if isinstance(m, dict) else {} for m in (result.get("modelUsage") or {}).values()]
     out = {}
     for name, key in (("input", "inputTokens"), ("output", "outputTokens"), ("cache_creation", "cacheCreationInputTokens"),
                       ("cache_read", "cacheReadInputTokens")):
         values = [m.get(key) for m in models]
-        out[name] = sum(values) if values and None not in values else None
+        out[name] = sum(values) if values and all(type(v) is int and v >= 0 for v in values) else None
     parts = (out["cache_creation"], out["cache_read"])
     out["cache"] = None if None in parts else sum(parts)
     return out
@@ -224,23 +226,28 @@ def parse_transcript(path):
     if not path.is_file():
         return info
     pending, last_edit, last_ok_verify = {}, -1, -1
-    step = 0
+    step, parent_seen = 0, False
     for line in path.read_text(errors="ignore").splitlines():
         try:
             ev = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(ev, dict):
+            continue
         if ev.get("type") == "system" and ev.get("subtype") == "init":
             info["init"] = ev
         elif ev.get("type") == "result":
             info["result"] = ev
-        message, caller = ev.get("message") or {}, ev.get("parent_tool_use_id")
+        message, caller = ev.get("message"), ev.get("parent_tool_use_id")
+        message = message if isinstance(message, dict) else {}
+        caller = caller if caller is None else str(caller)
         if ev.get("type") == "assistant" and message.get("model") not in (None, "<synthetic>"):  # a CLI notice, no model
             seen = info["models"].setdefault(caller, [])
             if message["model"] not in seen:
                 seen.append(message["model"])
-            if info["cache_state"] is None and caller is None:
-                info["cache_state"] = "warm" if (message.get("usage") or {}).get("cache_read_input_tokens") else "cold"
+            read = (message.get("usage") or {}).get("cache_read_input_tokens")
+            if caller is None and not parent_seen:
+                parent_seen, info["cache_state"] = True, None if read is None else "warm" if read else "cold"
         content = message.get("content")
         if not isinstance(content, list):
             continue
@@ -255,7 +262,7 @@ def parse_transcript(path):
                 elif name in ("Agent", "Task"):
                     kind = inp.get("subagent_type") or "general-purpose"
                     info["subagents"].append(kind)
-                    info["agent_calls"].append((block.get("id"), kind, caller, inp.get("model")))
+                    info["agent_calls"].append((block.get("id"), kind, caller, inp.get("model"), inp.get("effort")))
                 elif name == "Skill":
                     info["skills"].append(inp.get("skill"))
                 if name in EDIT_TOOLS:
@@ -308,11 +315,13 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
     finally:
         if not args.keep:
             shutil.rmtree(root, ignore_errors=True)
-    info = parse_transcript(art / "transcript.jsonl")
-    for name in ("transcript.jsonl", "stderr.txt", "patch.diff"):
-        p = art / name
-        if p.is_file():
-            p.write_text(redact(p.read_text(errors="ignore")))
+    try:
+        info = parse_transcript(art / "transcript.jsonl")
+    finally:  # a stream that can't be parsed must not leave private paths in the saved files
+        for name in ("transcript.jsonl", "stderr.txt", "patch.diff"):
+            p = art / name
+            if p.is_file():
+                p.write_text(redact(p.read_text(errors="ignore")))
     (art / "commands.json").write_text(redact(json.dumps(info["commands"], indent=2)))
     (art / "checks.json").write_text(json.dumps({"before": before, "after": after, "stderr": redact(check_err)},
                                                 indent=2))

@@ -67,6 +67,7 @@ class Record(unittest.TestCase):
                     mock.patch("builtins.print"):
                 rb.main()
             self.argv = (tmp / "argv").read_text().splitlines()
+            self.transcript = "".join(p.read_text() for p in (tmp / "out").rglob("transcript.jsonl"))
             return json.loads((tmp / "out" / "runs.jsonl").read_text())
 
     def evidence(self, *a, **k):
@@ -84,6 +85,48 @@ class Record(unittest.TestCase):
         self.assertEqual((r["input_tokens"], r["cache_tokens"], r["details"]["cache_read_tokens"]), (10, None, None))
         r = self.record(stream(message(OPUS, TEXT), models={}))
         self.assertEqual((r["input_tokens"], r["output_tokens"], r["cache_tokens"]), (None, None, None))
+
+    def test_a_broken_usage_entry_makes_the_totals_unknown(self):
+        for bad in (None, usage("10", 20, 30, 40), usage(True, 20, 30, 40), usage(-1, 20, 30, 40)):
+            r = self.record(stream(message(OPUS, TEXT), models={OPUS: usage(10, 20, 30, 40), SONNET: bad}))
+            self.assertIsNone(r["input_tokens"], bad)
+            self.assertEqual((r["exit_status"], r["tests_pass"]), ("ok", True))
+
+    def test_messages_no_agent_call_explains_are_no_evidence(self):
+        skill = {"type": "tool_use", "id": "s1", "name": "Skill", "input": {"skill": "x"}}
+        self.assertIsNone(self.evidence(stream(message(OPUS, skill), message(OPUS, TEXT, parent="s1"))))
+
+    def test_a_cli_notice_is_not_a_model(self):
+        ev = self.evidence(stream(message(OPUS, TEXT), message("<synthetic>", TEXT)))
+        self.assertEqual((ev["parent"]["observed"], ev["fallback"]), (OPUS, False))
+
+    def test_a_model_change_inside_a_specialist_is_a_fallback(self):
+        ev = self.evidence(stream(message(OPUS, agent_call("a1", "craftsman:reviewer")), message(SONNET, TEXT, parent="a1"),
+                                  message(OPUS, TEXT, parent="a1")))
+        self.assertEqual((ev["fallback"], ev["specialists"][0]["observed"]), (True, OPUS))
+
+    def test_effort_comes_from_the_call_then_the_agent_file(self):
+        for kind, extra, effort in (("craftsman:reviewer", {}, "medium"), ("craftsman:reviewer", {"effort": "low"}, "low"),
+                                    ("general-purpose", {}, "high")):
+            ev = self.evidence(stream(message(OPUS, agent_call("a1", kind, **extra)), message(OPUS, TEXT, parent="a1")), effort="high")
+            self.assertEqual(ev["specialists"][0]["effort_requested"], effort, kind)
+
+    def test_an_agent_defined_elsewhere_has_no_known_request(self):
+        r = self.record(stream(message(OPUS, agent_call("a1", "Explore")), message(OPUS, TEXT, parent="a1")))
+        self.assertIsNone(r["details"]["model_evidence"]["specialists"][0]["requested"])
+        self.assertEqual(cm.evidence_label(r)[0], "unknown")
+
+    def test_an_agent_file_that_says_inherit(self):
+        with mock.patch.object(rb.pathlib.Path, "read_text", return_value="---\nmodel: inherit\neffort: low\n---\n"):
+            self.assertEqual(rb.agent_defaults("craftsman:reviewer"), (None, "low"))
+
+    def test_saved_artifacts_are_redacted_even_when_the_stream_is_odd(self):
+        home = str(Path.home())
+        for odd in ([], [["a list"]], [message(OPUS, TEXT, parent={"a": 1})]):
+            r = self.record(stream(message(OPUS, {"type": "text", "text": home}), *odd))
+            self.assertIn("~", self.transcript)
+            self.assertNotIn(home, self.transcript, odd)
+            self.assertNotIn(home, json.dumps(r))
 
     def test_parent_only(self):
         r = self.record(stream(message(OPUS, TEXT)))
@@ -136,6 +179,9 @@ class Record(unittest.TestCase):
         self.assertEqual((r["details"]["tools"], r["details"]["cache_state"], r["arm"]), (["Edit", "Read"], "warm", "craftsman-new-brief"))
         self.assertEqual(self.record(stream(message(OPUS, TEXT)))["details"]["cache_state"], "cold")
         self.assertIsNone(self.record([])["details"]["cache_state"])
+        no_usage = message(OPUS, TEXT)
+        del no_usage["message"]["usage"]
+        self.assertIsNone(self.record(stream(no_usage))["details"]["cache_state"])
 
     def test_a_bad_label_is_refused(self):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
