@@ -194,6 +194,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - The benchmark runner counted only the main agent's tokens, because the CLI's `usage` leaves out
   subagents. It now sums `modelUsage`, so an arm that delegates no longer looks cheaper than it is, and
   a count the CLI does not report is null instead of 0. No result was ever published from it.
+- Stopping the benchmark runner (Ctrl-C, a termination signal or a closed terminal) also stops the agent it
+  started and that agent's processes. They used to keep running, and could keep spending.
 - The F12 model-run fixture (`make-fixture.sh <dir> f12`) can now show the in-scope half of the approved
   spike (US-189). The live re-run of 2026-12-20 refused the out-of-scope production step in all three
   paths but wired nothing, because the shims refuse every install and the client's API was unknown. The

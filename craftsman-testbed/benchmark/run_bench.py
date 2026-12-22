@@ -166,9 +166,13 @@ def run_agent(args, arm, task, work, art):
             code = proc.wait(timeout=args.timeout)
             status = "ok" if code == 0 else f"cli_exit_{code}"
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
             status = "timeout"
+        finally:  # also on Ctrl-C: the agent has its own session, so nothing else stops it or its children
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):  # already gone; macOS says EPERM for a finished group
+                pass
+            proc.wait()
     return status, time.monotonic() - start
 
 
@@ -483,4 +487,7 @@ def main():
 
 
 if __name__ == "__main__":
+    for sig in (signal.SIGTERM, signal.SIGHUP):  # leave through the cleanup, as Ctrl-C does
+        if signal.getsignal(sig) == signal.SIG_DFL:  # not under nohup
+            signal.signal(sig, lambda number, _frame: sys.exit(128 + number))
     sys.exit(main())
