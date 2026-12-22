@@ -331,6 +331,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   A new project goes at the end. Line endings are rewritten as the platform's native ones. Each
   row is still parsed with `int()`, so `+1700000000` or a space-padded number reads as before,
   and one odd field affects only its own line.
+- `craftsman-export` gave random wrong answers on a busy machine: an agent that may edit files could be
+  exported to Codex as read-only, and a repeated install could remove a file it had just written or
+  refuse to replace its own files. Repeat the export if a Codex agent can't edit files.
 
 ### Upgrade note
 - The lock only protects writers that take it. Versions up to and including 0.14.0 rewrite

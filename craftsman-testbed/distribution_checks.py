@@ -229,6 +229,46 @@ def case_checks(root, env):
     print("PASS: protected paths match regardless of case on macOS and Windows")
 
 
+def early_match_checks(root, env):
+    """A match near the start of a list longer than a pipe holds (64 KiB) must still count as one.
+
+    `printf ... | grep -q` under pipefail answers "no" there: grep quits and printf is killed. With a
+    short list the same thing happens only now and then, on a busy machine.
+    """
+    plugin = root / "early/plugin"
+    (plugin / "agents").mkdir(parents=True)
+    (plugin / ".claude-plugin").mkdir()
+    shutil.copy(PLUGIN / ".claude-plugin/plugin.json", plugin / ".claude-plugin")
+    tools = "  - Edit\n" + "".join(f"  - Tool{n:05}\n" for n in range(20000))
+    (plugin / "agents/writer.md").write_text(
+        f"---\nname: writer\ndescription: d\nmodel: opus # tier: deep\ntools:\n{tools}---\nbody\n")
+    for n in range(130):
+        skill = plugin / "skills" / f"{n:03}{'s' * 200}"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("skill\n")
+    env = {**env, "CRAFTSMAN_PLUGIN_ROOT": str(plugin)}
+    export = PLUGIN / "scripts/craftsman-export"
+    skills = root / "early" / "/".join(["d" * 200] * 2) / "skills"
+    agent = root / "early/codex/agents/craftsman_writer.toml"
+
+    def install(*args):
+        result = subprocess.run([export, "codex", "--codex-home", root / "early/codex", "--skills-dir", skills, *args],
+                                env=env, encoding="utf-8", capture_output=True, timeout=120)
+        return "" if result.returncode == 0 else result.stderr[-300:]
+
+    problems = []
+    if install():
+        problems.append("the first install failed")
+    elif 'sandbox_mode = "workspace-write"' not in agent.read_text():
+        problems.append("an agent with Edit was exported read-only")
+    if "was not written by craftsman-export" in install():
+        problems.append("a repeated install took its own file for somebody else's")
+    install("--force")
+    if not agent.exists() or len(list(skills.iterdir())) != 130:
+        problems.append("a repeated install removed a file it still ships")
+    assert not problems, problems
+    print("PASS: an early match in a long list still counts")
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -258,3 +298,4 @@ if __name__ == "__main__":
         else:
             distribution_checks(root, home, fixture_env)
             case_checks(root, fixture_env)
+            early_match_checks(root, fixture_env)

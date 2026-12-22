@@ -71,7 +71,9 @@ render_agent() {
         *)        die "$(basename "$file"): no '# tier:' comment on its model line" ;;
     esac
     # Agents granted Edit/Write may change the workspace; everything else is read-only.
-    if printf '%s\n' "$fm" | grep -qE '^ *- *(Edit|Write)$'; then
+    # No `printf | grep -q` in this script: grep quits at the match, printf can then be killed,
+    # and pipefail turns the match into a miss.
+    if grep -qE '^ *- *(Edit|Write)$' <<< "$fm"; then
         sandbox=workspace-write
     else
         sandbox=read-only
@@ -170,7 +172,7 @@ previous=""
 
 # True when a previous export wrote this path (it is in the manifest).
 ours() {
-    printf '%s\n' "$previous" | grep -qxF "$1"
+    grep -qxF "$1" <<< "$previous"
 }
 
 # True when the path exists and a previous export didn't write it.
@@ -239,9 +241,10 @@ done
 
 # Files a previous export wrote that this one no longer ships (a removed or renamed skill or
 # agent). Only paths inside the two export directories are touched.
+current="$(printf '%s\n' "${targets[@]}")"
 while IFS= read -r path; do
     [ -n "$path" ] || continue
-    printf '%s\n' "${targets[@]}" | grep -qxF "$path" && continue
+    grep -qxF "$path" <<< "$current" && continue
     case "$path" in
         "${CODEX_DIR}/agents/craftsman_"*.toml|"${SKILLS_DIR}/"?*) ;;
         *) continue ;;
