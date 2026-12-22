@@ -214,7 +214,8 @@ class HighRisk(Case):
         observed = spec_verify.seal_receipt(observed, sealed_at=SEALED_AT)
         rec["observed_digest"] = observed["seal"]["digest"]
         extra = ["--tests", self.write("tests.json", design)] if tests else []
-        extra += ["--test-root", str(self.dir / "root")] if root else []
+        if root is not False:
+            extra += ["--test-root", str(self.dir / "root") if root is True else root]
         return self.reconcile(intent, observed, rec, extra=extra)
 
     def test_eligible_with_sealed_tests(self):
@@ -264,6 +265,11 @@ class HighRisk(Case):
                 self.assertEqual(code, 2, out)
                 self.assertIn(expect, out)
 
+    def test_an_empty_test_root_is_refused(self):
+        code, out = self.check(root="")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--test-root is empty", out)
+
     def test_a_skipped_sealed_test_is_not_a_match(self):
         def add(rec, design):
             design["tests"].append({"id": "T3", "requirement_id": "REQ-1", "command": "pytest -k req_1_negative"})
@@ -306,14 +312,15 @@ class PinnedDiff(Case):
         git("add", "."), git("commit", "-qm", "one")
         git("mv", "old.txt", "new.txt")
         (repo / "gone.txt").unlink()
-        (repo / "mode.sh").chmod(0o755)
         (repo / "two words.txt").write_text("changed", encoding="utf-8")
         (repo / "caf\u00e9.txt").write_text("changed", encoding="utf-8")
         (repo / "pic.bin").write_bytes(b"\0\2")
         # Removed and added lines that look like file headers must not name a file.
         (repo / "body.sql").write_text("++ b/fake.py\ndiff --git a/fake.py b/fake.py\n", encoding="utf-8")
-        git("add", "-A"), git("commit", "-qm", "two")
-        diff = git("diff", "--no-color", "--no-ext-diff", "-M", "HEAD~1", "HEAD")
+        # The mode is set in the index, because Windows has no executable bit on files.
+        git("add", "-A"), git("update-index", "--chmod=+x", "mode.sh"), git("commit", "-qm", "two")
+        diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-M",
+                   "HEAD~1", "HEAD")
         self.assertEqual(spec_verify.changed_paths(diff), {"old.txt", "new.txt", "gone.txt", "mode.sh", "two words.txt",
                                                            "caf\u00e9.txt", "pic.bin", "body.sql"})
 

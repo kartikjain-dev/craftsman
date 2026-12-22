@@ -56,8 +56,9 @@ FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)
                          r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?\Z")
 PATH_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:.*/)?\.\.?(?:/|\Z))[^\s\\]+\Z")
 RUN_REF_RE = re.compile(r"^runtime:\S.*? -> \S.*\Z")
-# A test result names the commit it ran on and its exit code; the first of each counts.
-TEST_REF_RE = re.compile(r"^test:(\S.*?) @([0-9a-f]{40}|[0-9a-f]{64}) -> exit ([0-9]{1,3})(?:: \S.*)?\Z")
+# A test result names the commit it ran on and its exit code. The command can't hold a result itself,
+# so a second one can't stand in for the first.
+TEST_REF_RE = re.compile(r"^test:(\S(?:(?! @(?:[0-9a-f]{40}|[0-9a-f]{64}) -> exit ).)*) @([0-9a-f]{40}|[0-9a-f]{64}) -> exit ([0-9]{1,3})(?:: \S.*)?\Z")
 HUNK_RE = re.compile(rb"^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@")
 DIFF_META = (b"index ", b"old mode ", b"new mode ", b"deleted file mode ", b"new file mode ", b"similarity index ",
              b"dissimilarity index ", b"copy from ", b"Binary files ")
@@ -497,9 +498,11 @@ def leakage(intent, receipt):
 # --------------------------------------------------------------------------- reconcile
 
 def in_scope(ref, scope):
-    if not FILE_REF_RE.match(ref):
-        return True  # runtime and test evidence carry no path
-    path = ref.rsplit(":", 1)[0]
+    # runtime and test evidence carry no path
+    return not FILE_REF_RE.match(ref) or path_in_scope(ref.rsplit(":", 1)[0], scope)
+
+
+def path_in_scope(path, scope):
     return any(path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/") for p in scope)
 
 
@@ -530,6 +533,8 @@ def check_test_design(intent, receipt, rec, design, test_root):
     if untested:
         raise Refused("requirement(s) without a designed test: " + ", ".join(untested))
     if test_root is not None:
+        if not test_root:
+            raise Refused("--test-root is empty")
         root = Path(test_root).resolve()
         for f in design["files"]:
             path = (root / f["path"]).resolve()
@@ -669,12 +674,20 @@ def reconcile(intent, receipt, rec, head=None, diff=None, tests=None, test_root=
             result = test_ref(evidence_ref(ref, f"{w}.evidence[{j}]"), receipt["head_sha"], f"{w}.evidence[{j}]")
             if result:
                 results[result[0]] = max(result[1], results.get(result[0], 0))
+        seen_results = {}
         for fid in o["observed_findings"]:
             if not isinstance(fid, str) or fid not in findings:
                 raise Refused(f"{w}.observed_findings: {fid!r} is not a finding in the sealed observed spec")
             used.add(fid)
+            for ref in findings[fid]["evidence"]:  # a failure the blind reviewer saw counts too
+                result = test_ref(ref, receipt["head_sha"], f"{w}.observed_findings")
+                if result:
+                    seen_results[result[0]] = max(result[1], seen_results.get(result[0], 0))
         if "note" in o:
             text(o["note"], f"{w}.note")
+        for ref in o["evidence"]:
+            if not in_diff(ref):
+                raise Refused(f"{w}: evidence {ref} is not in the pinned diff")
         if o["outcome"] in ("matched", "partial"):
             if not o["evidence"]:
                 raise Refused(f"{w}: {o['outcome']} without evidence references")
@@ -682,11 +695,9 @@ def reconcile(intent, receipt, rec, head=None, diff=None, tests=None, test_root=
             if not backing:
                 raise Refused(f"{w}: {o['outcome']} must cite an observed or inferred finding from the sealed spec")
             for ref in o["evidence"]:
-                if not in_diff(ref):
-                    raise Refused(f"{w}: evidence {ref} is not in the pinned diff")
                 if not in_scope(ref, scope):
                     raise Refused(f"{w}: evidence {ref} is outside the approved scope")
-            if o["outcome"] == "matched" and any(results.values()):
+            if o["outcome"] == "matched" and any([*results.values(), *seen_results.values()]):
                 raise Refused(f"{w}: matched, but a cited test failed")
             if tier == "high":
                 if not set(commands[rid]) & results.keys():
@@ -725,6 +736,12 @@ def reconcile(intent, receipt, rec, head=None, diff=None, tests=None, test_root=
         if outside and fid not in flagged:
             raise Refused(f"unexpected scope not reported: finding {fid} touches {outside[0]}, "
                           "outside the approved scope")
+
+    reported = {ref.rsplit(":", 1)[0] for fid in flagged for ref in findings[fid]["evidence"] if FILE_REF_RE.match(ref)}
+    for path in sorted(paths or ()):
+        if not path_in_scope(path, scope) and path not in reported:
+            raise Refused(f"unexpected scope not reported: the change touches {path}, outside the approved scope, "
+                          "and no unexpected finding cites it")
 
     str_list(rec["blocking_findings"], "reconciliation.blocking_findings")
 

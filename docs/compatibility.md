@@ -10,7 +10,7 @@ description: Which tools and systems Craftsman is tested on, what is unknown, an
 
 | Tool | Status | What works | What does not |
 |---|---|---|---|
-| Claude Code | Supported. Install, component list and uninstall tested with 2.1.356 on macOS 27.2.1, 2026-12-22 | Agents, skills, slash commands, hooks, MCP servers | |
+| Claude Code | Supported. Install, component list and uninstall tested with 2.1.356 on macOS 27.2.1, 2026-12-22 | Agents, skills, slash commands, hooks and MCP servers are all registered. Hook behavior has its own tests. Connecting to the MCP servers is not tested | |
 | Codex CLI | Supported through an export. Export, skill loading and uninstall tested with 0.179.0 on macOS 27.2.1, 2026-12-22 | Skills, and agents as custom agent files. The test confirms the agent files are written, not that Codex runs them | Hooks and slash commands, so none of the guards run |
 | OpenCode, GitHub Copilot, Gemini CLI | Not supported, not tested | Their documentation says they read skills from `~/.agents/skills`, where the Codex export puts them | Agents, hooks and commands are not exported |
 | Cursor | Not supported, unknown | | |
@@ -31,7 +31,7 @@ The third row was read on 2026-12-22 in the documentation of [OpenCode](https://
 python3 craftsman-testbed/smoke_install.py
 ~~~
 
-It installs your checkout into the real command-line tools in a temporary home folder, compares what they list with what the repository ships, uninstalls, and checks that nothing is left. It needs no login and calls no model. A tool that is missing counts as a failure; name the tools you have to check only those, for example `smoke_install.py claude`.
+It installs your checkout into the real command-line tools in a temporary home folder, compares what they list with what the repository ships, uninstalls, and checks that Craftsman is no longer listed and that no exported file is left. It runs on macOS and Linux. It needs no login and calls no model. A tool that is missing counts as a failure; name the tools you have to check only those, for example `smoke_install.py claude`.
 
 ## What a release must pass
 
@@ -44,7 +44,7 @@ All of these, on the exact commit that is released:
 5. A changelog section for the version, naming every change that can break an existing setup
 6. The maintainer's approval to publish
 
-The version follows [semantic versioning](https://semver.org/). Until 1.0, a breaking change raises the minor version. Version 1.0 also needs the install test passing on Linux and Windows.
+The version follows [semantic versioning](https://semver.org/). Until 1.0, a breaking change raises the minor version. Version 1.0 also needs an install test passing on Linux and Windows. The current one does not run on Windows.
 
 ## Going back to an earlier version
 

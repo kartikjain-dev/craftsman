@@ -13,7 +13,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `spec-verification` checks what the evidence says, not only its form. `reconcile-check` recomputes
   the hash of the diff the reviewer read (`--diff`), refuses paths that are not in that diff or, for a
   matched or partial requirement, outside the approved scope, and refuses test results from another
-  commit or a failed test behind `matched`. High risk needs a test design sealed before the build
+  commit or a failed test behind `matched`. A changed file outside the scope must be reported. High risk needs a test design sealed before the build
   (`--tests`, `--test-root`) by someone other than the builder and the blind reviewer. The
   reconciliation names the builder. Digests are now 64 hex characters without `sha256:`, and
   `sealed-text` prints the text a seal covers. Files written for the earlier draft are refused.

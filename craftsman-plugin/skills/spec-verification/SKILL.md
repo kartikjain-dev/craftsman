@@ -50,12 +50,15 @@ cannot run (no second agent, no tests), report the tier as not met; lowering it 
    who is neither the builder nor the blind reviewer. Its tests are written without reading the
    candidate code and are held back from the builder: the builder learns the test commands, not the
    assertions. It writes a test design (below); run `verify seal tests.json --out tests.sealed.json`
-   before the build starts.
+   before the build starts. Keep the test files outside the repository until the observed spec is
+   sealed, because their names and contents would tell the blind reviewer the intent. To run them,
+   copy them into a separate checkout of the head.
 3. **Build** through the normal pipeline. Record who built it, in which session, and when it started.
 4. **Blind observed-spec review.** Pin the base and head SHAs. Dispatch `reviewer` in blind mode
    with only the repository path, the two SHAs and the opaque requirement hash: no request, ticket,
    PR text, builder notes or memory. Save the diff once, with
-   `git diff --no-color --no-ext-diff <base>...<head> > change.diff`, have the reviewer read that
+   `git diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ <base>...<head> > change.diff`,
+   have the reviewer read that
    file, and take `input_snapshot_hash` from `verify hash-input change.diff`. It writes a review
    receipt (below) whose findings carry the `reverse-engineer` skill's grades, with one change: `guessed` is written `unknown` and needs a
    `check`. Run `verify validate-receipt observed.json`.
@@ -92,9 +95,11 @@ holds the observed spec only, never requirement text or ids.
 Each finding: `id`, `claim`, `label` (`observed`, `inferred` or `unknown`), `evidence`,
 `confidence`, and `check` for an unknown. Evidence is `path:line`, `path:start-end`,
 `runtime:<command> -> <result>` or `test:<command> @<full head SHA> -> exit <code>`, optionally
-followed by `: <summary>`. A path must be in the pinned diff, and a test result must come from the
-reviewed head. For `matched` and `partial` a path must also be in the approved scope, and a cited
-test that failed cannot support `matched`. Results are self-reported: the script does not run tests.
+followed by `: <summary>`. File paths with spaces cannot be cited. A path must be in the pinned diff, and a test result must come from the
+reviewed head. For `matched` and `partial` a path must also be in the approved scope, and a
+failed test, cited by the reconciler or by a finding it relies on, cannot support `matched`. Results
+are self-reported, and so is the link between the diff file and the two SHAs: the script runs neither
+the tests nor git.
 
 **Test design** (`craftsman.test-design.v1`), high risk only, written by the test designer: `run_id`,
 `role_id`, `role: test-designer`, `provenance`, `repo`, `base_sha`, `intent_hash`, `tests` (each `id`,
@@ -125,7 +130,7 @@ the frozen intent, the sealed receipt, the test results and these instructions:
   or `partial` with no evidence, or resting only on `unknown` findings, is refused.
 - Account for every observed finding: map it to a requirement, or list it under `unexpected` with
   outcome `unexpected`. A finding whose evidence falls outside the approved scope must be listed as
-  unexpected. Unexpected behaviour is reported to the owner, **never approved** by the reconciler.
+  unexpected, and every changed file outside the scope needs such a finding. Unexpected behaviour is reported to the owner, **never approved** by the reconciler.
 - Copy blocking findings (CRITICAL or HIGH at high or medium confidence) from the normal review
   into `blocking_findings`.
 - Never edit the sealed receipt, never change an outcome to make the check pass.

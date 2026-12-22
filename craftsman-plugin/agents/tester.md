@@ -80,4 +80,5 @@ Use Bash only to run the test suite after writing tests, using the command the p
 `CLAUDE.md` declares (examples: `.\gradlew.bat test`, `mvn test -q`, `npm test`, `pytest`,
 `cargo test`, `flutter test` — illustrative, not exhaustive; defer to whatever the project
 actually documents, and ask if nothing is documented).
-Do not run production builds, git commands, or file-manipulation commands.
+Do not run production builds, git commands, or file-manipulation commands. In requirements-first mode
+you may also run `shasum -a 256` or `sha256sum` on the test files you wrote.

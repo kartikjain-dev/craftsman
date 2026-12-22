@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Install this checkout into the real Claude Code and Codex CLIs, in a throwaway home.
 
-    python3 craftsman-testbed/smoke_install.py [claude] [codex]
+    python3 craftsman-testbed/smoke_install.py [claude] [codex]      (macOS and Linux)
 
 No login, no model call, and nothing outside a temporary directory is written. With no names it checks
 both CLIs. A CLI that is not installed is reported as SKIP and makes the run fail, so a missing tool is
 never read as a pass; name only the CLIs you want checked to leave one out.
 """
+import json
 import os
 from pathlib import Path
 import platform
@@ -21,6 +22,8 @@ PLUGIN = REPO / "craftsman-plugin"
 SKILLS = {p.parent.name for p in PLUGIN.glob("skills/*/SKILL.md")}
 COMMANDS = {p.stem for p in PLUGIN.glob("commands/*.md")}
 AGENTS = {p.stem for p in PLUGIN.glob("agents/*.md")}
+HOOKS = set(json.loads((PLUGIN / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"])
+MCP_SERVERS = set(json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"])
 
 
 def run(env, *args, cwd=None):
@@ -46,9 +49,12 @@ def claude(home, env):
         return {name.strip() for name in match.group(1).split("  (")[0].split(",")}
     same("skills and commands", listed("Skills"), SKILLS | COMMANDS)
     same("agents", listed("Agents"), AGENTS)
-    assert {"SessionStart", "PreToolUse"} <= listed("Hooks"), "hooks are not registered"
+    same("hook events", listed("Hooks"), HOOKS)
+    same("MCP servers", listed("MCP servers"), MCP_SERVERS)
     run(env, "claude", "plugin", "uninstall", "craftsman@craftsman")
     assert "craftsman@craftsman" not in run(env, "claude", "plugin", "list"), "still listed after uninstall"
+    run(env, "claude", "plugin", "marketplace", "remove", "craftsman")
+    assert "craftsman" not in run(env, "claude", "plugin", "marketplace", "list"), "marketplace still listed"
 
 
 def codex(home, env):
@@ -64,6 +70,7 @@ def codex(home, env):
     same("skills Codex offers the model", {s for s in SKILLS if skill_line(s).search(prompt)}, SKILLS)
     run(env, export, "codex", "--uninstall")
     left = [str(p.relative_to(home)) for d in (".codex/agents", ".agents/skills") for p in (home / d).glob("*")]
+    left += [str(p.relative_to(home)) for p in (home / ".codex").glob("craftsman*")]
     assert not left, f"left after uninstall: {left}"
     prompt = seen()
     same("skills after uninstall", {s for s in SKILLS if skill_line(s).search(prompt)}, set())
