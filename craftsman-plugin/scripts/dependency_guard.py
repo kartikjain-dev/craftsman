@@ -3534,7 +3534,11 @@ GIT_REDIRECTS = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
 
 
 def _git_env():
-    return {k: v for k, v in os.environ.items() if k.upper() not in GIT_REDIRECTS}
+    """In a partial clone git fetches an object it lacks, and the repository's own
+    config names the program that does it. A guard must not start that program."""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in GIT_REDIRECTS}
+    env["GIT_NO_LAZY_FETCH"] = "1"  # git before 2.45 ignores it
+    return env
 
 
 def git(root, *args, **kw):

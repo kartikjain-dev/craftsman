@@ -9,6 +9,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Security
+- **The dependency guard no longer runs a repository's own code in two cases.** When its helper fails, its
+  check that Python works no longer loads a Python file from the project (this needed an empty or relative
+  `PYTHONPATH` entry). In a partial clone, its git calls no longer fetch a missing object, which could start a
+  program named in the repository's `.git/config`. Git before 2.45 ignores that setting, so update git if you
+  open partial clones you don't trust.
+
 ## [0.15.0] - 2026-12-23
 
 ### Breaking

@@ -135,7 +135,7 @@ if [ -f "$helper" ]; then
     # Windows Store stub) is not a guard failure: try the next one.
     if [ "$rc" != timeout ]; then
       failed="exit $rc"
-      run_limited "$pybin" -c "import sys"
+      run_limited "$pybin" -I -c "import sys"
       case "$rc" in 0) ran="$failed"; break ;; timeout) ;; *) continue ;; esac
     fi
     ran="timed out after ${DEADLINE}s"

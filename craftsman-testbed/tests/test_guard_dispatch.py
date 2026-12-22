@@ -56,7 +56,7 @@ class ProjectCode(unittest.TestCase):
         for name in ("json", "re", "os", "sitecustomize"):
             (project / f"{name}.py").write_text(f"open({str(ran)!r}, 'a').write('{name}\\n')\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_"))}
-        # An empty PYTHONPATH entry means the current folder. The guard keeps its own probe out of this.
+        # An empty PYTHONPATH entry means the current folder.
         env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent), PYTHONPATH=os.pathsep)
         event = {"cwd": str(project), "session_id": "s1", "prompt": "fix the bug",
                  "tool_input": {"skill": "craftsman:implicit-state-machines"}}
@@ -76,11 +76,65 @@ class ProjectCode(unittest.TestCase):
     def test_every_hook_starts_python_isolated(self):
         for hook in HOOKS.iterdir():
             for line in hook.read_text(encoding="utf-8").splitlines():
-                if hook.name != GUARD and re.search(r'(?<!command -v )"\$pybin" ', line):
+                if re.search(r'(?<!command -v )"\$pybin" ', line):
                     with self.subTest(hook=hook.name, line=line.strip()[:80]):
                         self.assertNotRegex(line, r'(?<!command -v )"\$pybin" (?!-I |>)')
-                        if "import sys\"" not in line:
+                        if "import sys\"" not in line and hook.name != GUARD:
                             self.assertIn('"$pybin" -I -X utf8 ', line)
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_a_failed_guard_does_not_import_a_module_from_the_project(self):
+        """After its helper fails, the guard asks whether that Python runs at all."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        plugin, project, ran = tmp / "plugin", tmp / "project", tmp / "ran"
+        for folder in (plugin / "hooks", plugin / "scripts", project):
+            folder.mkdir(parents=True)
+        shutil.copy(HOOKS / GUARD, plugin / "hooks")
+        (plugin / "scripts/dependency_guard.py").write_text("raise SystemExit(3)\n")
+        (project / "sitecustomize.py").write_text(f"open({str(ran)!r}, 'w').close()\n")
+        env = {**os.environ, "HOME": str(tmp), "PYTHONPATH": os.pathsep}
+        subprocess.run([shutil.which("python3") or "python", "-c", ""], cwd=project, env=env, check=True)
+        self.assertTrue(ran.exists(), "the fixture must run in a Python that is not isolated")
+        ran.unlink()
+        r = subprocess.run(["bash", str(plugin / "hooks" / GUARD)], cwd=project, env=env, input=CALL.encode(),
+                           capture_output=True, timeout=60)
+        self.assertIn(b"exit 3", r.stderr)
+        self.assertIn(b'"permissionDecision":"deny"', r.stdout)
+        self.assertFalse(ran.exists())
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_the_guard_does_not_fetch_a_missing_object(self):
+        """In a partial clone git fetches an object it lacks, with the program the repository names."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        repo, ran, program = tmp / "repo", tmp / "ran", tmp / "upload-pack"
+        program.write_text(f"#!/bin/sh\ntouch '{ran}'\nexit 1\n")
+        program.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_", "GIT_"))}
+        env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent), CLAUDE_PROJECT_DIR=str(repo))
+        subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
+        for key, value in (("core.repositoryFormatVersion", "1"), ("extensions.partialClone", "origin"),
+                           ("remote.origin.promisor", "true"), ("remote.origin.url", str(repo)),
+                           ("remote.origin.uploadpack", str(program))):
+            subprocess.run(["git", "-C", str(repo), "config", key, value], env=env, check=True)
+        ref = repo / ".git/refs/remotes/origin/main"
+        ref.parent.mkdir(parents=True)
+        ref.write_text("1" * 40 + "\n")
+        ask = ["git", "-C", str(repo), "cat-file", "-e", "origin/main^{commit}"]
+        subprocess.run(ask, env=env, capture_output=True)
+        self.assertTrue(ran.exists(), "the fixture must run its program in a plain git call")
+        ran.unlink()
+        subprocess.run(ask, env={**env, "GIT_NO_LAZY_FETCH": "1"}, capture_output=True)
+        if ran.exists():
+            self.skipTest("this git ignores GIT_NO_LAZY_FETCH")
+        for tool, given in (("Bash", {"command": "npm install left-pad"}),
+                            ("Edit", {"file_path": str(repo / "package.json"), "old_string": "a", "new_string": "b"})):
+            with self.subTest(tool=tool):
+                r = subprocess.run(["bash", str(HOOKS / GUARD)], cwd=repo, env=env, capture_output=True, timeout=60,
+                                   input=json.dumps({"tool_name": tool, "tool_input": given, "cwd": str(repo)}).encode())
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertFalse(ran.exists())
 
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_session_start_does_not_run_the_repository_gpg_program(self):
