@@ -23,7 +23,8 @@ which preset the user wants. Change nothing until they pick one.
 
 ## `list`, `show`, `env`
 
-Run `craftsman-models <subcommand>` and print its output as-is.
+Run `craftsman-models <subcommand>` and print its output as-is. `show` lists what is configured and only
+the names of environment overrides; don't look up or print their values.
 
 ## `set <preset> [--deep M] [--balanced M] [--fast M]`
 

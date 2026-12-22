@@ -198,6 +198,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   `name==version digest` integrity form and expires in 2099. Its `paths` also names the repository root:
   with only files listed, the guard refused the pinned install from there (`. is outside the approved
   paths`). The offline `F12-STUB` check family and negative controls cover it; no model is run.
+- `craftsman-models show` prints only the names of model overrides in the environment; it used to print
+  their values, and a gateway URL can hold a password. `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=0` is no longer
+  reported as forced, and the list says it shows configured models, not the ones observed in a run.
+- The `argument-hint` of `/craftsman:orchestrate` and `/craftsman:review` is quoted. Unquoted, it was not
+  valid YAML, which strict plugin validation does not report.
 - Read loops and listing finds next to the policy count as reads when they only read (US-189).
   - A `find` with only selecting or printing options, piped into `wc`/`head`/`tail`/`grep`/`cut`/`nl`/`sort`
     (no output file, temporary directory or compress program), is a read. `-exec`, `-delete`, `-fprint`,

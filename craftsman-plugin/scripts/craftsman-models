@@ -129,17 +129,24 @@ cmd_show() {
         echo "Saved profile: none (shipped defaults)"
     fi
     echo
+    echo "Configured in the agent files (the model observed in a run can differ; this does not check it):"
     local file
     for file in "$AGENTS_DIR"/*.md; do
-        printf '  %-22s %s\n' "$(basename "$file" .md)" "$(grep -m1 '^model:' "$file" | sed 's/^model: *//')"
+        printf '  %-22s %-32s %s\n' "$(basename "$file" .md)" "$(grep -m1 '^model:' "$file" | sed 's/^model: *//')" \
+            "$(grep -m1 '^effort:' "$file" || true)"
     done
     local var
     for var in CLAUDE_CODE_SUBAGENT_MODEL ANTHROPIC_BASE_URL ANTHROPIC_DEFAULT_FABLE_MODEL \
                ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL; do
-        [ -n "${!var:-}" ] && echo "  env ${var}=${!var}"
+        # The name only: a gateway URL can hold a password.
+        [ -n "${!var:-}" ] && echo "  override set in the environment: ${var} (value not shown)"
     done
-    if [ -n "${CLAUDE_CODE_SUBAGENT_MODEL:-}" ] && [ -n "${CLAUDE_CODE_SUBAGENT_MODEL_FORCE:-}" ]; then
-        echo "  note: CLAUDE_CODE_SUBAGENT_MODEL_FORCE is set, so every agent ignores its model field"
+    if [ -n "${CLAUDE_CODE_SUBAGENT_MODEL:-}" ]; then
+        case "${CLAUDE_CODE_SUBAGENT_MODEL_FORCE:-}" in
+            1) echo "  note: CLAUDE_CODE_SUBAGENT_MODEL_FORCE is 1, so agents ignore their model field" ;;
+            ""|0) ;;
+            *) echo "  note: CLAUDE_CODE_SUBAGENT_MODEL_FORCE is set, but not 1, the only value Claude Code documents" ;;
+        esac
     fi
     return 0
 }
