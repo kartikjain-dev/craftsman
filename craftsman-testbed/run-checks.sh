@@ -384,6 +384,38 @@ else
   fail "spec verification: no working Python"
 fi
 
+# ---------------------------------------------------------------------------
+# benchmark/compare_models.py, on synthetic records only (no model)
+# Covers: a failed gate in either arm, unknown or overridden models, settings that
+# differ or are missing, incomplete token counts and missing runs are not counted
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if compare_out=$("$pybin" -B "$TESTBED/tests/test_compare_models.py" 2>&1); then
+    ok "benchmark comparison: model evidence and matching tests ($(printf '%s\n' "$compare_out" | grep -E '^Ran '))"
+  else
+    printf '%s\n' "$compare_out" | tail -40
+    fail "benchmark comparison: model evidence and matching tests"
+  fi
+else
+  fail "benchmark comparison: no working Python"
+fi
+
+# ---------------------------------------------------------------------------
+# benchmark/run_bench.py records, using a fake CLI (no model)
+# Covers: subagent tokens are included, a missing count is not zero, each
+# agent's model comes from its own messages, override values are not recorded
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if runner_out=$("$pybin" -B "$TESTBED/tests/test_run_bench.py" 2>&1); then
+    ok "benchmark runner: model and token record tests ($(printf '%s\n' "$runner_out" | grep -E '^Ran '))"
+  else
+    printf '%s\n' "$runner_out" | tail -40
+    fail "benchmark runner: model and token record tests"
+  fi
+else
+  fail "benchmark runner: no working Python"
+fi
+
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed in ${SECONDS}s."
 [[ $FAIL -eq 0 ]]

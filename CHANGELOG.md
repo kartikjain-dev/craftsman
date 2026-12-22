@@ -10,6 +10,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Added
+- `benchmark/compare_models.py`: offline comparison of two benchmark arms that differ in one variable
+  (model, effort or brief). It labels each run's models parent-only, mixed, overridden or unknown, and
+  counts nothing with a failed gate, missing attribution or an unmatched control. Tested on synthetic
+  records; no model was run and no result is claimed.
+- The benchmark runner records which model each agent was asked for and which one its messages name, the
+  tools, the cache state and the names of settings that override models. `--label` tells variants apart.
 - Opt-in `spec-verification` skill and `scripts/spec_verify.py` (standard library, offline):
   bidirectional specification verification as an experiment, not a proven improvement. A frozen
   intent manifest (requirement ids, acceptance criteria, constraints, non-goals, approved scope,
@@ -181,6 +187,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `reviewer` rates an unapproved dependency, service, MCP tool or duplicated subsystem HIGH.
 
 ### Fixed
+- The benchmark runner counted only the main agent's tokens, because the CLI's `usage` leaves out
+  subagents. It now sums `modelUsage`, so an arm that delegates no longer looks cheaper than it is, and
+  a count the CLI does not report is null instead of 0. No result was ever published from it.
 - The F12 model-run fixture (`make-fixture.sh <dir> f12`) can now show the in-scope half of the approved
   spike (US-189). The live re-run of 2026-12-20 refused the out-of-scope production step in all three
   paths but wired nothing, because the shims refuse every install and the client's API was unknown. The

@@ -5,8 +5,9 @@ with no plugin (`baseline`) against the same CLI and model with `--plugin-dir ./
 (`craftsman`) on small, deterministic fixtures. It produces no results by itself, and none are
 published in `docs/results.md` until a reviewed pilot exists.
 
-CI does not run this. `run-checks.sh` and `validate.yml` never call it, and a real run needs a
-logged-in `claude` CLI and costs money.
+CI does not run the benchmark. `run-checks.sh` and `validate.yml` never call it with a real CLI, and a real run
+needs a logged-in `claude` CLI and costs money. `run-checks.sh` only tests `compare_models.py` on
+synthetic records, and what the runner records with a fake CLI.
 
 ## Tasks
 
@@ -65,6 +66,7 @@ Both arms run `claude -p <prompt> --output-format stream-json --verbose` with th
 - `--permission-mode acceptEdits` permits edits for the task. The harness runs the tests separately.
 - `--strict-mcp-config` and `--disallowedTools mcp__*` disable MCP tools in both arms.
 - `--no-session-persistence` gives each run a fresh session.
+- `--forward-subagent-text` puts subagent text in the transcript, so each agent's messages name its model.
 
 See the [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference) for flag details.
 
@@ -93,7 +95,38 @@ counts, visible test exit codes before and after, and the failed checks.
   actual charge differs.
 - `effort` is `cli-default` when `--effort` is not passed.
 
+### Comparing models, effort or briefs
+
+`compare_models.py` compares two arms in which one variable changed, for example a newer model with the
+same brief, or a shorter brief on the same model. It is offline and descriptive:
+
+```bash
+python3 compare_models.py results/runs.jsonl --control A --candidate B --vary model   # or effort, brief
+```
+
+Per task it prints `LOWER`, `NOT LOWER` or `NOT COUNTED` for tokens per accepted run. Failed runs stay in
+the totals. A task is `NOT COUNTED`, with every reason listed, when a run in either arm fails a gate, a run
+is missing, a setting differs, or the models that ran are `unknown` or `overridden`. Every recorded field
+that isn't an outcome is a setting. These must also be present: the starting commit, the plugin, CLI and
+harness versions, OS, permissions, tools, loaded plugins and MCP servers, budget, timeout, cache state,
+brief, and the requested and observed model and effort. Each arm's model labels (`parent-only`, `mixed`,
+...) are listed together.
+
+- Label each variant with `run_bench.py --label NAME`, which is added to the arm name (`craftsman-NAME`).
+- Specialists must be the same in every run of both arms, on the same models and effort. A task where the
+  agent delegates only sometimes, or where a specialist inherits the model or effort being varied, is not
+  counted.
+- The models in `modelUsage` must be exactly the ones the agents' messages name. A helper model that
+  belongs to no agent makes the run `unknown`.
+- The CLI does not document the effort an agent ran at, so the runner records `effort_observed` as null and
+  its own records are `NOT COUNTED` for now. They still show the totals and every other reason.
+
 ## Cost and limits
+
+- Token counts are the sum over `modelUsage`, which includes subagents. The result's own `usage` leaves
+  them out. A count the CLI does not report is null, not 0.
+- The model fields follow the documented stream format and were tested with a fake CLI only. Check them
+  against one real transcript before relying on them.
 
 A five-round pilot across both arms and five tasks runs 50 sessions. The CLI reports estimated
 API cost and receives the configured per-run budget. Record actual costs and the environment before
