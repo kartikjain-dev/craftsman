@@ -13,6 +13,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - The `openai` preset and the Codex export now name `gpt-6.3-astra` and `gpt-6.2-sol`, and the `gemini` preset's deep
   tier is `gemini-4-carbon`: the older names are no longer on the providers' model pages. A saved profile keeps its
   names; `craftsman-models show`, `apply` and the note after a plugin update now say when a preset has moved on.
+- The hosted Windows checks run the negative controls in 12 parts on separate runners (`CRAFTSMAN_MUTANT_SHARD=I/N`).
+  In one job they did not finish in three hours.
 
 ### Fixed
 - Spec verification refuses a second result inside a passing `test:` entry (its command or its summary), and a
@@ -20,6 +22,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   holding a newly refused form needs a new review.
 - Spec verification no longer reads `pass-through` or `fail-fast` as a result.
 - A `models.conf` saved on Windows (byte order mark, CR LF, no final line end) is applied instead of refused.
+- The repository scan crashed on a Windows console when a file held a character the console cannot print; it now
+  prints that character escaped.
+- A hook check with a very long command failed on Windows: the test passed the command as an argument, past the limit
+  of a Windows command line.
 
 ## [0.18.1] - 2026-12-23
 

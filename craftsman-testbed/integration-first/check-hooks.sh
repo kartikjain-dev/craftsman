@@ -53,7 +53,13 @@ export HOME="$PROJ/home"; mkdir -p "$HOME"
 
 # hook_json <tool> <cwd> [<name> <value> ...]: the hook input for one call
 hook_json() { "$PY" -c 'import json,sys; t,c,*a=sys.argv[1:]; print(json.dumps({"tool_name":t,"tool_input":dict(zip(a[::2],a[1::2])),"cwd":c}))' "$@"; }
-json_bash() { hook_json Bash "$PROJ" command "$1"; }
+# Windows limits a command line to 32767 characters, and quoting it can double a command's length there,
+# so a long one reaches Python on stdin.
+json_bash() {
+  if [ "${#1}" -le 15000 ]; then hook_json Bash "$PROJ" command "$1"
+  else printf '%s' "$1" | "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.stdin.buffer.read().decode("utf-8","surrogateescape")},"cwd":sys.argv[1]}))' "$PROJ"
+  fi
+}
 json_edit() { hook_json Edit "$PROJ" file_path "$PROJ/$1" old_string "$2" new_string "$3"; }
 json_write() { hook_json Write "$PROJ" file_path "$PROJ/$1" content "$2"; }
 ORIGIN="$PROJ.origin.git"; git init -q --bare "$ORIGIN" 2>/dev/null; git -C "$PROJ" remote add origin "$ORIGIN"
@@ -1709,6 +1715,21 @@ def c_rev():
 
 
 check("_rev gives a commit id, and None for a blob, a missing name or a name with a line break", c_rev)
+
+
+def c_rev_unread():  # on every system: Windows runs none of the checks below that make git fail
+    def gone(root, name):
+        raise OSError("git ended")
+
+    kept, B.ask = B.__dict__["ask"], gone
+    try:
+        got = dg._rev(repo, "HEAD")
+    finally:
+        B.ask = kept
+    return got is None, "_rev gave %r" % got
+
+
+check("_rev reads a commit it could not read as none", c_rev_unread)
 
 if POSIX:
     def c_one():

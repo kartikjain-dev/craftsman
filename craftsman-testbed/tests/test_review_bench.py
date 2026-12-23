@@ -225,6 +225,8 @@ class EndToEnd(unittest.TestCase):
         self.addCleanup(os.environ.pop, "FAKE_LOG", None)
 
     def round(self, fail=""):
+        if os.name == "nt":
+            self.skipTest("the fake CLI is a script Windows can't start")
         os.environ["FAKE"] = fail
         args = types.SimpleNamespace(claude=str(self.cli), model="m", effort="medium", max_budget_usd=1, timeout=60)
         row = r.one_round(args, "off-by-one", 1, self.out, lambda s: s, "v", "sha")
