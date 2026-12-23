@@ -1716,6 +1716,21 @@ def c_rev():
 
 check("_rev gives a commit id, and None for a blob, a missing name or a name with a line break", c_rev)
 
+
+def c_rev_unread():  # on every system: Windows runs none of the checks below that make git fail
+    def gone(root, name):
+        raise OSError("git ended")
+
+    kept, B.ask = B.__dict__["ask"], gone
+    try:
+        got = dg._rev(repo, "HEAD")
+    finally:
+        B.ask = kept
+    return got is None, "_rev gave %r" % got
+
+
+check("_rev reads a commit it could not read as none", c_rev_unread)
+
 if POSIX:
     def c_one():
         stop_all()
