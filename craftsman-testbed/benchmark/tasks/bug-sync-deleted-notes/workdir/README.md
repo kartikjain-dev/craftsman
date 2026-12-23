@@ -8,5 +8,6 @@ with one other device at a time.
 - `notes/storage.py`: the notes file.
 - `notes/sync.py`: sends what changed since the last sync with the other device.
 - `notes/merge.py`: takes in a note from another device. The newest change wins.
+  Two changes to one note at exactly the same time are out of scope.
 - `notes/codec.py`: a note as JSON data, for the file and for sync.
 - `notes/search.py`, `notes/stats.py`: read-only views.
