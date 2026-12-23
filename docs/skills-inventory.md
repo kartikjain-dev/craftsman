@@ -14,7 +14,7 @@ Where each generic engineering capability lives in craftsman, and what is still 
 | Agent orchestration | `orchestrator` agent, `/craftsman:orchestrate`, `/craftsman:quick`, `/craftsman:autopilot` (`autopilot-rules` skill), `/craftsman:models` (model routing, Codex export) | Available; autopilot runs only in an open session |
 | Implementation, minimal diff | `coder` agent, `smallest-change-first` skill | Available |
 | Refactoring | `refactor-agent` | Available |
-| Repository discovery | `graphify-recurring-bugs` skill and hooks, `/craftsman:init`, `reverse-engineer` skill | Available |
+| Repository discovery | `graphify-recurring-bugs` skill, `/craftsman:init`, `reverse-engineer` skill | Available |
 | Integration-first development | `smallest-change-first` and `github-repo-scout` skills | Available. A mandatory discovery gate is proposed separately (integration-first pull request); this inventory does not duplicate it. |
 | Architecture | `planner` agent, `implicit-state-machines` skill, `reverse-engineer` skill | Partial: no dedicated architecture-decision template |
 | Private and layered configuration | `workspace-overlays` skill | **New**: layers, discovery for Claude and Codex, fail-closed safety rules |

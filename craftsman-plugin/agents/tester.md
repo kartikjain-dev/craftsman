@@ -8,6 +8,7 @@ tools:
   - Glob
   - Grep
   - Bash
+  - Skill
 model: sonnet  # tier: balanced
 effort: medium
 ---

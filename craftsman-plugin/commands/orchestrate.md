@@ -5,9 +5,8 @@ argument-hint: "[--risk low|medium|high] <the multi-step task to run end to end>
 
 The user wants a multi-step task handled end to end by the craftsman pipeline. This runs the
 `orchestrator` agent's discipline **in the main thread** rather than dispatching to it as a
-separate subagent call — orchestration means dispatching specialists via the `Agent` tool, and
-nesting that inside a subagent is unreliable. Running here keeps dispatch on the one context where
-it works, and lets you hold the interactive Q&A that the ideation gate needs.
+separate subagent call, because a subagent can't hold the interactive Q&A that the ideation gate
+needs.
 
 Request: $ARGUMENTS
 

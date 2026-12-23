@@ -62,7 +62,7 @@ class ProjectCode(unittest.TestCase):
                  "tool_input": {"skill": "craftsman:implicit-state-machines"}}
         registered = json.loads((HOOKS / "hooks.json").read_text(encoding="utf-8"))["hooks"]
         names = [h["command"].split()[-1] for groups in registered.values() for g in groups for h in g["hooks"]]
-        self.assertGreater(len(set(names)), 8)
+        self.assertGreater(len(set(names)), 6)
         for tool, given in (("Edit", {"file_path": str(project / "status.py"), "old_string": "a", "new_string": "b"}),
                             ("Bash", {"command": "ls"}), ("Skill", event["tool_input"])):
             for name in dict.fromkeys(names):
@@ -233,10 +233,13 @@ class ProjectCode(unittest.TestCase):
             user.write_text(f"base_ref: {commit}\n")
             with self.subTest(base_ref=commit):
                 self.assertEqual(self.guard(repo, env)[0], "notice")
-        subprocess.run(["git", "-C", str(repo), "config", "remote.origin.promisor", "true"], env=env, check=True)
-        decision, reason = self.guard(repo, env)
-        self.assertEqual(decision, "deny", reason)
-        self.assertIn("policy can't be read", reason)
+        for key, value in (("remote.origin.promisor", "true"), ("remote.origin.partialclonefilter", "blob:none")):
+            subprocess.run(["git", "-C", str(repo), "config", key, value], env=env, check=True)
+            decision, reason = self.guard(repo, env)
+            subprocess.run(["git", "-C", str(repo), "config", "--unset", key], env=env, check=True)
+            with self.subTest(partial_clone=key):
+                self.assertEqual(decision, "deny", reason)
+                self.assertIn("policy can't be read", reason)
 
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_the_base_policy_counts_in_a_sha256_repository(self):
@@ -322,6 +325,15 @@ class Markers(unittest.TestCase):
         self.edit()
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
         self.assertIn('"block"', self.hook("stop-closeout"))
+
+    def test_the_format_is_asked_for_once_but_a_state_change_every_time(self):
+        self.edit()
+        self.hook("stop-closeout")
+        self.edit()
+        self.assertEqual(self.hook("stop-closeout"), "")
+        self.edit()
+        (self.folder / "state-s1").write_text("/x/order.py\n")
+        self.assertIn("order.py", self.hook("stop-closeout"))
 
     def test_a_link_or_an_open_folder_is_not_used(self):
         theirs = self.tmp / "theirs"

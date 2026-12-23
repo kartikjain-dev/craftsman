@@ -86,6 +86,11 @@ rm -f "$marker" 2>/dev/null || true
 if [ "${closed_out:-no}" = "yes" ] && [ ! -f "$state_marker" ]; then
   exit 0
 fi
+# Asked for the format once already in this session.
+if [ -f "$marker_dir/asked-$session_id" ] && [ ! -f "$state_marker" ]; then
+  exit 0
+fi
+: > "$marker_dir/asked-$session_id" 2>/dev/null || true
 
 reason="Code changed this session. Before finishing, close out in the craftsman:caveats-and-status format: a Status section (what you actually ran and verified vs. what you did not) and a Caveats section (assumptions made, known gaps). If you already provided both, just stop."
 

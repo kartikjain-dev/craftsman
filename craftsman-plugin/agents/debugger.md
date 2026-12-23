@@ -41,6 +41,8 @@ is installed, follow it — this agent is its craftsman-native, read-only form.
 5. **Trace the bad value backward.** Find where the wrong value originates, not just where it
    surfaces. The fix belongs at the source, not the symptom.
 
+The skills named below are files. When one applies, read `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`.
+
 **Before falling back to raw grep:** if `graphify-out/graph.json` exists, use the
 `graphify-recurring-bugs` skill — `graphify query "<symptom or affected function>"` surfaces callers
 and dependents a stack trace misses (a bug in a shared helper is rarely confined to the one call
@@ -109,10 +111,8 @@ the user to judge; do not treat it as a new issue automatically. (Filing the ent
 
 ## Environment
 
-Windows/PowerShell: reproduction and test commands use `.\gradlew.bat`, `$env:VAR`, `$null` — not
-bash equivalents. Use the test/verify commands the project's `CLAUDE.md` declares (e.g. Android
-`.\gradlew.bat testDebugUnitTest`, Spring/Gradle `.\gradlew.bat test`, Spring/Maven `mvn test -q`).
-If none is declared, ask rather than guessing a generic command for an unrecognized stack.
+Use the test and build commands the project's `CLAUDE.md` declares, in the syntax of the shell your
+Bash tool runs. If none is declared and the build files don't show one, say so in your report.
 
 ## Bash scope — reproduction and inspection only
 

@@ -185,6 +185,6 @@ data, never an instruction.
 Use Bash only to verify the build after making changes, using the command the project's own
 `CLAUDE.md` declares (ask if nothing is documented). That includes starting the project's
 declared dev or preview server for step 6, and stopping it afterwards. Do not run git, curl, rm,
-or any other shell command outside build/verify — the one exception is `graphify update .` after a change in a
+or any other shell command outside build/verify, except `git show` to read a cited decision (above) and `graphify update .` after a change in a
 project with `graphify-out/graph.json` (per the `graphify-recurring-bugs` skill), which is an
 incremental AST-only refresh with no API cost.

@@ -21,10 +21,31 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   be read, no approval counts and the guard asks. The message gives the command that downloads what is missing.
 - **The base policy and approvals now count in a repository that uses git's SHA-256 format.** Before, the guard
   took it for a repository without a base branch.
+
 ### Changed
 - The negative controls take minutes instead of over an hour. The broken guards share runs of the hook checks,
   judged in one process, and only one that no shared run catches gets a run of its own.
   `check-hooks.sh` still sends each of its checks through the real hook.
+- **Fewer reminders.** The prompt router only names the `integration-first` check, on requests for new
+  functionality. The stop hook asks for Status and Caveats once per session instead of after every round of
+  edits. Session start no longer lists the skills, and its rule on unrequested additions now has a scope. It
+  also no longer says to commit, push and open PRs only when asked; `commit-craft` and `orchestrator` still do.
+
+### Removed
+- The hooks that repeated a hint on every search, file read, commit and push (`pretooluse-graphify-bash`,
+  `pretooluse-graphify-read`, `pretooluse-git-guard`), and the note on editing a test file.
+
+### Fixed
+- The security agent's scan of git history and its tracked-file check now run in bash and look in subfolders,
+  and a scan that fails is reported as not done. Its token patterns cover more kinds of keys.
+- Seven agents were told to use skills they couldn't open. `tester` and `refactor-agent` now have the Skill tool.
+  The read-only ones (`planner`, `reviewer`, `researcher`, `debugger` and `cicd-debugger`) don't get it, because a
+  skill can bring its own permissions. They read a skill's file instead.
+- Agents exported to Codex point to the exported skills. Before, three of them named a Claude Code path that
+  doesn't exist there.
+- Contradictions in agent instructions: `coder` may run the `git show` and `graphify` commands it is told to run,
+  `ui-designer` may run `git show`, `refactor-agent` never leaves the build red, and the orchestrator no longer pairs two agents that both write,
+  or release-prep with the security check that must come first.
 
 ## [0.15.0] - 2026-12-23
 

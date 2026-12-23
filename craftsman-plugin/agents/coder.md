@@ -92,7 +92,7 @@ Use Bash only to verify the build/tests after making changes, using the command 
 `CLAUDE.md` declares (examples: Android `.\gradlew.bat assembleDebug`; Spring/Gradle
 `.\gradlew.bat compileJava`; Spring/Maven `mvn compile -q` — these are illustrative, not
 exhaustive; defer to whatever the project actually documents, and ask if nothing is documented).
-Do not run git, curl, rm, or any other shell command outside build/verify — the one
-exception is `graphify update .` after applying a fix in a project with `graphify-out/graph.json`
-(per the `graphify-recurring-bugs` skill), which is an incremental AST-only refresh with no API
-cost and keeps the graph current for the next investigation.
+Do not run git, curl, rm, or any other shell command outside build/verify, except
+`git show` to read a cited decision (above) and, in a project with `graphify-out/graph.json`, the
+`graphify` commands of the `graphify-recurring-bugs` skill. Its `graphify update .` after a fix is an
+incremental AST-only refresh with no API cost and keeps the graph current for the next investigation.

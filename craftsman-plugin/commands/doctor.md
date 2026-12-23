@@ -25,8 +25,8 @@ The hook dispatcher (`craftsman-plugin/hooks/run-hook.cmd`) looks for bash in th
 2. `C:\Program Files (x86)\Git\bin\bash.exe`
 3. `bash` anywhere on PATH
 
-If none is found, the advisory hooks skip silently — the session-start reminder and the graphify
-PreToolUse hints never fire — and the dependency guard blocks every Bash, PowerShell, Edit and
+If none is found, the advisory hooks skip silently — the session-start reminder and the
+close-out never fire — and the dependency guard blocks every Bash, PowerShell, Edit and
 Write call, because it can't check them.
 
 Check each path in order and report the first one found. On macOS/Linux, check `which bash`.

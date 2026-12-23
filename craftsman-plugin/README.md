@@ -79,15 +79,12 @@ craftsman-plugin/
     ├── hooks.json                    Hook wiring (SessionStart, UserPromptSubmit, PreToolUse, Stop)
     ├── run-hook.cmd                  Polyglot dispatcher (Windows CMD + Unix bash)
     ├── session-start                 Injects the plugin reminder into new sessions
-    ├── userpromptsubmit-task-router  Routes the prompt to the matching skill/agent by task shape
-    ├── pretooluse-graphify-bash      "Use graphify first" hint when a command starts with grep/rg/find (not a piped filter)
-    ├── pretooluse-graphify-read      Same hint on Read/Glob of source files
-    ├── pretooluse-git-guard          commit-craft hint on git commit/push/tag & gh pr calls
+    ├── userpromptsubmit-task-router  Names the integration-first check when a prompt asks for new functionality
     ├── pretooluse-destructive-guard  Asks before destructive commands (rm -rf, reset --hard, DROP TABLE…)
     ├── pretooluse-edit-guard         File-pattern skill hints, state-write nudge, close-out markers
     ├── pretooluse-skill-state-audit  Records the date whenever implicit-state-machines runs
     ├── pretooluse-dependency-guard   Flags installs and manifest edits with no approved integration-first decision
-    └── stop-closeout                 Nudges caveats-and-status once (plus a state check), after real edits, unless the reply already has both
+    └── stop-closeout                 Asks for caveats-and-status once per session (plus a state check), after real edits, unless the reply already has both
 ```
 
 ## MCP servers
@@ -157,7 +154,7 @@ Or from inside a session: `/plugin marketplace add kartikjain-dev/craftsman` the
 
 Restart Claude Code (or start a new session) after installing. Verify with `claude plugin list`
 and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 18 skill files + 11 command files = 29 under the skills heading, and 4 hook events
-(SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (roughly 1.2k tokens per session); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
+(SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (about 250 tokens per session, plus a line or two when an overlay or a note applies); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
 
 ### Option C — install from a local marketplace checkout
 
@@ -222,9 +219,8 @@ every stage on the agent's `STATUS`/`FILES CHANGED`/`VERIFIED BY`/`EVIDENCE`/`CA
 rather than its prose, repairs at most twice per gate (escalating to a different agent on the second
 attempt), and closes with a structured report.
 
-It runs in the main thread rather than dispatching the `orchestrator` agent as a subagent. Two
-reasons: orchestration *is* subagent dispatch, and nesting that inside a subagent is unreliable;
-and the ideation gate needs interactive Q&A, which the main thread can hold and a subagent cannot
+It runs in the main thread rather than dispatching the `orchestrator` agent as a subagent, because
+the ideation gate needs interactive Q&A, which the main thread can hold and a subagent cannot
 (as a subagent, `orchestrator` has to bounce underspecified features back to its caller).
 
 `@craftsman:orchestrator <task>` still works and is the right choice when you want the pipeline run
@@ -508,29 +504,24 @@ directly.
 
 ## Automatic skill routing (hooks)
 
-Skills load on demand, but you shouldn't have to remember which one applies. These event-driven
-hooks read the *shape* of what's happening and inject a one- or two-sentence nudge toward the right
-craftsman skill/agent — so the skill surfaces from intent, not from a manual check. Every hook is
-self-contained (it references only `craftsman:*` skills and this plugin's own agents, never another
-plugin) and fires only when a real signal matches, so quiet turns stay quiet.
+Claude Code picks skills and agents from their descriptions, so most of them need no hook. The hooks
+below are for what a description can't do: enforce a rule, ask before something destructive, or act at
+a fixed moment. They reference only `craftsman:*` skills and this plugin's own agents.
 
-| Hook (event) | Fires when | Nudges toward |
+| Hook (event) | Fires when | What it does |
 |---|---|---|
-| `userpromptsubmit-task-router` (UserPromptSubmit) | Your prompt matches a task shape (bug, feature, refactor, security, release, CI, testing, docs, launch, version-control) | The matching agent + skill for that shape; at most one primary nudge per prompt, plus an `integration-first` discovery line whenever the prompt asks to build, add or integrate something, whichever shape matched first (a bug report with an explicit "and add …" clause included) |
+| `userpromptsubmit-task-router` (UserPromptSubmit) | Your prompt asks to build, add or integrate something, a bug report with an explicit "and add …" included | Names the `integration-first` reuse check |
 | `pretooluse-dependency-guard` (PreToolUse: Bash, PowerShell, Edit/Write/MultiEdit) | A package install (named or unnamed), a package runner, remote or decoded code piped to an interpreter, a dependency added to a manifest or an approved one's version/source changed, a policy or decision-record change, a ref or `origin` change, an outbound upload | `integration-first`. The **only blocking-capable** craftsman hook besides the Stop close-out. **(a) Enforced, for the patterns it recognises** (it parses the hook JSON and the shell syntax first): in every mode it denies implicit runners, installs that would run lifecycle/build scripts, `curl … \| sh`-style execution, policy downgrades or deletion, Bash writes to the policy, remote-ref rewrites, and guard failure (crash, timeout, bad output); it asks on self-approval, other policy edits, lookalikes, untrusted registries and uploads. Unapproved dependency additions follow the policy `mode` — `warn` by default (D5) — and an approval counts only at the base commit, fully bound (ecosystem, paths, exact version, digest, passed preflight, a person). **(b) Advisory:** research quality, injection resistance, scope discipline, hand-rolled subsystems. **(c) Needs host controls:** variables, aliases, scripts and other encodings, direct `.git` edits, the user-level files, exfiltration, and whether the session is sandboxed — the Claude Code sandbox, branch protection and OS permissions cover those (`skills/integration-first/security.md` section 7; `/craftsman:doctor` reports the sandbox configuration) |
-| `pretooluse-git-guard` (PreToolUse: Bash) | A `git commit`/`push`/`tag` or `gh pr` command is about to run | `commit-craft` conventions |
 | `pretooluse-destructive-guard` (PreToolUse: Bash) | A destructive command is about to run: `rm -rf` outside build/cache dirs, `git reset --hard` / `clean -f` / `push --force` / `branch -D` / `checkout -- .` / `stash drop`, SQL `DROP`/`TRUNCATE`/`DELETE` without `WHERE`, `dd of=/dev/…`, `mkfs`, `chmod -R 777`, `kubectl delete`, `terraform destroy` | Returns `permissionDecision: "ask"` so you confirm first (never blocks). Opt out with `CRAFTSMAN_DESTRUCTIVE_GUARD=off`; limits in [docs/safety.md](../docs/safety.md) |
-| `pretooluse-edit-guard` (PreToolUse: Edit/Write/MultiEdit) | Editing a special file — `KNOWN_ISSUES.md`, a test file, or a CI workflow; or an edit that writes a status value, status constraint, lifecycle enum or busy flag (first one per session) | `logging-tradeoffs` / tester discipline / cicd-debugger / `implicit-state-machines`. Also drops the session markers the Stop hook reads |
+| `pretooluse-edit-guard` (PreToolUse: Edit/Write/MultiEdit) | Editing `KNOWN_ISSUES.md` or a CI workflow; or an edit that writes a status value, status constraint, lifecycle enum or busy flag (first one per session) | Points to `logging-tradeoffs`, cicd-debugger or `implicit-state-machines`. Also drops the session markers the Stop hook reads |
 | `pretooluse-skill-state-audit` (PreToolUse: Skill) | `implicit-state-machines` is requested | Records a start event silently |
-| `stop-closeout` (Stop) | The session actually changed code (marker present) and hasn't been reminded yet | `caveats-and-status` close-out, exactly once; when state was written, also a check of those machines |
-| `session-start` (SessionStart) | New/cleared/compacted session | The whole skill set + proactive environment-quirks / graphify check; offering `/craftsman:state-machines` when the project's last audit is overdue |
+| `stop-closeout` (Stop) | The session changed code and the reply has no Status and Caveats sections, or state was written | Asks for the `caveats-and-status` close-out once per session, and for a check of the machines whenever state was written |
+| `session-start` (SessionStart) | New/cleared/compacted session | The few rules that hold for every task; offering `/craftsman:state-machines` when the project's last audit is overdue |
 
 **Loop safety & noise control.** The Stop hook nudges only after a real edit (the edit-guard drops a
-per-session marker in a temp dir), fires **once**, then self-deletes the marker — and additionally
-honours Claude Code's `stop_hook_active` flag, so it can never re-trigger itself. The prompt router
-emits at most one nudge (plus the discovery line for build requests) and stays silent on anything it doesn't recognise. General
-`smallest-change-first` reminders ride on the prompt router (once per matching prompt) rather than on
-every individual edit, to avoid nagging.
+per-session marker in a temp dir), and asks for the format **once per session**. It also honours Claude
+Code's `stop_hook_active` flag, so it can never re-trigger itself. The prompt router stays silent on
+anything that doesn't ask for new functionality.
 
 **Not implemented as hooks (by design).** A few routing ideas are *model* behaviors, not shell-event
 behaviors, so they live in the agents/orchestrator rather than in a hook:
@@ -558,10 +549,8 @@ If a project has a built graph (`graphify-out/graph.json`):
    linker that recalls it; `KNOWN_ISSUES.md` is where the fix itself lives.
 3. **After the fix**: `graphify update .` (incremental, AST-only, no LLM cost) keeps the graph
    current.
-4. **Hooks**: any grep/find Bash call or Read/Glob of a source file in a graphed project gets an
-   injected reminder to query the graph first. The hooks are project-agnostic (they check for
-   `graphify-out/graph.json` relative to the working directory) and fire correctly on Windows via
-   the `run-hook.cmd` dispatcher.
+4. **Session start** tells the agent that `graphify query` can answer questions when a graph exists, and
+   says so when the graph is older than the last commit.
 
 Building a graph is never triggered automatically — run `graphify .` yourself when you want one.
 `/craftsman:init` will surface graphify (and offer to install the `graphifyy` package if it's
