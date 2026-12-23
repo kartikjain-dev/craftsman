@@ -5,8 +5,6 @@
 #      on chat-only turns). The marker is a single self-cleaning temp file keyed
 #      by session_id — deleted by the Stop hook after it fires once.
 #   2. Inject a file-pattern-specific craftsman-skill nudge for special files.
-#      The general smallest-change-first reminder lives in the prompt router, not
-#      here, so we don't nag on every single edit.
 #   3. Spot edits that write a state machine (status values, status constraints,
 #      lifecycle enums, busy flags) via scripts/state_audit.py, list those files
 #      for the Stop hook, and nudge craftsman:implicit-state-machines once.

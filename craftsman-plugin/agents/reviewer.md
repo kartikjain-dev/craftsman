@@ -5,7 +5,6 @@ tools:
   - Read
   - Glob
   - Grep
-  - Skill
 model: sonnet  # tier: balanced
 effort: medium
 ---
@@ -43,7 +42,7 @@ explicitly whether the change resolves that entry, is unrelated to it, or makes 
 leave this unaddressed.
 
 If the diff writes a status/state/stage field, a lifecycle enum or a busy/in-flight flag, check it
-against the `implicit-state-machines` skill's step 3: does every path that enters an error state
+against step 3 of `${CLAUDE_PLUGIN_ROOT}/skills/implicit-state-machines/SKILL.md`: does every path that enters an error state
 have a way out, is the write guarded against moving the entity backwards, and can a crash or a
 second caller leave it stuck?
 
@@ -102,7 +101,7 @@ Only when the caller asks for a **blind observed-spec review** (the `spec-verifi
   `inferred` or `unknown` (the `reverse-engineer` skill's grades, with `unknown` for a guess and a
   `check` that would settle it), each with `path:line` or runtime evidence. Do not judge it against
   any requirement and do not guess requirement ids.
-- Write it in the review receipt format the `spec-verification` skill gives, and stop. Sealing,
+- Write it in the review receipt format in `${CLAUDE_PLUGIN_ROOT}/skills/spec-verification/SKILL.md`, and stop. Sealing,
   reveal and reconciliation are other steps.
 
 ## Constraints

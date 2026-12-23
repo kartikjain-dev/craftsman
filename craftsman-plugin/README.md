@@ -219,9 +219,8 @@ every stage on the agent's `STATUS`/`FILES CHANGED`/`VERIFIED BY`/`EVIDENCE`/`CA
 rather than its prose, repairs at most twice per gate (escalating to a different agent on the second
 attempt), and closes with a structured report.
 
-It runs in the main thread rather than dispatching the `orchestrator` agent as a subagent. Two
-reasons: orchestration *is* subagent dispatch, and nesting that inside a subagent is unreliable;
-and the ideation gate needs interactive Q&A, which the main thread can hold and a subagent cannot
+It runs in the main thread rather than dispatching the `orchestrator` agent as a subagent, because
+the ideation gate needs interactive Q&A, which the main thread can hold and a subagent cannot
 (as a subagent, `orchestrator` has to bounce underspecified features back to its caller).
 
 `@craftsman:orchestrator <task>` still works and is the right choice when you want the pipeline run

@@ -27,7 +27,7 @@ Credential keywords:
 Provider token shapes:
   gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}
   AKIA[0-9A-Z]{16}
-  sk-[A-Za-z0-9_\-]{20,}
+  \bsk-[A-Za-z0-9_\-]{20,}
   AIza[A-Za-z0-9_\-]{35}
 
 Android signing in Gradle:
@@ -43,11 +43,12 @@ File types to scan: `*.kt`, `*.java`, `*.xml`, `*.json`, `*.yml`, `*.yaml`, `*.p
 Use Bash to check for secrets that were committed then deleted — the history still contains them:
 
 ```bash
-git log --all --oneline --diff-filter=A -- "*.env" "local.properties" "*.keystore" "*.jks" "*.pem" "*.p12" | head -20
-git log --all -p -- local.properties | grep -iE "password|api_key|secret|token" | head -30
+git log --all --oneline --diff-filter=A -- "*.env" "*local.properties" "*.keystore" "*.jks" "*.pem" "*.p12" | head -20
+git log --all -p -- "*local.properties" | grep -iE "password|api_key|secret|token" | head -30
 ```
 
-If git or a command here fails, report the history scan as not done. An error is not a clean result.
+If a line starts with `fatal:` or a command is missing, report the history scan as not done, whatever the
+exit code says. An error is not a clean result.
 
 ---
 
@@ -153,11 +154,11 @@ application-local.properties
 application-secrets.properties
 ```
 
-For each: check `.gitignore`, then run:
+Check `.gitignore` for each. Then list the tracked ones from the repository root, with the quotes:
 ```bash
-git ls-files --error-unmatch <filename>
+git ls-files -- '*local.properties' '*.keystore' '*.jks' '*.p12' '*.pem' '*.env' '*.env.local' '*application-secrets.properties'
 ```
-If the command exits 0, the file IS tracked — flag it.
+Every file it prints IS tracked — flag it. If the command fails, report this check as not done.
 
 ---
 

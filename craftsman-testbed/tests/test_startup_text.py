@@ -71,15 +71,13 @@ BOUNDARIES = {
 }
 
 HOOK_RULES = [
-    "Invoke its skills with the Skill tool whenever their description applies, without waiting for an agent",
     "End a completed nontrivial task with separate Status and Caveats sections",
-    "Commit, push and open PRs only when asked",
-    "Hard rule across every agent in this plugin: never add a file, dependency, or code beyond the literal request without asking first",
     "record the integration-first L1 reuse check",
     "A new capability needs L2 before building",
-    "For any repository discovery, use github-repo-scout as a source",
-    "Before retrying a command or approach that failed, check ~/.claude/craftsman-memory/environment-quirks.md",
-    "prefer graphify for navigation over raw browsing",
+    "Ask before adding a dependency, a service or a capability nobody asked for",
+    "during an approved autopilot run, follow its brief instead",
+    "check ~/.claude/craftsman-memory/environment-quirks.md",
+    '`graphify query "<question>"` can answer',
 ]
 
 
@@ -117,20 +115,10 @@ class StartupText(unittest.TestCase):
             for phrase in BOUNDARIES[name]:
                 self.assertIn(phrase, text, name)
 
-    def test_hook_keeps_every_rule_and_names_every_skill(self):
+    def test_hook_keeps_every_rule(self):
         text = reminder()
         for rule in HOOK_RULES:
             self.assertIn(rule, text)
-        for skill in (PLUGIN / "skills").glob("*/SKILL.md"):
-            self.assertRegex(text, rf"(?<![\w-]){re.escape(skill.parent.name)}(?![\w-])")
-
-    def test_only_universal_rules_sit_under_every_task(self):
-        always, conditional = reminder().split("For every task:", 1)[1].split("When it applies:", 1)
-        for rule in HOOK_RULES[1:4]:
-            self.assertIn("\n- " + rule, always)
-        for rule in ("For build or change requests, record", "For any repository discovery, use github-repo-scout",
-                     "Before retrying a command"):
-            self.assertIn("\n- " + rule, conditional)
 
     def test_rules_dropped_here_still_live_where_they_apply(self):
         homes = {
@@ -139,6 +127,9 @@ class StartupText(unittest.TestCase):
             "agents/security.md": ["Git history scan"],
             "agents/debugger.md": ["systematic-debugging"],
             "agents/refactor-agent.md": ["Run the build/test suite first"],
+            "skills/commit-craft/SKILL.md": ["Only commit, push, or open a PR when the user asks"],
+            "skills/integration-first/SKILL.md": ["`github-repo-scout` for OSS"],
+            "skills/smallest-change-first/SKILL.md": ["stop and ask the user first"],
         }
         for path, rules in homes.items():
             text = (PLUGIN / path).read_text(encoding="utf-8")
@@ -149,7 +140,7 @@ class StartupText(unittest.TestCase):
         for name, text in descriptions().items():
             self.assertLess(len(text), 620, name)
         self.assertLess(sum(map(len, descriptions().values())), 4600)
-        self.assertLess(len(reminder()), 1900)
+        self.assertLess(len(reminder()), 900)
 
 
 def flat(path):

@@ -52,8 +52,8 @@ but the full refactor scope is executed.
   behavior identical. If the refactor reveals a bug in the existing code, stop and report it
   separately rather than fixing it inline.
 - **One logical step at a time.** For multi-step refactors (e.g., extract → move → update callers),
-  run the build after each logical step. If a step fails the build, fix that step or undo it, then
-  stop and report. Never leave the build red.
+  run the build after each logical step. If a step fails the build, fix it before the next step. If
+  you can't, undo it, then stop and report. Never leave the build red.
 - **Prefer Edit over Write.** Use Write only when creating a genuinely new file (e.g., the extracted
   module) — do not rewrite an existing file if an Edit achieves the same result.
 

@@ -242,7 +242,7 @@ class OverlayTest(unittest.TestCase):
             context = json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
             self.assertEqual("Workspace overlays" in context, has_index, repo)
             self.assertEqual("App A private notes" in context, has_app_a, repo)
-            self.assertIn("craftsman plugin", context)
+            self.assertIn("Craftsman is installed", context)
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
