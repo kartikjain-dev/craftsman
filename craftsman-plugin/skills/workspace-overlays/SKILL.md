@@ -36,7 +36,7 @@ the repository root down. Neither inheritance can be relied on, so discovery is 
 - **Claude Code:** the craftsman SessionStart hook runs `scripts/resolve.py index` and adds the
   list of applicable overlay files (paths and titles only) to the session. Nothing is added when
   no overlay applies.
-- **Codex:** run `python3 <skills-dir>/workspace-overlays/scripts/resolve.py codex` once. It adds
+- **Codex:** run `python3 "<skills-dir>/workspace-overlays/scripts/resolve.py" codex` once. It adds
   a marked block to `~/.codex/AGENTS.md` telling Codex to run the same `index` command at the
   start of each task. Re-running it is idempotent; `--check` exits 1 when the block is stale.
 

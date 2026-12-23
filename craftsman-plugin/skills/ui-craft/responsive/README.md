@@ -22,11 +22,11 @@ with a baseline, visual diffs.
 npm i -D playwright-core axe-core      # or: playwright (bundled browsers)
 
 # Start the app, then:
-node <craftsman>/skills/ui-craft/responsive/harness.mjs \
+node "<craftsman>/skills/ui-craft/responsive/harness.mjs" \
   --config responsive.config.json --suite smoke --channel chrome
 ```
 
-`<craftsman>` is the plugin directory (Claude Code) or `~/.agents/skills` (Codex export). When the
+`<craftsman>` is the plugin directory (Claude Code) or `.agents` in your home folder (Codex export). When the
 project does not want Playwright as a dependency, install it once in the default tool directory,
 which the harness finds without any setting:
 

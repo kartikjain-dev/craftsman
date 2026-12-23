@@ -18,7 +18,7 @@ The run is kept in a ledger, `scripts/run_ledger.py` (standard library only). Gi
 id (`<run>` below, such as `export-button`); it keeps the run outside the repository, at
 `$CRAFTSMAN_CONFIG_DIR/autopilot/<run>.json` (default `~/.claude/craftsman/autopilot/`), with a
 Markdown checkpoint beside it. Below, `ledger` means
-`python3 <skill base directory>/scripts/run_ledger.py` (the base directory is shown when this skill loads).
+`python3 "<skill base directory>/scripts/run_ledger.py"` (the base directory is shown when this skill loads).
 
 ## 1. The run brief: one approval, one question
 

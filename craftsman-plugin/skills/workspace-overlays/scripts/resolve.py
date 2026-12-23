@@ -27,6 +27,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 
@@ -293,7 +294,7 @@ def codex_snippet(script):
         "## Workspace overlays",
         "",
         "Codex does not read instruction files above a repository's root. At the start of every task in a",
-        f"repository, run `python3 {script} index .` and read the files it lists before doing work they",
+        f"repository, run `python3 {shlex.quote(str(script))} index .` and read the files it lists before doing work they",
         "cover. They are this workspace's private layered instructions: later entries are more specific and",
         "win, but safety and approval rules can only be tightened. No output means no overlays apply.",
         CODEX_END,

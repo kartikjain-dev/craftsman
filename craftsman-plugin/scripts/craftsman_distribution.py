@@ -72,19 +72,36 @@ def digest(contents):
     return hashlib.sha256(contents).hexdigest()
 
 
+def exported(content, actual, skill):
+    """True when `actual` is `content` as an export writes it, with a path that leads to the folder `skill`."""
+    marker = b"<skill base directory>"
+    text = content.replace(b" (the base directory is shown when this skill loads)", b"")
+    count = text.count(marker)
+    if not count:
+        return False
+    # Every marker became the same path, so the difference in length gives the path's length.
+    start = text.index(marker)
+    base = actual[start:start + len(marker) + (len(actual) - len(text)) // count]
+    if not base.startswith(b"/") or text.replace(marker, base) != actual:
+        return False
+    # A folder's name can hold line breaks, and so instructions. An export refuses such a folder.
+    if re.search(rb"[\x00-\x1f\x7f]", base):
+        return False
+    try:
+        return os.path.samefile(base, skill)
+    except (OSError, ValueError):
+        return False
+
+
 def drift(expected, actual, installed_version, canonical_version, legacy_root=None):
     changed = []
     for path in sorted(expected.keys() & actual.keys()):
-        content = expected[path]
-        if legacy_root is not None and path.endswith(".md") and b"<skill base directory>" in content:
-            base = os.fsencode(legacy_root / path.split("/")[0])
-            legacy = content.replace(b"<skill base directory>", base).replace(
-                b" (the base directory is shown when this skill loads)", b""
-            )
-            if digest(legacy) == digest(actual[path]):
-                continue
-        if digest(content) != digest(actual[path]):
-            changed.append(path)
+        if actual[path] == expected[path]:
+            continue
+        if (legacy_root is not None and path.endswith(".md")
+                and exported(expected[path], actual[path], legacy_root / path.split("/")[0])):
+            continue
+        changed.append(path)
     return {
         "missing": sorted(expected.keys() - actual.keys()),
         "extra": sorted(actual.keys() - expected.keys()),
@@ -110,7 +127,7 @@ def report_check(root, target):
     installed = read_distribution_version(manifest)
     actual = skill_files(skills)
     result = drift(skill_files(root / "skills"), actual, installed, plugin_version(root),
-                   legacy_root=None if bundled else skills.absolute())
+                   legacy_root=None if bundled else skills)
     print(json.dumps(result, indent=2))
     return int(any(result[key] for key in ("missing", "extra", "changed"))
                or result["version"] != "match")

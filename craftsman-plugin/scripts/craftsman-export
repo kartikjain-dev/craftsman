@@ -131,13 +131,20 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# Sets FULL to the full path of $1. Agents, skills and the manifest are read from any folder.
+# Sets FULL to the full path of $1. Agents, skills and the manifest are read from any folder. The same folder
+# always gives the same text: `sk`, `./sk` and `sk/` are one.
 full_path() {
+    local slash=/ double=// dot=/./
     case "$1" in
-        /*) FULL="$1" ;;
-        .)  FULL="$PWD" ;;
-        *)  FULL="${PWD%/}/${1#./}" ;;
+        /*) FULL="$1/" ;;
+        *)  FULL="$PWD/$1/" ;;
     esac
+    while :; do
+        case "$FULL" in *//*|*/./*) ;; *) break ;; esac
+        FULL=${FULL//"$dot"/"$slash"}
+        FULL=${FULL//"$double"/"$slash"}
+    done
+    FULL="${FULL%/}"
 }
 full_path "$CODEX_DIR"; CODEX_DIR="$FULL"
 full_path "$SKILLS_DIR"; SKILLS_DIR="$FULL"
@@ -171,13 +178,19 @@ fi
 
 MANIFEST="${CODEX_DIR}/craftsman-export.manifest"
 
-# Prints the paths in the manifest. Up to 0.16.0 it held a relative path as it was given.
+# Sets FULL to the full path of a line in the manifest. Up to 0.16.0 that was a relative path as it was given.
+# False for a line that names nothing, such as an empty one or `.`.
+manifest_entry() {
+    case "$1" in
+        /*|*[!./]*) full_path "$1" ;;
+        *) return 1 ;;
+    esac
+}
+
 manifest_paths() {
-    local path
-    while IFS= read -r path; do
-        [ -n "$path" ] || continue
-        full_path "$path"
-        printf '%s\n' "$FULL"
+    local line
+    while IFS= read -r line; do
+        if manifest_entry "$line"; then printf '%s\n' "$FULL"; fi
     done < "$MANIFEST"
 }
 
@@ -194,14 +207,27 @@ exported_path() {
 
 if [ "$UNINSTALL" = yes ]; then
     [ -f "$MANIFEST" ] || die "nothing to uninstall (no ${MANIFEST})"
-    skipped=no
-    while IFS= read -r path; do
+    [ -r "$MANIFEST" ] || die "nothing removed; can't read ${MANIFEST}"
+    keep=no failed=no
+    while IFS= read -r line; do
+        manifest_entry "$line" || continue
+        path="$FULL"
         # Only ever remove inside the two export directories, whatever the manifest says.
-        exported_path "$path" || { echo "skipped ${path} (outside the export directories)"; skipped=yes; continue; }
-        if [ "$DRY_RUN" = yes ]; then echo "would remove ${path}"; else rm -rf "$path" && echo "removed ${path}"; fi
-    done < <(manifest_paths)
-    # Keep the list while it names files in another folder, so they can still be uninstalled with that folder.
-    [ "$DRY_RUN:$skipped" != no:no ] || rm -f "$MANIFEST"
+        if ! exported_path "$path"; then
+            echo "skipped ${path} (outside the export directories)"
+            # A relative path can still exist, seen from the folder it was exported from.
+            case "$line" in /*) [ ! -e "$path" ] || keep=yes ;; *) keep=yes ;; esac
+        elif [ "$DRY_RUN" = yes ]; then
+            echo "would remove ${path}"
+        elif rm -rf "$path"; then
+            echo "removed ${path}"
+        else
+            keep=yes failed=yes
+        fi
+    done < "$MANIFEST"
+    # Keep the list while files on it exist: in another folder, or because they couldn't be removed.
+    [ "$DRY_RUN:$keep" != no:no ] || rm -f "$MANIFEST"
+    [ "$failed" = no ] || die "some files could not be removed; run this again after fixing that"
     exit 0
 fi
 

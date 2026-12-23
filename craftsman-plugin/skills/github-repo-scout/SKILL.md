@@ -7,7 +7,7 @@ description: Find and vet GitHub repositories. Lists trending repos of the day, 
 
 One script, `scripts/scout.py` (Python stdlib only), does the data gathering. Your job is to pick the right mode, run it, and add judgment on top: the script returns facts, you decide which repo actually fits the user's task.
 
-Run it as `python3 <skill base directory>/scripts/scout.py <mode> ...` (the base directory is shown when this skill loads). Everything is a read-only GET on public data.
+Run it as `python3 "<skill base directory>/scripts/scout.py" <mode> ...` (the base directory is shown when this skill loads). Everything is a read-only GET on public data.
 
 ## Modes
 

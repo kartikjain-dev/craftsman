@@ -51,7 +51,7 @@ With database access, read constraints and column defaults straight from the cat
 For a project with many busy flags, `scripts/busy_flags.py` (Python stdlib only) lists each
 flag's set-true and set-false lines, whether a reset sits in `finally`/`catch`, whether it is
 gated on `mounted`, and whether a guard exists. Run it as
-`python3 -I <skill base directory>/scripts/busy_flags.py <dir>`; it reads Dart by default
+`python3 -I "<skill base directory>/scripts/busy_flags.py" <dir>`; it reads Dart by default
 (`--ext .ts,.tsx` and `--names` adapt it). Read the flags it marks before reporting them.
 
 Skip pure display enums (button sizes, colours, sort columns, categories). A candidate is a
