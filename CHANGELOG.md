@@ -33,7 +33,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ### Security
 - `craftsman-models` refuses a profile folder that isn't an absolute path, such as a relative `CRAFTSMAN_CONFIG_DIR`,
-  so a profile can't be picked up from the folder a session starts in. A relative `CLAUDE_CONFIG_DIR` is still ignored.
+  so a relative path can't pick up a profile from the folder a session starts in. An absolute path that leads there, such
+  as `/proc/self/cwd` on Linux, is still followed. A relative `CLAUDE_CONFIG_DIR` is still ignored.
 - Session start doesn't pass `CRAFTSMAN_PLUGIN_ROOT` to `craftsman-models`, so it only rewrites its own agent files.
 - A model name can't start with `@`, be `-` alone or end with a colon; each of these broke the agent file.
 - `spec_verify.py` refuses an evidence entry longer than 2000 characters, which could stall the check, and a test

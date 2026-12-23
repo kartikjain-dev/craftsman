@@ -407,7 +407,7 @@ profile can't be used, the session still starts and says so; check it with `/cra
 
 With `CLAUDE_CONFIG_DIR` set, the profile is saved in `$CLAUDE_CONFIG_DIR/craftsman/` instead, so each
 account can have its own; `CRAFTSMAN_CONFIG_DIR` overrides both. Use absolute paths: a relative `CRAFTSMAN_CONFIG_DIR`
-is refused and a relative `CLAUDE_CONFIG_DIR` is ignored. An account
+is refused and a relative `CLAUDE_CONFIG_DIR` is ignored, as if it weren't set. An account
 with no profile of its own uses the one in `~/.claude/craftsman/`. `set` and `reset` never change that one from another
 account: `reset` saves the shipped profile for the account, so the shared one no longer applies to it.
 

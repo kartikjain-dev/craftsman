@@ -128,9 +128,12 @@ class Models(PluginCopy):
         for name in ("foo:", "@foo", "-", "foo:[1m]:"):
             with self.subTest(name):
                 self.assertIn("invalid model name", self.run_script("set", "custom", "--deep", name, code=1))
-        for name in ("qwen3:32b", "claude-opus-5-6[1m]", "openrouter/anthropic/x@2", "7b", "/models/x", "-x", ".x"):
+        for name in ("qwen3:32b", "claude-opus-5-6[1m]", "openrouter/anthropic/x@2", "7b", "/models/x", "-x", ".x",
+                     "-n", "-e", "-E"):
             with self.subTest(name):
                 self.run_script("set", "custom", "--deep", name)
+                self.assertIn(f"model: {name} ".encode(), agent_files(self.root)["coder.md"])
+                self.run_script("apply", "--quiet")
         conf = Path(self.tmp.name) / "conf/models.conf"
         conf.write_text("preset=custom\ndeep=foo:\nbalanced=sonnet\nfast=haiku\n")
         self.assertIn("invalid deep model", self.run_script("apply", "--quiet", code=1))

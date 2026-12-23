@@ -125,11 +125,12 @@ save_config() {
     printf 'preset=%s\ndeep=%s\nbalanced=%s\nfast=%s\n' "$1" "$DEEP" "$BALANCED" "$FAST" > "$CONFIG_FILE"
 }
 
+# printf, because echo takes a name such as "-n" as an option and prints nothing.
 tier_model() {
     case "$1" in
-        deep)     echo "$DEEP" ;;
-        balanced) echo "$BALANCED" ;;
-        fast)     echo "$FAST" ;;
+        deep)     printf '%s\n' "$DEEP" ;;
+        balanced) printf '%s\n' "$BALANCED" ;;
+        fast)     printf '%s\n' "$FAST" ;;
         *)        return 1 ;;
     esac
 }
