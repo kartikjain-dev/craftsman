@@ -20,13 +20,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   capital before a commit or an arrow to failed or passed. It now accepts `test:ci` or `runtime:lint` when script, task,
   target or job follows it; other mentions are still refused. An arrow to an exit code is refused even when it
   describes what code does; write "exits 2" instead. Other prose about a run is accepted and never counted.
+  A receipt sealed with 0.18.0 that holds one of the refused forms is now refused too; it needs a new review.
 - The descriptions of `/craftsman:doctor`, `/craftsman:models` and `workspace-overlays` name again what 0.18.0 dropped
   from them: the doctor's checks, the other model providers and Fable, and keeping private details out.
 - Session start says when the saved model profile can't be used, and why. Before, it skipped it silently.
 - `craftsman-models` saves to `$CLAUDE_CONFIG_DIR/craftsman` when that is set. An account with no profile of its own
   still uses `~/.claude/craftsman`; `reset` there leaves that file alone and saves the shipped profile for the account.
-- `craftsman-models` refuses a saved profile with an unknown preset, and fails when it can't rewrite an agent file.
-  Before, it reported the rewrite as done.
+- `craftsman-models` refuses a saved profile with a missing or unknown preset, and fails when it can't rewrite an agent
+  file. Before, it reported the rewrite as done.
 
 ## [0.18.0] - 2026-12-23
 
