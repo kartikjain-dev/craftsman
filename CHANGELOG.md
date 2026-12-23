@@ -9,6 +9,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Added
+- Two multi-file benchmark tasks: `bug-report-last-day` (routine) and `bug-sync-deleted-notes` (hard).
+
 ### Fixed
 - `spec_verify.py` refuses two loosely written results in the summary of a file reference that 0.18.0 accepted without
   counting: an arrow to an exit code, such as `make test -> exit 1`, and `test:` or `runtime:` written with a space or a

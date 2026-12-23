@@ -1,0 +1,7 @@
+{
+  "id": "bug-report-last-day",
+  "kind": "bug",
+  "scenario": "routine multi-module fix: a shared date rule, a second copy of it and a caller that compensates for it",
+  "test_cmd": "python3 -m unittest -q",
+  "relevant_files": ["expenses/*", "tests/*"]
+}
