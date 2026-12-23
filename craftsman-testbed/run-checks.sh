@@ -325,6 +325,31 @@ else
   fail "spellcheck: codespell"
 fi
 
+# Proves: a finding fails the run whatever status that codespell gives, so none reads as "not installed"
+spell_fake=$(mktemp -d)
+cat > "$spell_fake/codespell" <<'FAKE'
+#!/bin/sh
+[ "$1" = --version ] && { echo 2.2.6; exit 0; }
+printf '%s' "$FAKE_FOUND"
+exit "$FAKE_STATUS"
+FAKE
+chmod +x "$spell_fake/codespell"
+spell_wrong=""
+for spell_case in "0 none 0" "3 finding 1" "0 finding 1" "65 none 1"; do
+  read -r spell_status spell_kind spell_want <<<"$spell_case"
+  spell_found=""
+  [[ $spell_kind == finding ]] && spell_found='a.md:1: teh ==> the'
+  FAKE_STATUS=$spell_status FAKE_FOUND=$spell_found PATH="$spell_fake:$PATH" bash "$TESTBED/spellcheck.sh" >/dev/null 2>&1
+  spell_got=$?
+  [[ $spell_got -eq $spell_want ]] || spell_wrong+=" status $spell_status with $spell_kind gave $spell_got;"
+done
+rm -rf "$spell_fake"
+if [[ -z $spell_wrong ]]; then
+  ok "spellcheck: a finding fails whatever status codespell exits with"
+else
+  fail "spellcheck: codespell status handling:$spell_wrong"
+fi
+
 # ---------------------------------------------------------------------------
 # skills/ui-craft/responsive harness
 # Proves: matrix coverage, config validation, exceptions; with Playwright
