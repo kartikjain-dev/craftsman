@@ -160,7 +160,11 @@ rm -f "$IF_LOG"
 # (no-op, mandatory boundaries removed, self-approval, mode ignored, no version
 # binding, fail-open without python, empty preflight, permissive validator).
 NC_LOG="$(mktemp)"
-if bash "$TESTBED/integration-first/negative-controls.sh" >"$NC_LOG" 2>&1; then
+# Only hosted CI may leave them out (on Windows they run in parts on machines of their own), and this script never
+# runs a part: neither variable, left over in a shell, may shorten the check that gates a merge.
+if [[ "${CRAFTSMAN_SKIP_NEGATIVE_CONTROLS:-}" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
+  echo "SKIP: integration-first negative controls — CRAFTSMAN_SKIP_NEGATIVE_CONTROLS=1"
+elif CRAFTSMAN_MUTANT_SHARD= bash "$TESTBED/integration-first/negative-controls.sh" >"$NC_LOG" 2>&1; then
   if grep -q '^SKIP' "$NC_LOG"; then
     echo "SKIP: integration-first negative controls — $(grep '^SKIP' "$NC_LOG" | head -1)"
   else
@@ -428,7 +432,7 @@ fi
 # ---------------------------------------------------------------------------
 if pybin=$(pick_python); then
   if runner_out=$("$pybin" -B "$TESTBED/tests/test_run_bench.py" 2>&1); then
-    ok "benchmark runner: model and token record tests ($(printf '%s\n' "$runner_out" | grep -E '^Ran '))"
+    ok "benchmark runner: model and token record tests ($(printf '%s\n' "$runner_out" | grep -E '^(Ran |OK \()' | paste -sd ' ' -))"
   else
     printf '%s\n' "$runner_out" | tail -40
     fail "benchmark runner: model and token record tests"
@@ -444,7 +448,7 @@ fi
 # ---------------------------------------------------------------------------
 if pybin=$(pick_python); then
   if review_out=$("$pybin" -B "$TESTBED/tests/test_review_bench.py" 2>&1 && "$pybin" -B "$TESTBED/benchmark/review_bench.py" --self-test 2>&1); then
-    ok "review comparison: scoring tests ($(printf '%s\n' "$review_out" | grep -E '^Ran ')) and fixtures ($(printf '%s\n' "$review_out" | tail -1))"
+    ok "review comparison: scoring tests ($(printf '%s\n' "$review_out" | grep -E '^(Ran |OK \()' | paste -sd ' ' -)) and fixtures ($(printf '%s\n' "$review_out" | tail -1))"
   else
     printf '%s\n' "$review_out" | tail -40
     fail "review comparison: scoring tests and fixtures"

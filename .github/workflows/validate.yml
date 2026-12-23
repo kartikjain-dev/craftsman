@@ -265,6 +265,9 @@ jobs:
 
       - name: Run testbed fixture checks (Windows Git Bash)
         shell: bash
+        env:
+          # The negative controls take hours here (no fork, so no shared runs): windows-controls runs them.
+          CRAFTSMAN_SKIP_NEGATIVE_CONTROLS: "1"
         run: bash craftsman-testbed/run-checks.sh
 
       - name: Invoke run-hook.cmd via CMD (behavior test)
@@ -295,6 +298,24 @@ jobs:
             Write-Error "FAIL: missing hookSpecificOutput.additionalContext. Raw output: $out"; exit 1
           }
           Write-Host "OK: run-hook.cmd output has expected JSON shape"
+
+  # The negative controls, split so that they finish inside a job's time limit.
+  windows-controls:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Negative controls, part ${{ matrix.part }} of ${{ strategy.job-total }} (Windows Git Bash)
+        shell: bash
+        env:
+          CRAFTSMAN_MUTANT_SHARD: ${{ matrix.part }}/${{ strategy.job-total }}
+          # One per processor: the default, a quarter of them, is one at a time on a hosted runner.
+          CRAFTSMAN_MUTANT_JOBS: "4"
+        run: bash craftsman-testbed/integration-first/negative-controls.sh
 
   windows-install:
     runs-on: windows-latest

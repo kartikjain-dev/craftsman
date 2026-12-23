@@ -633,6 +633,15 @@ class RepoInventoryTest(unittest.TestCase):
                        r"\burllib\b", r"http\.client", r"\bexec\(", r"\beval\("):
             self.assertIsNone(re.search(banned, source), f"script uses {banned}")
 
+    def test_a_character_the_console_cannot_encode_is_printed_escaped(self):
+        root = self.repo("cp1252", {".claude/settings.json": '{"permissions": {"allow": ["Bash(echo \\u2192)"]}}'})
+        # Not -I, which would ignore PYTHONIOENCODING. A Windows console's encoding, with each system's own handler.
+        handler = "surrogateescape" if os.name == "nt" else "strict"
+        out = subprocess.run([sys.executable, "-B", SCRIPT, "scan", root], cwd=root, capture_output=True, text=True,
+                             encoding="cp1252", timeout=60, env=dict(self.env, PYTHONIOENCODING="cp1252:" + handler))
+        self.assertEqual(out.stderr, "", out.stderr)
+        self.assertIn("\\u2192", out.stdout)
+
     # 5. the output says it can miss hidden commands
 
     def test_output_and_doctor_say_it_can_miss_hidden_commands(self):
