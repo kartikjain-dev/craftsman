@@ -24,7 +24,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - The install test (`craftsman-testbed/smoke_install.py`) runs on Windows, and the `validate` workflow has a
   `windows-install` job for it.
 - `run_bench.py` records the effort each agent ran at. The CLI's output does not name it, so the runner saves the
-  session, reads the effort from it and removes its transcripts, and its runs can now be counted in a comparison.
+  session, reads the effort from it and removes its transcripts. Runs started with `--effort` can now be counted in a
+  comparison.
 - `craftsman-testbed/benchmark/review_bench.py` compares a normal review with a blind review and with tests written
   first, on changes with known defects.
 
