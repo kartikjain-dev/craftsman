@@ -103,7 +103,7 @@ Use `/craftsman:launch audit` or the `open-source-launch` skill to audit a publi
 `/craftsman:review --blind` and `/craftsman:orchestrate --risk medium|high` add the
 `spec-verification` skill: the intent is frozen and hashed, a reviewer describes what the change
 actually does without seeing the request, that observed spec is sealed, and only then is it
-reconciled requirement by requirement against the intent. `scripts/spec_verify.py` (standard
+reconciled requirement by requirement against the intent. The skill's `scripts/spec_verify.py` (standard
 library, offline) fails closed on leaked requirements, a stale head, a changed intent, an unsealed
 or tampered observed spec, a reviewer reconciling its own work, and `matched` without evidence;
 unexpected scope is reported, never approved. It is a hypothesis under test, adds to the normal

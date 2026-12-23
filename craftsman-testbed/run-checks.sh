@@ -375,7 +375,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# skills/spec-verification + scripts/spec_verify.py
+# skills/spec-verification and its scripts/spec_verify.py
 # Proves: the reconcile check fails closed on leakage, identity, stale head,
 # changed intent, unsealed/tampered/late seals, unknown fields and bad
 # outcomes; unexpected scope is reported, not approved; defaults unchanged

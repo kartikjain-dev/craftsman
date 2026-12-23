@@ -51,6 +51,14 @@ def distribution_checks(root, home, env):
             assert (first / "skills" / name).is_file(), f"{path.name} points to a missing file: {name}"
             pointers += 1
     assert pointers >= 5, pointers
+    scripts = 0
+    for path in first.glob("skills/*/**/*.md"):
+        text = path.read_text()
+        assert "CLAUDE_PLUGIN_ROOT" not in text, f"{path} names a path only Claude Code fills in"
+        for name in re.findall(r"<skill base directory>/([\w./-]+)", text):
+            assert (first / "skills" / path.relative_to(first).parts[1] / name).is_file(), f"{path}: no {name}"
+            scripts += 1
+    assert scripts >= 5, scripts
     assert manifest["files"] == {
         path.relative_to(first).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in first.rglob("*") if path.is_file() and path != manifest_path
@@ -300,6 +308,76 @@ def early_match_checks(root, env):
     assert [p.name for p in skills.iterdir()] == ["mine"]
     print("PASS: an export manifest can't remove anything outside the exported files")
 
+
+def folder_name_checks(root, env):
+    """The skills folder's path reaches agents and skills unchanged, whatever characters it has."""
+    base = root.resolve() / "folders"  # on macOS the temp folder is a link, and a shell reports the real path
+    base.mkdir()
+    export = PLUGIN / "scripts/craftsman-export"
+    source = (PLUGIN / "skills/github-repo-scout/SKILL.md").read_text()
+    note = " (the base directory is shown when this skill loads)"
+    assert "<skill base directory>" in source and note in source
+    env = {**env, "LC_ALL": "en_US.UTF-8"}  # a normal terminal; the other checks use the C locale
+
+    def install(codex, skills, *args, cwd=base, plugin=PLUGIN):
+        return subprocess.run([export, "codex", "--codex-home", codex, "--skills-dir", skills, *args], cwd=cwd,
+                              env={**env, "CRAFTSMAN_PLUGIN_ROOT": str(plugin)}, encoding="utf-8",
+                              capture_output=True, timeout=60)
+
+    # The last name made the old sed command write into this folder.
+    elsewhere = base / "elsewhere"
+    elsewhere.mkdir()
+    names = ("a & b", "größe", "back\\slash \\1", "it's \"$HOME\" `x`", "relative", f"sk|w {base}/elsewhere")
+    for number, name in enumerate(names):
+        codex, given = base / f"codex{number}", name if name == "relative" else f"{base}/{name}"
+        skills = base / name
+        result = install(codex, given)
+        assert result.returncode == 0, (name, result.stderr[-300:])
+        wanted = source.replace("<skill base directory>", f"{skills}/github-repo-scout").replace(note, "")
+        assert (skills / "github-repo-scout/SKILL.md").read_text() == wanted, name
+        agent = tomllib.loads((codex / "agents/craftsman_docs_writer.toml").read_text())
+        assert f"`{skills}/caveats-and-status/prose.md`" in agent["developer_instructions"], name
+        assert not list(skills.rglob("*.tmp")), name
+        assert install(codex, given, "--uninstall").returncode == 0
+        assert not list(skills.iterdir()), name
+    assert not list(elsewhere.iterdir()), "an export wrote to another folder"
+
+    for number, name in enumerate(("three ''' quotes", "line\nbreak")):
+        codex = base / f"refused{number}"
+        result = install(codex, f"{base}/{name}")
+        assert result.returncode == 1 and "nothing written" in result.stderr, (name, result.stderr[-300:])
+        assert not codex.exists() and not (base / name).exists(), name
+    print("PASS: exported files name the skills folder correctly, or nothing is written")
+
+    # One Codex folder, the same relative skills folder in two projects.
+    codex, one, two = base / "shared", base / "one", base / "two"
+    theirs = two / "sk/ui-craft/SKILL.md"
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text("theirs")
+    one.mkdir()
+    readonly = base / "readonly-plugin"
+    shutil.copytree(PLUGIN, readonly)
+    for path in readonly.glob("skills/*/SKILL.md"):
+        path.chmod(0o444)
+    assert install(codex, "sk", cwd=one, plugin=readonly).returncode == 0, "read-only plugin files stopped the export"
+    result = install(codex, "sk", cwd=two)
+    assert result.returncode == 1 and f"{theirs.parent} already exists" in result.stderr, result.stderr[-300:]
+    assert install(codex, "sk", "--uninstall", cwd=two).returncode == 0
+    assert theirs.read_text() == "theirs", "another project's skill was changed"
+    assert install(codex, "sk", "--uninstall", cwd=one).returncode == 0, "the list of files was lost"
+    assert not list((one / "sk").iterdir()) and not (codex / "craftsman-export.manifest").exists()
+    # A manifest from 0.16.0 holds the relative path as it was given.
+    for number, given in enumerate(("./sk", ".", "..")):
+        old = base / f"old{number}/project"
+        skill = old / given / "ui-craft"
+        old.mkdir(parents=True)
+        skill.mkdir(parents=True)
+        (codex / "craftsman-export.manifest").write_text(f"{given}/ui-craft\n")
+        assert install(codex, given, "--uninstall", cwd=old).returncode == 0
+        assert not skill.exists(), f"an older export to {given} wasn't uninstalled"
+    print("PASS: a relative skills folder never touches another project's skills")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -330,3 +408,4 @@ if __name__ == "__main__":
             distribution_checks(root, home, fixture_env)
             case_checks(root, fixture_env)
             early_match_checks(root, fixture_env)
+            folder_name_checks(root, fixture_env)
