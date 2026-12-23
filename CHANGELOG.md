@@ -9,6 +9,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-23
+
 ### Added
 - Two multi-file benchmark tasks: `bug-report-last-day` (routine) and `bug-sync-deleted-notes` (hard).
 
