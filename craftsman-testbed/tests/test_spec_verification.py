@@ -148,9 +148,42 @@ class HappyPath(Case):
                         "maps None -> 0", "run() -> exit path", "latest: a -> b", "unit-test: a -> b",
                         "adds the `test:ci` script", "renames the test:unit:fast task", "the runtime:lint job",
                         "Runtime: O(n^2) -> O(n)", "the test: helper maps None -> 0",
-                        "the test: fixture maps user -> password"):
+                        "the test: fixture maps user -> password", "the test: proxy maps mode -> pass-through",
+                        "the runtime: flag sets retries -> fail-fast"):
             with self.subTest(summary):
                 self.assertTrue(spec_verify.evidence_ref(f"src/a.py:12: {summary}", "x"))
+
+    def test_a_second_result_can_not_hide_in_a_test_or_runtime_entry(self):
+        passed, second = f"test:make check @{HEAD} -> exit 0", f"test:make test @{HEAD} -> exit 1"
+        for entry in (f"{passed}: {second}", f"{passed}: also make test -> exit 1", f"{passed}: runtime:make -> failed",
+                      f"runtime:make smoke -> ok, {second}", f"runtime:make smoke, {second}", f"runtime:{second}",
+                      f"runtime:make smoke =>ok; {second}", f"test:make test @{HEAD} ->exit 1; true @{HEAD} -> exit 0",
+                      f"test:make test => exit 1; make lint @{HEAD} -> exit 0",
+                      f"runtime:ci -> ran `test:make test @{HEAD}` -> exit 1", f"runtime:ci -> (test:make test @{HEAD}) -> failed",
+                      f"runtime:ci -> test:make test @{HEAD}: -> exit 1", f"runtime:make smoke -> ok, test:make test @{HEAD} failed",
+                      f"runtime:make smoke -> ok, test:make test @{HEAD} exit 1",
+                      f"runtime:ci -> ok, test:make test @{HEAD} (exit 1)", f"runtime:ci -> ok, test:make test @{HEAD} - failed",
+                      f"runtime:ci -> ok, test:make test @{HEAD} --> exit 1", f"runtime:ci -> ok, test:make test @{HEAD} and failed",
+                      f"runtime:ci -> ok, test:make test@{HEAD} -> exit 1",
+                      "src/a.py:12: the test: proxy says make test -> FAIL-closed"):
+            with self.subTest(entry):
+                with self.assertRaises(spec_verify.Refused):
+                    spec_verify.evidence_ref(entry, "x")
+
+    def test_a_test_or_runtime_entry_may_still_describe_itself(self):
+        passed = f"test:make check @{HEAD} -> exit 0"
+        for entry in (f"{passed}: 33 passed, 1 skipped", f"{passed}: adds the test:ci script",
+                      "runtime:npm run test:unit -> passed", "runtime:make smoke -> exit 0",
+                      "runtime:GET /health -> 200 -> ready",
+                      f"test:make test @{HEAD} -> exit 1: the log says @{HEAD} -> exit 0",
+                      "runtime:./ci.sh -> unit test: 33 cases -> exit 0", "runtime:make help -> test:ci script -> exit 0",
+                      "runtime:make smoke -> smoke test: all routes 200 -> passed",
+                      f"{passed}: covers auth::test::rejects_empty",
+                      f"{passed}: covers auth::test::expired: empty token -> fails",
+                      f"runtime:npm run test:unit -> passed with ui-kit@{HEAD}",
+                      f"runtime:npm run test:unit -> passed with ui-kit@{HEAD}, then deployed", f"test:npm run test:unit @{HEAD} -> exit 0"):
+            with self.subTest(entry):
+                self.assertTrue(spec_verify.evidence_ref(entry, "x"))
 
     def test_a_very_long_evidence_entry_is_refused_before_it_is_matched(self):
         longest = "src/a.py:12: " + "x" * (2000 - len("src/a.py:12: "))
