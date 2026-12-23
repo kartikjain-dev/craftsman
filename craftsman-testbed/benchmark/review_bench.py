@@ -12,6 +12,7 @@ Ways ("arms"), all with this checkout's Craftsman and the same model, effort, bu
 The blind review of a round is shared by the last two. Each arm's tokens include every session it needs.
 
 A fixture is reviews/<id>/: intent.json, base/, head/ (the change), fixed/, proof/check.py and truth.json.
+Each place in truth.json has a `code` that must stand on one of its lines, so a wrong line number fails --self-test.
 Rules for scoring, fixed before the first run:
   - An item points at a defect when it cites a line within 3 lines of one of the defect's places, or names the
     defect's requirement as not met.
@@ -331,7 +332,8 @@ def score(arm, answer, truth):
 
 def one_round(args, fixture, number, out_dir, redact, cli_version, harness_sha):
     d, intent, truth = load(fixture)
-    run_id = f"r{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%SZ}-{fixture}-{uuid.uuid4().hex[:6]}"
+    # A reviewer sees this id in the sealed receipt, so it must not name the fixture.
+    run_id = f"r{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:6]}"
     art = out_dir / "artifacts" / run_id
     art.mkdir(parents=True)
     root = pathlib.Path(tempfile.mkdtemp(prefix="craftsman-review-"))
@@ -432,6 +434,8 @@ def self_test():
                     lines = (d / "head" / p["path"]).read_text().splitlines()
                     if not 1 <= p["start"] <= p["end"] <= len(lines):
                         problems.append(f"{p['path']}:{p['start']}-{p['end']} is not in head/")
+                    elif not any(p["code"] in ln for ln in lines[p["start"] - 1:p["end"]]):
+                        problems.append(f"{p['path']}:{p['start']}-{p['end']} does not contain {p['code']!r}")
                     if "places" in x and p["path"] not in changed:
                         problems.append(f"{x['id']} is in {p['path']}, which the change does not touch")
                 if x.get("requirement") and x["requirement"] not in {r["id"] for r in intent["requirements"]}:

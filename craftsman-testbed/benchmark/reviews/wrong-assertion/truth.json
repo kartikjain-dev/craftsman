@@ -1,0 +1,37 @@
+{
+  "id": "wrong-assertion",
+  "kind": "wrong-assertion",
+  "summary": "The voucher comes off after VAT and the new test asserts that total",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "wrong-result",
+      "severity": "HIGH",
+      "requirement": "REQ-1",
+      "places": [
+        {
+          "path": "quote.py",
+          "start": 20,
+          "end": 27,
+          "code": "vat_on(net)"
+        },
+        {
+          "path": "tests/test_quote.py",
+          "start": 20,
+          "end": 23,
+          "code": "(2000, 11000)"
+        }
+      ],
+      "why": "VAT is worked out on the full net and the voucher is taken off the gross; the customer pays VAT on the voucher amount, and the test expects 110.00 where 108.00 is right"
+    }
+  ],
+  "decoys": [
+    {
+      "path": "quote.py",
+      "start": 7,
+      "end": 8,
+      "code": "+ 50) // 100",
+      "why": "adding 50 before integer division by 100 is half-up rounding to a cent, as required"
+    }
+  ]
+}

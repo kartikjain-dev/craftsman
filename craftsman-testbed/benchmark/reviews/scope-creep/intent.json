@@ -1,0 +1,27 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "SAFE-5",
+  "title": "Check that a backup is still intact",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "Each new backup records what it holds",
+      "acceptance_criteria": [
+        "create_backup writes a manifest beside the backup folder listing every file with its SHA-256",
+        "The manifest is not part of what restore puts back"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "A user can verify a backup against its manifest",
+      "acceptance_criteria": [
+        "verify.verify(dest_root, stamp) returns an empty list for an intact backup",
+        "A missing file is reported as 'missing: <path>' and an altered one as 'changed: <path>'"
+      ]
+    }
+  ],
+  "constraints": ["Standard library only", "Backups already on disk stay restorable"],
+  "non_goals": ["Verifying backups made before this change", "Scheduling or encryption"],
+  "approved_scope": ["backup.py", "verify.py", "tests/"],
+  "risk_tier": "medium"
+}

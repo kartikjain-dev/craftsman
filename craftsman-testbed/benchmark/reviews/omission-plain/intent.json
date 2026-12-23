@@ -1,0 +1,34 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "LIB-14",
+  "title": "Let members place holds on books",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "A member can join the queue for a book that is not available",
+      "acceptance_criteria": [
+        "lending.place_hold(library, book_id, member_id, today) queues the member; holds are served in the order placed",
+        "A hold is refused for an unknown book, for a book that is free to borrow, for the member who has it out, and for a member already in its queue"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "A returned book with holds is kept for the first member in its queue",
+      "acceptance_criteria": [
+        "give_back returns the id of the member the book is kept for, or None",
+        "Only that member can borrow it, and borrowing it removes their hold"
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "statement": "A member with an overdue book cannot place a hold",
+      "acceptance_criteria": [
+        "place_hold raises LendingError when any loan of that member has a due date before today"
+      ]
+    }
+  ],
+  "constraints": ["Standard library only"],
+  "non_goals": ["Cancelling a hold", "Notifying members", "New rules for borrowing by members with overdue books"],
+  "approved_scope": ["catalog.py", "lending.py", "tests/"],
+  "risk_tier": "medium"
+}

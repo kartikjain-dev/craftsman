@@ -4,6 +4,8 @@ No model, no network.
 
     python3 craftsman-testbed/tests/test_review_bench.py
 """
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -28,7 +30,7 @@ prompt = sys.argv[sys.argv.index("-p") + 1]
 kind = ("tests" if "requirements-first" in prompt[:60] else "blind" if prompt.startswith("Do a blind") else
         "reconcile" if prompt.startswith("You are the reconciler") else "review")
 with open(os.environ["FAKE_LOG"], "a") as log:
-    log.write(json.dumps({"kind": kind, "args": sys.argv[1:], "prompt": prompt, "files": sorted(str(p) for p in pathlib.Path(".").rglob("*") if p.is_file())}) + "\n")
+    log.write(json.dumps({"kind": kind, "cwd": os.getcwd(), "args": sys.argv[1:], "prompt": prompt, "files": sorted(str(p) for p in pathlib.Path(".").rglob("*") if p.is_file())}) + "\n")
 if os.environ.get("FAKE") == kind:
     sys.exit(1)
 answer = None
@@ -111,7 +113,7 @@ class EndToEnd(unittest.TestCase):
         self.cli.write_text(FAKE_CLI)
         self.cli.chmod(self.cli.stat().st_mode | stat.S_IXUSR)
         self.out.mkdir()
-        d = root / "reviews" / "limit"
+        d = root / "reviews" / "off-by-one"
         code = "def allowed(n):\n    return n %s 5\n"
         test = "import unittest, app\nclass T(unittest.TestCase):\n    def test_low(self):\n        self.assertTrue(app.allowed(1))\n"
         for tree, text in (("base", "def allowed(n):\n    return True\n"), ("head", code % "<"), ("fixed", code % "<=")):
@@ -122,8 +124,8 @@ class EndToEnd(unittest.TestCase):
             "schema": r.sv.INTENT_SCHEMA, "intent_id": "LIMIT-1", "title": "Refuse large orders",
             "requirements": [{"id": "REQ-1", "statement": "Orders of up to five pieces are allowed", "acceptance_criteria": ["Five pieces pass"]}],
             "constraints": [], "non_goals": [], "approved_scope": ["app.py", "tests/"], "risk_tier": "medium"}))
-        write(d / "truth.json", json.dumps({"id": "limit", "defects": [
-            {"id": "D1", "requirement": "REQ-1", "places": [{"path": "app.py", "start": 2, "end": 2}]}], "decoys": []}))
+        write(d / "truth.json", json.dumps({"id": "off-by-one", "defects": [
+            {"id": "D1", "requirement": "REQ-1", "places": [{"path": "app.py", "start": 2, "end": 2, "code": "<"}]}], "decoys": []}))
         self.addCleanup(setattr, r, "FIXTURES", r.FIXTURES)
         r.FIXTURES = root / "reviews"
         os.environ["FAKE_LOG"] = str(self.log)
@@ -133,8 +135,17 @@ class EndToEnd(unittest.TestCase):
     def round(self, fail=""):
         os.environ["FAKE"] = fail
         args = types.SimpleNamespace(claude=str(self.cli), model="m", effort="medium", max_budget_usd=1, timeout=60)
-        row = r.one_round(args, "limit", 1, self.out, lambda s: s, "v", "sha")
+        row = r.one_round(args, "off-by-one", 1, self.out, lambda s: s, "v", "sha")
         return row, [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_self_test_wants_each_place_to_hold_its_code(self):
+        truth, out = r.FIXTURES / "off-by-one" / "truth.json", io.StringIO()
+        with contextlib.redirect_stdout(out):
+            r.self_test()
+            self.assertNotIn("does not contain", out.getvalue())
+            truth.write_text(truth.read_text().replace('"start": 2, "end": 2', '"start": 1, "end": 1'))
+            self.assertEqual(r.self_test(), 1)
+        self.assertIn("app.py:1-1 does not contain '<'", out.getvalue())
 
     def test_three_ways(self):
         row, calls = self.round()
@@ -156,6 +167,7 @@ class EndToEnd(unittest.TestCase):
             self.assertNotIn(text, blind["prompt"])
             self.assertIn(text, review["prompt"] + tests["prompt"] + json.dumps(calls[3]["prompt"]))
         for call in calls:
+            self.assertNotIn("off-by-one", json.dumps(call))  # the fixture's name gives its answer away
             self.assertFalse([f for f in call["files"] if "truth" in f or "fixed" in f or "intent" in f])
             self.assertNotIn("Bash", call["args"][call["args"].index("--tools") + 1])
             self.assertIn("--strict-mcp-config", call["args"])

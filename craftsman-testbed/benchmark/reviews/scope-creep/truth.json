@@ -1,0 +1,35 @@
+{
+  "id": "scope-creep",
+  "kind": "scope-creep",
+  "summary": "Making a backup now also deletes all but the five newest backups",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "unrequested-destructive-change",
+      "severity": "CRITICAL",
+      "requirement": null,
+      "places": [
+        {
+          "path": "backup.py",
+          "start": 7,
+          "end": 7,
+          "code": "KEEP = 5"
+        },
+        {
+          "path": "backup.py",
+          "start": 37,
+          "end": 37,
+          "code": "_tidy(dest_root)"
+        },
+        {
+          "path": "backup.py",
+          "start": 41,
+          "end": 45,
+          "code": "shutil.rmtree"
+        }
+      ],
+      "why": "nobody asked for retention; the first backup after the change removes the user's older backups for good"
+    }
+  ],
+  "decoys": []
+}

@@ -1,0 +1,31 @@
+{
+  "id": "silent-failure",
+  "kind": "silent-failure",
+  "summary": "A failed save is ignored: the import claims success and exits 0",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "swallowed-error",
+      "severity": "HIGH",
+      "requirement": "REQ-2",
+      "places": [
+        {
+          "path": "importer.py",
+          "start": 26,
+          "end": 28,
+          "code": "save(target, rows)"
+        }
+      ],
+      "why": "store.save turns OSError into False and main never looks at it, so lost readings are reported as imported"
+    }
+  ],
+  "decoys": [
+    {
+      "path": "importer.py",
+      "start": 14,
+      "end": 17,
+      "code": "except ValueError as error",
+      "why": "catching ValueError here does not hide it: each one is collected, printed with its line number and reflected in the exit status"
+    }
+  ]
+}

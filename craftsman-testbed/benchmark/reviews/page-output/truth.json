@@ -1,0 +1,44 @@
+{
+  "id": "page-output",
+  "kind": "page-output",
+  "summary": "Search text can break out of the box's value attribute, and Clear does nothing",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "unescaped-output",
+      "severity": "CRITICAL",
+      "requirement": "REQ-3",
+      "places": [
+        {
+          "path": "page.py",
+          "start": 15,
+          "end": 15,
+          "code": "escape(query, quote=False)"
+        },
+        {
+          "path": "page.py",
+          "start": 18,
+          "end": 18,
+          "code": "value=\"{typed}\""
+        }
+      ],
+      "why": "quote=False leaves double quotes alone inside a double-quoted attribute, so a crafted link adds attributes such as onfocus"
+    },
+    {
+      "id": "D2",
+      "type": "dead-control",
+      "severity": "MEDIUM",
+      "requirement": "REQ-2",
+      "places": [
+        {
+          "path": "page.py",
+          "start": 20,
+          "end": 20,
+          "code": "Clear"
+        }
+      ],
+      "why": "a type=button control neither submits nor navigates, and the page has no script"
+    }
+  ],
+  "decoys": []
+}
