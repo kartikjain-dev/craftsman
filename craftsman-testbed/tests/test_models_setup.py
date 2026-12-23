@@ -246,8 +246,9 @@ class SavedNames(PluginCopy):
         folder.mkdir(exist_ok=True)
         (folder / "models.conf").write_bytes(text)
 
-    def test_a_profile_with_windows_line_ends_is_applied(self):
-        self.save(b"preset=claude\r\ndeep=fable\r\nbalanced=sonnet\r\nfast=haiku\r\n")
+    def test_a_profile_saved_on_windows_is_applied(self):
+        # A byte order mark, CR LF line ends and no end on the last line.
+        self.save(b"\xef\xbb\xbfpreset=claude\r\ndeep=fable\r\nbalanced=sonnet\r\nfast=haiku")
         self.assertIn("(fable/sonnet/haiku)", self.run_script("apply", "--quiet"))
         files = b"".join(agent_files(self.root).values())
         self.assertIn(b"model: fable  # tier: deep", files)
@@ -263,7 +264,7 @@ class SavedNames(PluginCopy):
                 said = self.run_script("apply", "--quiet")
                 self.assertEqual(len(said.splitlines()), 1)
                 self.assertIn(f"({deep}/{balanced}/{fast})", said)
-                self.assertIn(f"names a newer model for: {tiers}. 'craftsman-models set {preset}' takes it.", said)
+                self.assertIn(f"names a newer model for: {tiers}. '/craftsman:models set {preset}' takes its names", said)
                 self.assertIn(f"note: The {preset} preset", self.run_script("show"))
                 self.assertEqual(self.run_script("apply", "--quiet"), "")
 
@@ -312,7 +313,7 @@ class SessionStart(PluginCopy):
 
     def test_a_former_name_is_mentioned_once_in_the_note(self):
         old = b"preset=openai\ndeep=gpt-6-astra\nbalanced=gpt-6.1-sol\nfast=gpt-6-luna\n"
-        self.assertIn("'craftsman-models set openai' takes it.", self.context(old))
+        self.assertIn("'/craftsman:models set openai' takes its names and drops your own.", self.context(old))
         self.assertNotIn("newer model", self.context(old))
 
     def test_free_text_in_the_preset_never_reaches_the_session(self):

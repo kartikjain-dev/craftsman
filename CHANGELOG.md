@@ -15,10 +15,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   names; `craftsman-models show`, `apply` and the note after a plugin update now say when a preset has moved on.
 
 ### Fixed
-- Spec verification refuses a second result written in the summary of a passing `test:` entry, or a test result in what
-  a `runtime:` command answered. It was accepted and never counted.
+- Spec verification refuses a second result inside a passing `test:` entry (its command or its summary), and a
+  `test:` entry with its commit inside a `runtime:` entry. Both were accepted and never counted. A sealed receipt
+  holding a newly refused form needs a new review.
 - Spec verification no longer reads `pass-through` or `fail-fast` as a result.
-- A `models.conf` saved with Windows line ends is applied instead of refused.
+- A `models.conf` saved on Windows (byte order mark, CR LF, no final line end) is applied instead of refused.
 
 ## [0.18.1] - 2026-12-23
 

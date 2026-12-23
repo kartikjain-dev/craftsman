@@ -106,7 +106,7 @@ newer_note() {
         fi
     done
     if [ -n "$behind" ]; then
-        echo "The ${PRESET} preset now names a newer model for: ${behind}. 'craftsman-models set ${PRESET}' takes it."
+        echo "The ${PRESET} preset now names a newer model for: ${behind}. '/craftsman:models set ${PRESET}' takes its names and drops your own."
     fi
 }
 
@@ -127,8 +127,10 @@ read_config() {
     [ -e "$LOADED_FILE" ] || [ -L "$LOADED_FILE" ] || return 1
     [ -f "$LOADED_FILE" ] && [ -r "$LOADED_FILE" ] || die "not a readable file: ${LOADED_FILE}"
     local key value
-    while IFS='=' read -r key value; do
-        value="${value%$'\r'}"    # a file edited on Windows ends its lines with CR LF
+    # A file edited on Windows may start with a byte order mark, end its lines with CR LF and leave the last unended.
+    while IFS='=' read -r key value || [ -n "$key" ]; do
+        key="${key#$'\xef\xbb\xbf'}"
+        value="${value%$'\r'}"
         case "$key" in
             preset)   PRESET="$value" ;;
             deep)     DEEP="$value" ;;

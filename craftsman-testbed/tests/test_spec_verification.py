@@ -156,8 +156,10 @@ class HappyPath(Case):
     def test_a_second_result_can_not_hide_in_a_test_or_runtime_entry(self):
         passed, second = f"test:make check @{HEAD} -> exit 0", f"test:make test @{HEAD} -> exit 1"
         for entry in (f"{passed}: {second}", f"{passed}: also make test -> exit 1", f"{passed}: runtime:make -> failed",
-                      f"runtime:make smoke -> ok, {second}", "runtime:make smoke -> ok; runtime:make e2e -> failed",
-                      "runtime:make smoke -> ok, test: make test -> exit 1"):
+                      f"runtime:make smoke -> ok, {second}", f"runtime:make smoke, {second}", f"runtime:{second}",
+                      f"runtime:make smoke =>ok; {second}", f"test:make test @{HEAD} ->exit 1; true @{HEAD} -> exit 0",
+                      f"test:make test => exit 1; make lint @{HEAD} -> exit 0",
+                      "src/a.py:12: the test: proxy says make test -> FAIL-closed"):
             with self.subTest(entry):
                 with self.assertRaises(spec_verify.Refused):
                     spec_verify.evidence_ref(entry, "x")
@@ -167,7 +169,10 @@ class HappyPath(Case):
         for entry in (f"{passed}: 33 passed, 1 skipped", f"{passed}: adds the test:ci script",
                       "runtime:npm run test:unit -> passed", "runtime:make smoke -> exit 0",
                       "runtime:GET /health -> 200 -> ready",
-                      f"test:make test @{HEAD} -> exit 1: the log says @{HEAD} -> exit 0"):
+                      f"test:make test @{HEAD} -> exit 1: the log says @{HEAD} -> exit 0",
+                      "runtime:./ci.sh -> unit test: 33 cases -> exit 0", "runtime:make help -> test:ci script -> exit 0",
+                      "runtime:make smoke -> smoke test: all routes 200 -> passed",
+                      f"{passed}: covers auth::test::rejects_empty", f"test:npm run test:unit @{HEAD} -> exit 0"):
             with self.subTest(entry):
                 self.assertTrue(spec_verify.evidence_ref(entry, "x"))
 
