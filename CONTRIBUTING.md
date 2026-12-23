@@ -106,7 +106,7 @@ controls therefore run in parts on separate runners (`CRAFTSMAN_MUTANT_SHARD=I/N
 job skips them (`CRAFTSMAN_SKIP_NEGATIVE_CONTROLS=1`). Each part prints a `SKIP:` line: only all parts
 passing together is a pass. `run-checks.sh` honours the skip only under GitHub Actions and never runs a part.
 Controls for the one-process git reader run only on macOS and Linux, and so do the benchmark tests that start a
-fake CLI, which is every test of the benchmark runner. Without shared runs, a Windows catch is not compared with
+fake CLI: nearly every test of the benchmark runner. Without shared runs, a Windows catch is not compared with
 the whole guard under the same load; the Windows testbed job runs every check against the whole guard.
 
 A review of `dependency_guard.py` stops where `skills/integration-first/security.md` section 7(d)
