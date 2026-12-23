@@ -27,7 +27,8 @@ python3 craftsman-plugin/scripts/profiles.py resolve economy --host host.json --
 ## Run policy
 
 `run-policy.json` (`cw.run-policy.v1`, draft) says which model, effort, review and verification go with each
-profile version. It is separate from the profiles, which stay independent of the model.
+profile version. It is separate from the profiles, which stay independent of the model. Any change to a value in
+it needs a new map `version`: the line a run records names the map by it.
 
 | Profile | Model | Effort | Review | Verification |
 |---|---|---|---|---|
@@ -39,8 +40,8 @@ profile version. It is separate from the profiles, which stay independent of the
 `profiles.py run` takes the pinned profile (`--pin`), else the repository's default (`--repo-default`), else
 `balanced`, and prints the choice as JSON. A pin leaves a repository default of `deep` or `local-first` only with
 the owner's approval, which the caller states with `--leave-approved`. `--unclear` takes the map's stronger model.
-A pinned model (`--model`) beats the map, except on a local run, which it could move to a cloud; the name is not
-checked against any provider. The `record` field is one line to put in the run's log, so that what was asked for
+A pinned model (`--model`) beats the map, except on a local run, which it could move to a cloud; a cloud run refuses `local` and `ollama/`
+names, and no other name is checked against a provider. The `record` field is one line to put in the run's log, so that what was asked for
 can be read beside what ran:
 
 ```text

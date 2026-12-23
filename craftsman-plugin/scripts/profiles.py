@@ -250,8 +250,8 @@ def choose_run(pin=None, repo_default=None, model=None, unclear=False, leave_app
             raise ProfileError("a model cannot be pinned on a local run: that could move private work to a cloud")
         if not MODEL.fullmatch(model):
             raise ProfileError("model: not a model name")
-        if model.lower() == "local":
-            raise ProfileError("model: a cloud run cannot be pinned to local; pin the local-first profile")
+        if model.lower().split("[")[0] == "local" or model.lower().startswith("ollama/"):
+            raise ProfileError("model: a cloud run cannot be pinned to a local model; pin the local-first profile")
         run.update(model=model, model_when_unclear=None)
         why = " (pinned)"
     elif unclear and run["model_when_unclear"]:

@@ -242,7 +242,7 @@ class RunPolicy(unittest.TestCase):
         self.assertIn("requested model opus (task unclear), effort medium; cloud run", run["record"])
         self.assertEqual(profiles.choose_run(pin="economy", unclear=True)["model"], "sonnet")
         self.assertEqual(profiles.choose_run(model="opus[1m]")["model"], "opus[1m]")
-        for name in ("local", "Local"):
+        for name in ("local", "Local", "local[1m]", "ollama/qwen3:8b"):
             with self.assertRaisesRegex(profiles.ProfileError, "local-first"):
                 profiles.choose_run(pin="deep", model=name)
 
