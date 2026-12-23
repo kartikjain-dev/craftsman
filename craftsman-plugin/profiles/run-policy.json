@@ -30,7 +30,7 @@
       "model": "local",
       "model_when_unclear": null,
       "effort": null,
-      "review": "independent",
+      "review": "independent_local",
       "verification": "cited_lines",
       "runs_on": "local"
     }

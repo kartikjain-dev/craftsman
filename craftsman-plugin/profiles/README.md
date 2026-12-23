@@ -34,15 +34,17 @@ profile version. It is separate from the profiles, which stay independent of the
 | `economy` | Sonnet | medium | one independent | focused |
 | `balanced` | Sonnet; Opus when the task is unclear | medium | one independent | focused |
 | `deep` | Opus | high | blind, then reconciled | focused, with stage receipts |
-| `local-first` | a local model | none | one independent | cited lines |
+| `local-first` | a local model | none | one independent, also local; a cloud review needs the owner's yes | cited lines |
 
 `profiles.py run` takes the pinned profile (`--pin`), else the repository's default (`--repo-default`), else
-`balanced`, and prints the choice as JSON. A pinned model (`--model`) beats the map, except on a local run, which
-it could move to a cloud. The `record` field is one line to put in the run's log, so that what was asked for can be
-read beside what ran:
+`balanced`, and prints the choice as JSON. A pin leaves a repository default of `deep` or `local-first` only with
+the owner's approval, which the caller states with `--leave-approved`. `--unclear` takes the map's stronger model.
+A pinned model (`--model`) beats the map, except on a local run, which it could move to a cloud; the name is not
+checked against any provider. The `record` field is one line to put in the run's log, so that what was asked for
+can be read beside what ran:
 
 ```text
-profile balanced@0.2.0 (default); requested model sonnet, effort medium
+profile balanced@0.2.0 (default); run-policy 0.1.0; requested model sonnet, effort medium; cloud run
 ```
 
 Keep the `ref` for the whole run; a change of profile starts a new attempt. The map only adds to a review: what
@@ -74,7 +76,10 @@ changed profile always gets a new version. Reading `id` and `version` straight f
   errors, failed commands, security findings or a diff under review.
 - **Budgets are soft.** Going over one is reported, or asked about. It never stops work, cuts an
   instruction file or skips a check.
-- **Local stays local.** `local-first` denies web and MCP tools and cannot escalate by itself.
+- **Local stays local.** `local-first` denies web and MCP tools and cannot escalate by itself. In the run policy
+  it alone runs locally, is reviewed locally and is verified by cited lines.
+- **Deep asks.** A profile that moves up to `deep` needs approval, and the run policy cannot drop `deep`'s blind
+  review or stage receipts.
 - **No copied prompts.** A profile names existing skills. `smallest-change-first` and
   `integration-first` already cover reuse and minimal changes; `caveats-and-status` and
   `commit-craft` are always on.

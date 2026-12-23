@@ -11,8 +11,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ### Added
 - A run policy map (`profiles/run-policy.json`, draft) and `profiles.py run`: which model, effort, review and
-  verification one run asks for under its profile, and the line to record with it. Nothing starts a run from it.
-- Profile `balanced` is now 0.2.0: moving up to `deep` asks first.
+  verification one run asks for under its profile, and the line to record with it. A pin leaves a `deep` or
+  `local-first` repository default only with approval. Nothing starts a run from it.
+- Profile `balanced` is now 0.2.0: moving up to `deep` asks first. `validate` now refuses any profile, your own
+  included, that moves up to `deep` without asking.
 
 ### Changed
 - The hosted Windows checks run the negative controls in 12 parts on separate runners (`CRAFTSMAN_MUTANT_SHARD=I/N`).
