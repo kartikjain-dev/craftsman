@@ -159,6 +159,7 @@ class Record(unittest.TestCase):
                           "specialists": [], "overrides": [], "fallback": False})
         self.assertEqual(cm.evidence_label(r)[0], "parent-only")
         self.assertIn("--forward-subagent-text", self.argv)
+        self.assertNotIn("--no-session-persistence", self.argv)  # the effort is read from the saved session
 
     def test_a_specialist_is_matched_to_its_call(self):
         both = {OPUS: usage(1, 1, 1, 1), SONNET: usage(1, 1, 1, 1)}
@@ -211,8 +212,84 @@ class Record(unittest.TestCase):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
             self.record(stream(), label="../x")
 
+    def saved_session(self, config, parent, specialist=None):
+        """The files the CLI keeps for a session: one per agent, each reply stamped with its effort."""
+        sid = "11111111-2222-3333-4444-555555555555"
+        folder = config / "projects" / "work" / sid / "subagents"
+        folder.mkdir(parents=True, exist_ok=True)
+        replies = lambda efforts: "".join(json.dumps({"type": "assistant", "message": {}, **({"effort": e} if e else {})}) + "\n"
+                                          for e in efforts)
+        # A CLI notice and a reply in an unexpected shape, which must not change what is read.
+        odd = [{"type": "assistant", "effort": "low", "message": {"model": "<synthetic>"}},
+               {"type": "assistant", "effort": parent[0], "message": "text"}]
+        (folder.parent.with_suffix(".jsonl")).write_text(replies(parent) + "".join(json.dumps(o) + "\n" for o in odd))
+        if specialist:
+            (folder / "agent-1.meta.json").write_text(json.dumps({"toolUseId": "t1"}))
+            (folder / "agent-1.jsonl").write_text(replies(specialist))
+        return sid
+
+    def saved(self, parent, specialist=None, session=None, **k):
+        with tempfile.TemporaryDirectory() as config:
+            sid = self.saved_session(Path(config), parent, specialist)
+            events = stream(message(OPUS, agent_call("t1", "craftsman:coder")), message(OPUS, TEXT, parent="t1"))
+            events[0]["session_id"] = session or sid
+            evidence = self.evidence(events, env={"CLAUDE_CONFIG_DIR": config}, **k)
+            self.left = sorted(p.name for p in Path(config).rglob("*.jsonl"))
+        return evidence
+
+    def test_effort_is_read_from_the_saved_session_and_the_session_removed(self):
+        e = self.saved(["medium", "medium"], ["high"])
+        self.assertEqual(e["parent"]["effort_observed"], "medium")
+        self.assertEqual([s["effort_observed"] for s in e["specialists"]], ["high"])
+        self.assertEqual(self.left, [])
+
+    def test_replies_that_disagree_give_no_effort(self):
+        e = self.saved(["medium", "high"])
+        self.assertIsNone(e["parent"]["effort_observed"])
+
+    def test_a_reply_without_an_effort_gives_no_effort(self):
+        self.assertIsNone(self.saved(["medium", None])["parent"]["effort_observed"])
+
+    def test_only_the_run_own_session_is_removed(self):
+        with tempfile.TemporaryDirectory() as config:
+            others = []
+            for project in ("work", "other"):
+                other = Path(config) / "projects" / project / "99999999-2222-3333-4444-555555555555"
+                (other / "subagents").mkdir(parents=True)
+                for path in (other.with_suffix(".jsonl"), other / "subagents" / "agent-9.jsonl"):
+                    path.write_text("{}\n")
+                    others.append(path)
+            events = stream(message(OPUS, TEXT))
+            events[0]["session_id"] = self.saved_session(Path(config), ["medium"], ["high"])
+            self.record(events, env={"CLAUDE_CONFIG_DIR": config})
+            self.assertEqual(sorted(Path(config).rglob("*.jsonl")), sorted(others))
+
+    def test_a_run_that_fails_after_the_agent_still_removes_its_session(self):
+        with tempfile.TemporaryDirectory() as config, mock.patch.object(rb, "diff_stats", side_effect=RuntimeError("boom")):
+            events = stream(message(OPUS, TEXT))
+            events[0]["session_id"] = self.saved_session(Path(config), ["medium"])
+            record = self.record(events, env={"CLAUDE_CONFIG_DIR": config})
+            self.assertEqual(record["exit_status"], "harness_error")
+            self.assertEqual(list(Path(config).rglob("*")), [Path(config) / "projects"])
+
+    def test_a_session_id_that_is_not_one_touches_no_file(self):
+        e = self.saved(["medium"], session="*")
+        self.assertIsNone(e["parent"]["effort_observed"])
+        self.assertEqual(self.left, ["11111111-2222-3333-4444-555555555555.jsonl"])
+
+    def test_runner_records_with_a_saved_effort_are_counted(self):
+        recs = []
+        with tempfile.TemporaryDirectory() as config:
+            for arm, model in (("a", "claude-opus-5-5"), ("b", OPUS)):
+                for i in range(2):
+                    events = stream(message(model, TEXT), models={model: usage(10, 20, 30, 40)})
+                    events[0]["session_id"] = self.saved_session(Path(config), ["medium"])
+                    r = self.record(events, model=model, env={"CLAUDE_CONFIG_DIR": config})
+                    recs.append(dict(r, arm=arm, run_id=f"{arm}{i}", details=dict(r["details"], harness_sha="c" * 40)))
+        self.assertEqual(cm.compare(recs, "a", "b", "model", 2)[0]["reasons"], [])
+
     def test_the_scorer_reads_runner_records(self):
-        """Everything matches; only the effort the CLI doesn't report keeps them from counting."""
+        """Everything matches; these runs saved no session, so only the missing effort keeps them from counting."""
         recs = []
         for arm, model in (("a", "claude-opus-5-5"), ("b", OPUS)):
             for i in range(2):

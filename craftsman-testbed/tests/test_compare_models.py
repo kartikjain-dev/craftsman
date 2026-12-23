@@ -319,6 +319,16 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(row["control"]["fresh"], 5000)
         self.assertEqual(row["control"]["cached"], 25000)
 
+    def test_a_retried_run_keeps_the_failed_attempt(self):
+        recs = arms()
+        recs[-1]["tests_pass"] = False
+        recs.append(receipt(arm="candidate", model=NEW, n=5, tokens=800))  # the rerun
+        self.assertNotCounted(recs, "failed gate")
+        row = self.compare(recs)[0]["candidate"]
+        self.assertEqual((row["runs"], row["accepted"]), (6, 5))
+        # The failed attempt's tokens, seconds and cost are still paid for.
+        self.assertEqual((row["tokens_per_accepted"], row["seconds"], row["cost"]), (6 * 5900 / 5, 360.0, 3.0))
+
     def test_no_accepted_control_run(self):
         recs = arms(control={"tests_pass": False})
         self.assertNotCounted(recs, "no accepted")
