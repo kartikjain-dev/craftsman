@@ -1,0 +1,38 @@
+{
+  "schema": "cw.run-policy.v1",
+  "version": "0.1.0",
+  "runs": {
+    "economy@0.1.0": {
+      "model": "sonnet",
+      "model_when_unclear": null,
+      "effort": "medium",
+      "review": "independent",
+      "verification": "focused",
+      "runs_on": "cloud"
+    },
+    "balanced@0.2.0": {
+      "model": "sonnet",
+      "model_when_unclear": "opus",
+      "effort": "medium",
+      "review": "independent",
+      "verification": "focused",
+      "runs_on": "cloud"
+    },
+    "deep@0.1.0": {
+      "model": "opus",
+      "model_when_unclear": null,
+      "effort": "high",
+      "review": "blind_reconciled",
+      "verification": "focused_and_receipts",
+      "runs_on": "cloud"
+    },
+    "local-first@0.1.0": {
+      "model": "local",
+      "model_when_unclear": null,
+      "effort": null,
+      "review": "independent_local",
+      "verification": "cited_lines",
+      "runs_on": "local"
+    }
+  }
+}

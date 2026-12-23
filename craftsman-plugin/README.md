@@ -67,7 +67,7 @@ craftsman-plugin/
 │   ├── state-machines.md         /craftsman:state-machines — map and audit implicit state machines
 │   ├── launch.md               /craftsman:launch — open-source readiness and adoption
 │   └── models.md                 /craftsman:models — model profiles, providers, Codex export
-├── profiles/                     Four optimization profiles as data (draft, nothing activates them)
+├── profiles/                     Four optimization profiles and their run policy, as data (draft, nothing activates them)
 ├── scripts/
 │   ├── craftsman-models          Applies a model profile to the agents
 │   ├── craftsman-export          Exports agents + skills to Codex CLI

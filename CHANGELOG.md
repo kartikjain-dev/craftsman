@@ -9,6 +9,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Added
+- A run policy map (`profiles/run-policy.json`, draft) and `profiles.py run`: which model, effort, review and
+  verification one run asks for under its profile, and the line to record with it. A pin leaves a `deep` or
+  `local-first` repository default only with approval. Nothing starts a run from it.
+- Profile `balanced` is now 0.2.0: moving up to `deep` asks first. `validate` now refuses any profile, your own
+  included, that moves up to `deep` without asking.
+
 ### Changed
 - The `openai` preset and the Codex export now name `gpt-6.3-astra` and `gpt-6.2-sol`, and the `gemini` preset's deep
   tier is `gemini-4-carbon`: the older names are no longer on the providers' model pages. A saved profile keeps its

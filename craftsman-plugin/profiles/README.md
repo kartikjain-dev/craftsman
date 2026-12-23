@@ -7,13 +7,14 @@ the numbers are starting points, not measured results.
 | Profile | Use it for | MCP tools kept | Escalates to |
 |---|---|---|---|
 | `economy` | Small, clearly scoped changes with a deterministic check | Only those the task names | `balanced` |
-| `balanced` | Features, ordinary bugs, reviews | Only those the task names | `deep` |
+| `balanced` | Features, ordinary bugs, reviews | Only those the task names | `deep`, after asking |
 | `deep` | Architecture, security-sensitive or repeatedly failing work | All the host allows | Asks the owner |
 | `local-first` | Work that must stay on local models and data | None | Asks the owner |
 
 ```bash
 python3 craftsman-plugin/scripts/profiles.py list
 python3 craftsman-plugin/scripts/profiles.py validate
+python3 craftsman-plugin/scripts/profiles.py run --repo-default economy
 python3 craftsman-plugin/scripts/profiles.py resolve economy --host host.json --task-mcp mcp__tracker__get
 ```
 
@@ -22,6 +23,34 @@ python3 craftsman-plugin/scripts/profiles.py resolve economy --host host.json --
 ```json
 {"tools": ["Read", "Edit", "Bash"], "mcp_tools": ["mcp__tracker__get"], "deny": ["Bash(git push *)"], "approval_gates": ["merge", "deploy"]}
 ```
+
+## Run policy
+
+`run-policy.json` (`cw.run-policy.v1`, draft) says which model, effort, review and verification go with each
+profile version. It is separate from the profiles, which stay independent of the model. Any change to a value in
+it needs a new map `version`: the line a run records names the map by it.
+
+| Profile | Model | Effort | Review | Verification |
+|---|---|---|---|---|
+| `economy` | Sonnet | medium | one independent | focused |
+| `balanced` | Sonnet; Opus when the task is unclear | medium | one independent | focused |
+| `deep` | Opus | high | blind, then reconciled | focused, with stage receipts |
+| `local-first` | a local model | none | one independent, also local; a cloud review needs the owner's yes | cited lines |
+
+`profiles.py run` takes the pinned profile (`--pin`), else the repository's default (`--repo-default`), else
+`balanced`, and prints the choice as JSON. A pin leaves a repository default of `deep` or `local-first` only with
+the owner's approval, which the caller states with `--leave-approved`. `--unclear` takes the map's stronger model. A
+pinned model (`--model`) beats the map, except on a local run, which it could move to a cloud; a cloud run refuses
+`local` and `ollama/` names, and no other name is checked against a provider. The `record` field is one line to put
+in the run's log, so that what was asked for can be read beside what ran:
+
+```text
+profile balanced@0.2.0 (default); run-policy 0.1.0; requested model sonnet, effort medium; cloud run
+```
+
+Keep the `ref` for the whole run; a change of profile starts a new attempt. The map only adds to a review: what
+the change's risk asks for still applies. It has no key for an approval gate, a permission or a spending limit,
+so a profile cannot loosen one. Nothing here starts a run or switches a model.
 
 ### Reading ids and versions from another program
 
@@ -48,7 +77,10 @@ changed profile always gets a new version. Reading `id` and `version` straight f
   errors, failed commands, security findings or a diff under review.
 - **Budgets are soft.** Going over one is reported, or asked about. It never stops work, cuts an
   instruction file or skips a check.
-- **Local stays local.** `local-first` denies web and MCP tools and cannot escalate by itself.
+- **Local stays local.** `local-first` denies web and MCP tools and cannot escalate by itself. In the run policy
+  it alone runs locally, is reviewed locally and is verified by cited lines.
+- **Deep asks.** A profile that moves up to `deep` needs approval, and the run policy cannot drop `deep`'s blind
+  review or stage receipts.
 - **No copied prompts.** A profile names existing skills. `smallest-change-first` and
   `integration-first` already cover reuse and minimal changes; `caveats-and-status` and
   `commit-craft` are always on.

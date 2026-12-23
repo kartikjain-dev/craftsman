@@ -2,15 +2,20 @@
 """Validate and resolve Craftsman optimization profiles (cw.profile.v1). Standard library only.
 
     profiles.py list [--json]                # --json is the stable form for other programs
-    profiles.py validate [FILE ...]          # default: the shipped profiles
+    profiles.py validate [FILE ...]          # default: the shipped profiles and their run policy map
     profiles.py resolve ID --host HOST.json [--task-mcp NAME ...]
+    profiles.py run [--pin ID] [--repo-default ID] [--model NAME] [--unclear] [--leave-approved]
 
 A profile says how much context, tooling and output a task should use. It is data: nothing here
 changes a setting, starts a session or activates anything. `resolve` prints what a host would be
 left with after applying a profile. The result is always a subset of what the host already allows,
 and the host's denials and approval gates pass through unchanged.
 
-Exit codes: 0 ok, 1 invalid profile or host, 2 usage error.
+The run policy map (cw.run-policy.v1) says which model, effort, review and verification go with each
+profile version. `run` prints that choice for one run and the line to record with it. It cannot name
+a gate, a permission or a spending limit, and it starts nothing.
+
+Exit codes: 0 ok, 1 invalid profile, map, host or model name, or a refused choice; 2 usage error.
 """
 import argparse
 import json
@@ -32,6 +37,11 @@ DISCOVERY = ("repository_map", "targeted_search", "file_range")  # cheapest firs
 MIN_COMPACTION = 10_000
 TOOL = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*\*?")
 HOST_KEYS = {"tools", "mcp_tools", "deny", "approval_gates"}
+POLICY_FILE = "run-policy.json"
+POLICY_SCHEMA = "cw.run-policy.v1"
+DEFAULT_ID = "balanced"
+KEPT_DEFAULTS = ("deep", "local-first")  # a pin leaves one of these only with approval
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,80}(?:\[[A-Za-z0-9]{1,8}\])?")
 
 
 class ProfileError(ValueError):
@@ -98,6 +108,18 @@ SHAPE = {
 }
 
 
+# The same closed shape as a profile: there is no key for a gate, a permission or a spending limit.
+RUN_SHAPE = {
+    "model": one_of("sonnet", "opus", "local"),
+    "model_when_unclear": one_of(None, "opus"),
+    "effort": one_of(None, "medium", "high"),
+    # each is at least one independent review
+    "review": one_of("independent", "blind_reconciled", "independent_local"),
+    "verification": one_of("focused", "focused_and_receipts", "cited_lines"),
+    "runs_on": one_of("cloud", "local"),
+}
+
+
 def check_shape(data, shape, prefix=""):
     if not isinstance(data, dict):
         return [f"{prefix.rstrip('.') or 'profile'}: must be an object"]
@@ -124,6 +146,8 @@ def validate(profile):
     target = profile["escalation"]["to"]
     if target == profile["id"]:
         errors.append("escalation.to: a profile cannot escalate to itself")
+    if target == "deep" and not profile["escalation"]["requires_approval"]:
+        errors.append("escalation: moving up to deep needs approval")
     if target is None and not profile["escalation"]["requires_approval"]:
         errors.append("escalation: with no target profile, requires_approval must be true")
     if profile["id"] == "local-first":
@@ -160,6 +184,89 @@ def load(profile_id):
     if errors:
         raise ProfileError("; ".join(errors))
     return profile
+
+
+def ref(profile):
+    return f"{profile['id']}@{profile['version']}"
+
+
+def validate_policy(policy):
+    """The map must cover each shipped profile at its current version, and nothing else."""
+    refs = {i: ref(load(i)) for i in IDS}
+    errors = check_shape(
+        policy,
+        {
+            "schema": one_of(POLICY_SCHEMA),
+            "version": SHAPE["version"],
+            "runs": lambda v: isinstance(v, dict),
+        },
+    )
+    if errors:
+        return errors
+    missing = sorted(set(refs.values()) - set(policy["runs"]))
+    errors = [f"runs: missing {', '.join(missing)}"] if missing else []
+    errors += [f"runs: {k} is not a shipped profile version" for k in sorted(set(policy["runs"]) - set(refs.values()))]
+    if errors:
+        return errors
+    for profile_id, key in refs.items():
+        run = policy["runs"][key]
+        wrong = check_shape(run, RUN_SHAPE, f"runs.{key}.")
+        errors += wrong
+        if wrong:
+            continue
+        local = profile_id == "local-first"
+        if (run["runs_on"] == "local") != local or (run["model"] == "local") != local:
+            errors.append(f"runs.{key}: local-first, and only it, has runs_on local and model local")
+        if (run["effort"] is None) != local or (local and run["model_when_unclear"] is not None):
+            errors.append(f"runs.{key}: a cloud run names an effort; a local one has none and no cloud fallback")
+        if (run["review"] == "independent_local") != local or (run["verification"] == "cited_lines") != local:
+            errors.append(f"runs.{key}: local-first, and only it, is reviewed locally and verified by cited lines")
+        if profile_id == "deep" and (run["review"], run["verification"]) != ("blind_reconciled", "focused_and_receipts"):
+            errors.append(f"runs.{key}: deep keeps the blind review and the stage receipts")
+    return errors
+
+
+def load_policy():
+    policy = read_json(PROFILE_DIR / POLICY_FILE)
+    errors = validate_policy(policy)
+    if errors:
+        raise ProfileError("; ".join(errors))
+    return policy
+
+
+def choose_run(pin=None, repo_default=None, model=None, unclear=False, leave_approved=False):
+    """What one run asks for: a pinned profile, else the repository's default, else balanced."""
+    leaving = repo_default if pin and pin != repo_default and repo_default in KEPT_DEFAULTS else None
+    if leaving and not leave_approved:
+        raise ProfileError(f"the repository default is {leaving}: a pin leaves it only with the owner's approval "
+                           "(--leave-approved)")
+    chosen_by = "pin" if pin else "repository" if repo_default else "default"
+    profile = load(pin or repo_default or DEFAULT_ID)
+    policy = load_policy()
+    run = dict(policy["runs"][ref(profile)])
+    why = ""
+    if model is not None:
+        if run["runs_on"] == "local":
+            raise ProfileError("a model cannot be pinned on a local run: that could move private work to a cloud")
+        if not MODEL.fullmatch(model):
+            raise ProfileError("model: not a model name")
+        if model.lower().split("[")[0] == "local" or model.lower().startswith("ollama/"):
+            raise ProfileError("model: a cloud run cannot be pinned to a local model; pin the local-first profile")
+        run.update(model=model, model_when_unclear=None)
+        why = " (pinned)"
+    elif unclear and run["model_when_unclear"]:
+        run.update(model=run["model_when_unclear"], model_when_unclear=None)
+        why = " (task unclear)"
+    effort = f", effort {run['effort']}" if run["effort"] else ""
+    left = f"; left the repository default {leaving} with approval" if leaving else ""
+    return {
+        "profile": ref(profile),
+        "chosen_by": chosen_by,
+        "run_policy": policy["version"],
+        **run,
+        "record": f"profile {ref(profile)} ({chosen_by}); run-policy {policy['version']}; "
+                  f"requested model {run['model']}{why}{effort}; {run['runs_on']} run{left}",
+    }
 
 
 def denied(tool, patterns):
@@ -200,8 +307,19 @@ def main():
     res.add_argument("id", choices=IDS)
     res.add_argument("--host", required=True, help="JSON file: tools, mcp_tools, deny, approval_gates")
     res.add_argument("--task-mcp", nargs="*", default=[], help="MCP tools the task names")
+    run = sub.add_parser("run", help="show what one run asks for, and the line to record")
+    run.add_argument("--pin", choices=IDS, help="the profile the owner or the ticket pins")
+    run.add_argument("--repo-default", choices=IDS, help="the repository's default profile")
+    run.add_argument("--model", help="a pinned model, which beats the map")
+    run.add_argument("--unclear", action="store_true", help="the task is unclear: use the map's stronger model")
+    run.add_argument("--leave-approved", action="store_true",
+                     help="the owner approved leaving a deep or local-first repository default")
     args = parser.parse_args()
     try:
+        if args.command == "run":
+            chosen = choose_run(args.pin, args.repo_default, args.model, args.unclear, args.leave_approved)
+            print(json.dumps(chosen, indent=2))
+            return 0
         if args.command == "resolve":
             print(json.dumps(resolve(load(args.id), read_json(args.host), args.task_mcp), indent=2))
             return 0
@@ -218,7 +336,9 @@ def main():
         for path in args.files or [PROFILE_DIR / f"{i}.json" for i in IDS]:
             try:
                 if args.files:
-                    errors = validate(read_json(path))
+                    data = read_json(path)
+                    is_map = isinstance(data, dict) and data.get("schema") == POLICY_SCHEMA
+                    errors = validate_policy(data) if is_map else validate(data)
                 else:  # a shipped file must also hold the profile its name says
                     load(Path(path).stem)
                     errors = []
@@ -228,6 +348,13 @@ def main():
             print(f"{'FAIL' if errors else 'PASS'}: {Path(path).name}")
             for error in errors:
                 print(f"  {error}")
+        if not args.files:
+            try:
+                load_policy()
+                print(f"PASS: {POLICY_FILE}")
+            except ProfileError as exc:
+                failed = True
+                print(f"FAIL: {POLICY_FILE}\n  {exc}")
         return 1 if failed else 0
     except ProfileError as exc:
         print(f"error: {exc}", file=sys.stderr)

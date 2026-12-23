@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 PLUGIN = REPO / "craftsman-plugin"
@@ -34,7 +35,7 @@ HOST = {
 
 class ShippedProfiles(unittest.TestCase):
     def test_all_four_are_valid_and_nothing_else_ships(self):
-        self.assertEqual({p.stem for p in profiles.PROFILE_DIR.glob("*.json")}, set(profiles.IDS))
+        self.assertEqual({p.stem for p in profiles.PROFILE_DIR.glob("*.json")}, {*profiles.IDS, "run-policy"})
         for profile_id in profiles.IDS:
             self.assertEqual(profiles.load(profile_id)["id"], profile_id)
 
@@ -55,6 +56,8 @@ class ShippedProfiles(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("profiles.py", text, path.name)
             self.assertNotIn("cw.profile", text, path.name)
+            self.assertNotIn("run-policy", text, path.name)
+            self.assertNotIn("cw.run-policy", text, path.name)
 
 
 class Rejections(unittest.TestCase):
@@ -167,12 +170,135 @@ class Narrowing(unittest.TestCase):
             profiles.resolve(profile, HOST)
 
 
+class RunPolicy(unittest.TestCase):
+    def rejected(self, change, expected):
+        policy = copy.deepcopy(profiles.load_policy())
+        change(policy)
+        self.assertIn(expected, "\n".join(profiles.validate_policy(policy)))
+
+    def test_no_key_for_a_gate_a_permission_or_spending(self):
+        for key in ("approval_gates", "merge", "deploy", "permission_mode", "allow_tools", "spend_limit", "skip_checks"):
+            self.rejected(lambda p: p.update({key: True}), f"{key}: unknown key")
+            self.rejected(lambda p: p["runs"]["deep@0.1.0"].update({key: True}), f"runs.deep@0.1.0.{key}: unknown key")
+
+    def test_review_is_never_dropped_and_every_key_is_needed(self):
+        for value in (None, "none", "self", ["independent"]):
+            self.rejected(lambda p: p["runs"]["economy@0.1.0"].update(review=value), "review: invalid")
+        for key in profiles.RUN_SHAPE:
+            self.rejected(lambda p: p["runs"]["economy@0.1.0"].pop(key), f"{key}: missing")
+
+    def test_it_covers_each_profile_at_its_current_version(self):
+        self.rejected(lambda p: p["runs"].pop("deep@0.1.0"), "runs: missing deep@0.1.0")
+        self.rejected(lambda p: p["runs"].update({"balanced@0.1.0": p["runs"].pop("balanced@0.2.0")}),
+                      "runs: balanced@0.1.0 is not a shipped profile version")
+        self.rejected(lambda p: p["runs"].update({"turbo@1.0.0": {}}), "runs: turbo@1.0.0 is not")
+
+    def test_local_first_has_no_way_to_a_cloud_model(self):
+        for change in ({"runs_on": "cloud"}, {"model": "sonnet"}, {"model_when_unclear": "opus"}, {"effort": "high"}):
+            self.rejected(lambda p: p["runs"]["local-first@0.1.0"].update(change), "runs.local-first@0.1.0: ")
+        self.rejected(lambda p: p["runs"]["balanced@0.2.0"].update(model="local"), "runs.balanced@0.2.0: ")
+        with self.assertRaisesRegex(profiles.ProfileError, "private work"):
+            profiles.choose_run(pin="local-first", model="opus")
+
+    def test_a_pin_beats_the_repository_which_beats_balanced(self):
+        pick = lambda **kw: (lambda run: (run["profile"], run["chosen_by"]))(profiles.choose_run(**kw))
+        self.assertEqual(pick(), ("balanced@0.2.0", "default"))
+        self.assertEqual(pick(repo_default="economy"), ("economy@0.1.0", "repository"))
+        self.assertEqual(pick(pin="deep", repo_default="economy"), ("deep@0.1.0", "pin"))
+
+    def test_leaving_deep_or_local_first_needs_approval(self):
+        for kept in ("deep", "local-first"):
+            for pin in set(profiles.IDS) - {kept}:
+                with self.assertRaisesRegex(profiles.ProfileError, "approval"):
+                    profiles.choose_run(pin=pin, repo_default=kept)
+            self.assertEqual(profiles.choose_run(pin=kept, repo_default=kept)["chosen_by"], "pin")
+        run = profiles.choose_run(pin="economy", repo_default="local-first", leave_approved=True)
+        self.assertIn("left the repository default local-first with approval", run["record"])
+
+    def test_the_strong_checks_stay(self):
+        for key, change in (
+            ("deep@0.1.0", {"review": "independent"}),
+            ("deep@0.1.0", {"verification": "focused"}),
+            ("local-first@0.1.0", {"review": "independent"}),
+            ("local-first@0.1.0", {"verification": "focused"}),
+            ("economy@0.1.0", {"verification": "cited_lines"}),
+            ("economy@0.1.0", {"review": "independent_local"}),
+        ):
+            self.rejected(lambda p: p["runs"][key].update(change), f"runs.{key}: ")
+
+    def test_the_shipped_table(self):
+        keys = ("model", "model_when_unclear", "effort", "review", "verification", "runs_on")
+        shipped = {ref: tuple(run[k] for k in keys) for ref, run in profiles.load_policy()["runs"].items()}
+        self.assertEqual(shipped, {
+            "economy@0.1.0": ("sonnet", None, "medium", "independent", "focused", "cloud"),
+            "balanced@0.2.0": ("sonnet", "opus", "medium", "independent", "focused", "cloud"),
+            "deep@0.1.0": ("opus", None, "high", "blind_reconciled", "focused_and_receipts", "cloud"),
+            "local-first@0.1.0": ("local", None, None, "independent_local", "cited_lines", "local"),
+        })
+
+    def test_an_unclear_task_and_a_cloud_run_pinned_to_local(self):
+        run = profiles.choose_run(unclear=True)
+        self.assertEqual((run["model"], run["model_when_unclear"]), ("opus", None))
+        self.assertIn("requested model opus (task unclear), effort medium; cloud run", run["record"])
+        self.assertEqual(profiles.choose_run(pin="economy", unclear=True)["model"], "sonnet")
+        self.assertEqual(profiles.choose_run(model="opus[1m]")["model"], "opus[1m]")
+        for name in ("local", "Local", "local[1m]", "ollama/qwen3:8b"):
+            with self.assertRaisesRegex(profiles.ProfileError, "local-first"):
+                profiles.choose_run(pin="deep", model=name)
+
+    def test_the_line_to_record_says_what_was_asked_for(self):
+        self.assertEqual(
+            profiles.choose_run()["record"],
+            "profile balanced@0.2.0 (default); run-policy 0.1.0; requested model sonnet, effort medium; cloud run",
+        )
+        pinned = profiles.choose_run(pin="deep", model="claude-opus-5-6")
+        self.assertEqual((pinned["model"], pinned["model_when_unclear"]), ("claude-opus-5-6", None))
+        self.assertEqual(
+            pinned["record"],
+            "profile deep@0.1.0 (pin); run-policy 0.1.0; requested model claude-opus-5-6 (pinned), effort high; cloud run",
+        )
+        local = profiles.choose_run(pin="local-first")["record"]
+        self.assertEqual(local, "profile local-first@0.1.0 (pin); run-policy 0.1.0; requested model local; local run")
+        for name in ("", "a b", "opus\nprofile deep@0.1.0", "-x", "o" * 90):
+            with self.assertRaises(profiles.ProfileError):
+                profiles.choose_run(model=name)
+
+    def test_moving_up_to_deep_needs_approval(self):
+        profile = copy.deepcopy(profiles.load("balanced"))
+        profile["escalation"]["requires_approval"] = False
+        self.assertIn("moving up to deep needs approval", "\n".join(profiles.validate(profile)))
+
+
 class Cli(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, "-B", str(SCRIPT), *args], capture_output=True, text=True)
 
+    def test_validate_fails_on_a_bad_shipped_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for source in profiles.PROFILE_DIR.glob("*.json"):
+                (Path(tmp) / source.name).write_bytes(source.read_bytes())
+            path = Path(tmp) / profiles.POLICY_FILE
+            policy = json.loads(path.read_text(encoding="utf-8"))
+            policy["runs"]["deep@0.1.0"]["review"] = "independent"
+            path.write_text(json.dumps(policy), encoding="utf-8")
+            out = io.StringIO()
+            with mock.patch.object(profiles, "PROFILE_DIR", Path(tmp)), \
+                    mock.patch.object(sys, "argv", ["profiles.py", "validate"]), contextlib.redirect_stdout(out):
+                code = profiles.main()
+        self.assertEqual((code, "FAIL: run-policy.json" in out.getvalue()), (1, True))
+
     def test_validate_and_resolve(self):
-        self.assertEqual(self.run_cli("validate").returncode, 0)
+        validated = self.run_cli("validate")
+        self.assertEqual((validated.returncode, "PASS: run-policy.json" in validated.stdout), (0, True))
+        ran = self.run_cli("run", "--repo-default", "economy")
+        self.assertEqual((ran.returncode, json.loads(ran.stdout)["profile"]), (0, "economy@0.1.0"))
+        self.assertEqual(self.run_cli("run", "--pin", "local-first", "--model", "opus").returncode, 1)
+        self.assertEqual(self.run_cli("run", "--pin", "turbo").returncode, 2)
+        leave = ("run", "--repo-default", "local-first", "--pin", "economy")
+        self.assertEqual(self.run_cli(*leave).returncode, 1)
+        self.assertEqual(self.run_cli(*leave, "--leave-approved").returncode, 0)
+        every_file = sorted(str(p) for p in profiles.PROFILE_DIR.glob("*.json"))
+        self.assertEqual(self.run_cli("validate", *every_file).returncode, 0)
         with tempfile.TemporaryDirectory() as tmp:
             host, bad, dup = (Path(tmp) / n for n in ("host.json", "bad.json", "dup.json"))
             host.write_text(json.dumps(HOST), encoding="utf-8")

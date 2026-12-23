@@ -1,7 +1,7 @@
 {
   "schema": "cw.profile.v1",
   "id": "balanced",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Default engineering work: features, ordinary bugs and reviews.",
   "skills": {
     "always": [
@@ -64,7 +64,7 @@
   },
   "escalation": {
     "to": "deep",
-    "requires_approval": false,
+    "requires_approval": true,
     "when": [
       "acceptance_check_failed_twice",
       "security_sensitive_change",
