@@ -20,8 +20,8 @@ usage() {
 Usage: craftsman-export codex [options]
 
 Options:
-  --deep MODEL         Model for deep-tier agents      (default: gpt-6-astra)
-  --balanced MODEL     Model for balanced-tier agents  (default: gpt-6.1-sol)
+  --deep MODEL         Model for deep-tier agents      (default: gpt-6.3-astra)
+  --balanced MODEL     Model for balanced-tier agents  (default: gpt-6.2-sol)
   --fast MODEL         Model for fast-tier agents      (default: gpt-6-luna)
   --codex-home DIR     Codex config dir                (default: $CODEX_HOME or ~/.codex)
   --skills-dir DIR     Skills dir                      (default: ~/.agents/skills)
@@ -99,7 +99,7 @@ render_agent() {
     printf "developer_instructions = '''\n%s\n'''\n" "$instructions"
 }
 
-DEEP=gpt-6-astra BALANCED=gpt-6.1-sol FAST=gpt-6-luna
+DEEP=gpt-6.3-astra BALANCED=gpt-6.2-sol FAST=gpt-6-luna
 CODEX_DIR="${CODEX_HOME:-${HOME}/.codex}"
 SKILLS_DIR="${HOME}/.agents/skills"
 DRY_RUN=no FORCE=no UNINSTALL=no INSTALL_OPTIONS=no

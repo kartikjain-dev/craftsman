@@ -50,26 +50,35 @@ ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,63}\Z")
 SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 HASH_RE = re.compile(r"^[0-9a-f]{64}\Z")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
-# A result has its own entry: one written in the summary of a path is never counted, so these forms of it are refused.
-# Other prose about a run ("make test failed") is accepted and counts for nothing.
+# A result has its own entry: one written in the summary of another entry is never counted, so these forms of it are
+# refused. Other prose about a run ("make test failed") is accepted and counts for nothing.
 _ARROW = r"(?:->|=>|\u2192|\u21d2)"
 # An arrow to an exit code.
 _EXIT_IN_SUMMARY = _ARROW + r"\s*(?i:exit)(?:\s+(?i:code|status))?\s*[=:]?\s*[0-9]"
 # "test:x" or "runtime:x", unless script, task, target or job follows it.
-_REF_IN_SUMMARY = r"\b(?:runtime|test):(?![\w.:-]*\w[`'\"]? (?:script|task|target|job)s?\b)\S"
-# "test:" or "runtime:", however spaced or capitalised, before a commit or an arrow to failed or passed.
-_RESULT_IN_SUMMARY = r"(?i:\b(?:runtime|test)\s*:).*(?:@[0-9a-f]{40}|" + _ARROW + r"\s*(?i:failure|fail(?:s|ed|ing)?|pass(?:es|ed|ing)?)\b)"
+_REF_IN_SUMMARY = r"\b(?:runtime|test):(?!:)(?![\w.:-]*\w[`'\"]? (?:script|task|target|job)s?\b)\S"
+# "test:" or "runtime:", however spaced or capitalised.
+_REF_WORD = r"(?i:\b(?:runtime|test)\s*:)(?!:)"
+# That before a commit or an arrow to failed or passed. "pass-through" and "fail-fast" are other words.
+_RESULT_IN_SUMMARY = (_REF_WORD + r".*(?:@[0-9a-f]{40}|" + _ARROW
+                      + r"\s*(?i:failure|fail(?:s|ed|ing)?|pass(?:es|ed|ing)?)(?!\w|-(?i:through|fast|safe|over)(?!\w)))")
+_NO_RESULT = r"(?!.*" + _EXIT_IN_SUMMARY + r")(?!.*" + _REF_IN_SUMMARY + r")(?!.*" + _RESULT_IN_SUMMARY + r")"
+_ANY_RESULT = re.compile("|".join((_EXIT_IN_SUMMARY, _REF_IN_SUMMARY, _RESULT_IN_SUMMARY)))
+# A command may name a script such as "test:unit", so only results are refused in it.
+_RESULT_IN_COMMAND = re.compile("|".join((_EXIT_IN_SUMMARY, _RESULT_IN_SUMMARY)))
+# A test result with its commit, which a runtime: entry may not carry. A result writes its commit apart, after a space,
+# so whatever follows that counts. A pinned "name@commit" is accepted unless an arrow follows it.
+_TEST_AT_COMMIT = re.compile(r"(?i:\btest\s*:)(?!:).*(?:\s@[0-9a-f]{40}|@[0-9a-f]{40}[0-9a-f]{0,24}\s*" + _ARROW + r")")
 # A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
 # a runtime:/test: reference read as a path.
 FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"
                          r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?"
-                         r"(?:: (?!.*" + _EXIT_IN_SUMMARY + r")(?!.*" + _REF_IN_SUMMARY + r")(?!.*" + _RESULT_IN_SUMMARY
-                         + r")\S.*)?\Z")
+                         r"(?:: " + _NO_RESULT + r"\S.*)?\Z")
 PATH_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:.*/)?\.\.?(?:/|\Z))[^\s\\]+\Z")
 RUN_REF_RE = re.compile(r"^runtime:\S.*? -> \S.*\Z")
-# A test result names the commit it ran on and its exit code. The command can't hold a result itself,
-# so a second one can't stand in for the first.
-TEST_REF_RE = re.compile(r"^test:(\S(?:(?!-> exit ).)*) @([0-9a-f]{40}|[0-9a-f]{64}) -> exit ([0-9]{1,3})(?:: \S.*)?\Z")
+# A test result names the commit it ran on and its exit code. evidence_ref refuses a passing one whose command or
+# summary holds another result, so a second one can't stand in for the first.
+TEST_REF_RE = re.compile(r"^test:(\S(?:(?!-> exit ).)*) @([0-9a-f]{40}|[0-9a-f]{64}) -> exit ([0-9]{1,3})(?:: (\S.*))?\Z")
 HUNK_RE = re.compile(rb"^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@")
 DIFF_META = (b"index ", b"old mode ", b"new mode ", b"deleted file mode ", b"new file mode ", b"similarity index ",
              b"dissimilarity index ", b"copy from ", b"Binary files ")
@@ -220,7 +229,15 @@ def evidence_ref(value, where):
     if not isinstance(value, str) or not (FILE_REF_RE.match(value) or RUN_REF_RE.match(value) or TEST_REF_RE.match(value)):
         raise Refused(f"{where}: evidence must be 'path:line[: <summary>]', 'path:start-end[: <summary>]', 'runtime:<command> "
                       f"-> <result>' or 'test:<command> @<full SHA> -> exit <code>[: <summary>]', each result as its own entry, never in the "
-                      f"summary of a path ({value!r})")
+                      f"summary of another ({value!r})")
+    # A result is counted only as its own test: entry, so one written inside another entry could hide a failure.
+    # A failed test may quote what it likes: it counts anyway.
+    test = TEST_REF_RE.match(value)
+    if test and int(test.group(3)) == 0:
+        if _RESULT_IN_COMMAND.search(test.group(1)) or _ANY_RESULT.search(test.group(4) or ""):
+            raise Refused(f"{where}: a passing test holds another result; give it its own entry ({value!r})")
+    if RUN_REF_RE.match(value) and _TEST_AT_COMMIT.search(value):
+        raise Refused(f"{where}: a runtime: entry holds a test result; give it its own test: entry ({value!r})")
     return value
 
 
@@ -460,7 +477,7 @@ def validate_tests(design, where="tests", require_seal=False):
                 # The longest result this command can be cited with.
                 ref = f"test:{text(item['command'], w + '.command')} @{'0' * 64} -> exit 255"
                 match = TEST_REF_RE.match(ref) if len(ref) <= EVIDENCE_MAX_CHARS else None
-                if not match or match.group(1) != item["command"]:
+                if not match or match.group(1) != item["command"] or _RESULT_IN_COMMAND.search(item["command"]):
                     raise Refused(f"{w}.command: cannot be cited as test evidence ({item['command']!r})")
             else:
                 if not isinstance(item["path"], str) or not PATH_RE.match(item["path"]):

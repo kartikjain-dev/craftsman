@@ -87,7 +87,8 @@ without modification.
 The repo follows its own `commit-craft` skill: atomic commits, imperative ~50-character subject,
 a body that explains *why*, one logical change per commit. For PRs: keep them small, describe
 what/why/how it was tested, and make sure `bash craftsman-testbed/run-checks.sh` passes. `validate.yml`
-doesn't start on its own: a maintainer starts it by hand when needed.
+doesn't start on its own: a maintainer starts it by hand when needed. The spellcheck in both is
+`craftsman-testbed/spellcheck.sh`; `run-checks.sh` prints `SKIP:` for it until codespell is installed.
 
 On one machine at most two copies of the checks run at once; a third waits for a free slot.
 `CRAFTSMAN_CHECK_SLOTS=N` changes the limit (`0` turns it off) and `CRAFTSMAN_CHECK_WAIT_S` how long

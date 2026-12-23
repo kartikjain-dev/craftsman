@@ -54,7 +54,7 @@ Options for `set`:
   --allow-git               Allow rewriting agents inside a git checkout (plugin development)
 
 MODEL is anything Claude Code's `model` field accepts: an alias (opus, sonnet, haiku, fable),
-`inherit`, or a full model ID (claude-opus-5-5, or a gateway's model name such as gpt-6-astra).
+`inherit`, or a full model ID (claude-opus-5-5, or a gateway's model name such as gpt-6.3-astra).
 Agent changes take effect in the next Claude Code session.
 EOF
 }
@@ -65,8 +65,8 @@ preset_values() {
         claude)       echo "opus sonnet haiku no" ;;
         claude-fable) echo "fable sonnet haiku no" ;;
         inherit)      echo "inherit inherit inherit no" ;;
-        openai)       echo "gpt-6-astra gpt-6.1-sol gpt-6-luna yes" ;;
-        gemini)       echo "gemini-4-argon gemini-3.8-flash gemini-3.5-flash-lite yes" ;;
+        openai)       echo "gpt-6.3-astra gpt-6.2-sol gpt-6-luna yes" ;;
+        gemini)       echo "gemini-4-carbon gemini-3.8-flash gemini-3.5-flash-lite yes" ;;
         custom)       echo "opus sonnet haiku no" ;;
         *)            return 1 ;;
     esac
@@ -78,8 +78,8 @@ Preset         deep                     balanced            fast                
 claude         opus                     sonnet              haiku                  - (default)
 claude-fable   fable                    sonnet              haiku                  Fable access (opt-in)
 inherit        inherit                  inherit             inherit                - (every agent uses your /model choice)
-openai         gpt-6-astra              gpt-6.1-sol         gpt-6-luna             Anthropic-compatible gateway
-gemini         gemini-4-argon           gemini-3.8-flash    gemini-3.5-flash-lite  Anthropic-compatible gateway
+openai         gpt-6.3-astra            gpt-6.2-sol         gpt-6-luna             Anthropic-compatible gateway
+gemini         gemini-4-carbon          gemini-3.8-flash    gemini-3.5-flash-lite  Anthropic-compatible gateway
 custom         --deep                   --balanced          --fast                 whatever the models need
 
 Any preset accepts --deep / --balanced / --fast overrides, e.g. a local dense model:
@@ -88,6 +88,27 @@ EOF
 }
 
 die() { echo "craftsman-models: $*" >&2; exit 1; }
+
+# A name a preset used before, as preset:tier:name. A saved profile keeps its own names, so it is told of this.
+former_name() {
+    case "$1:$2:$3" in
+        openai:deep:gpt-6-astra|openai:balanced:gpt-6.1-sol|gemini:deep:gemini-4-argon) return 0 ;;
+    esac
+    return 1
+}
+
+# One sentence when the loaded profile holds a former name, else nothing.
+newer_note() {
+    local tier behind=""
+    for tier in deep balanced fast; do
+        if former_name "$PRESET" "$tier" "$(tier_model "$tier")"; then
+            behind="${behind:+${behind}, }${tier}"
+        fi
+    done
+    if [ -n "$behind" ]; then
+        echo "The ${PRESET} preset now names a newer model for: ${behind}. Setting it again drops your own names: /craftsman:models set ${PRESET}"
+    fi
+}
 
 # The name goes unquoted into YAML, where a leading "@", a lone "-" or a trailing ":" breaks the agent file.
 valid_model() {
@@ -106,7 +127,10 @@ read_config() {
     [ -e "$LOADED_FILE" ] || [ -L "$LOADED_FILE" ] || return 1
     [ -f "$LOADED_FILE" ] && [ -r "$LOADED_FILE" ] || die "not a readable file: ${LOADED_FILE}"
     local key value
-    while IFS='=' read -r key value; do
+    # A file edited on Windows may start with a byte order mark, end its lines with CR LF and leave the last unended.
+    while IFS='=' read -r key value || [ -n "$key" ]; do
+        key="${key#$'\xef\xbb\xbf'}"
+        value="${value%$'\r'}"
         case "$key" in
             preset)   PRESET="$value" ;;
             deep)     DEEP="$value" ;;
@@ -155,6 +179,11 @@ cmd_show() {
     if read_config; then
         echo "Saved profile: ${PRESET} (deep=${DEEP}, balanced=${BALANCED}, fast=${FAST})"
         [ "$LOADED_FILE" = "$CONFIG_FILE" ] || echo "  from ${LOADED_FILE}; 'set' saves one for this account only"
+        local note
+        note="$(newer_note)"
+        if [ -n "$note" ]; then
+            echo "  note: ${note}"
+        fi
     else
         echo "Saved profile: none (shipped defaults)"
     fi
@@ -237,12 +266,14 @@ cmd_apply() {
         [ "$quiet" = yes ] && return 0
         die "${PLUGIN_ROOT} is a git checkout; use 'set ${PRESET} --allow-git' to rewrite it deliberately"
     fi
-    local changes
+    local changes note
     changes="$(apply_profile)"
+    note="$(newer_note)"
+    # One line: the session-start hook passes on only the line that starts "Re-applied".
     if [ -n "$changes" ]; then
-        echo "Re-applied craftsman model profile '${PRESET}' (${DEEP}/${BALANCED}/${FAST}); it takes effect next session."
+        echo "Re-applied craftsman model profile '${PRESET}' (${DEEP}/${BALANCED}/${FAST}); it takes effect next session.${note:+ ${note}}"
     elif [ "$quiet" = no ]; then
-        echo "Agents already match profile '${PRESET}'."
+        echo "Agents already match profile '${PRESET}'.${note:+ ${note}}"
     fi
 }
 
