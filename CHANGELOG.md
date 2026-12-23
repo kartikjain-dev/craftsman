@@ -20,6 +20,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - Session start says when the saved model profile can't be used, and why. Before, it skipped it silently.
 - `craftsman-models` saves to `$CLAUDE_CONFIG_DIR/craftsman` when that is set. An account with no profile of its own
   still uses `~/.claude/craftsman`; `reset` there leaves that file alone and saves the shipped profile for the account.
+- `craftsman-models` refuses a saved profile with an unknown preset, and fails when it can't rewrite an agent file.
+  Before, it reported the rewrite as done.
 
 ## [0.18.0] - 2026-12-23
 

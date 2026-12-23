@@ -16,10 +16,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="${CRAFTSMAN_PLUGIN_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 AGENTS_DIR="${PLUGIN_ROOT}/agents"
-CONFIG_DIR="${CRAFTSMAN_CONFIG_DIR:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/craftsman}"
+CONFIG_DIR="${CRAFTSMAN_CONFIG_DIR:-${CLAUDE_CONFIG_DIR:-${HOME:?or CLAUDE_CONFIG_DIR must be set}/.claude}/craftsman}"
 CONFIG_FILE="${CONFIG_DIR}/models.conf"
 HOME_CONFIG_FILE=""
-[ -n "${CRAFTSMAN_CONFIG_DIR:-}" ] || HOME_CONFIG_FILE="${HOME}/.claude/craftsman/models.conf"
+[ -n "${CRAFTSMAN_CONFIG_DIR:-}" ] || [ -z "${HOME:-}" ] || HOME_CONFIG_FILE="${HOME}/.claude/craftsman/models.conf"
 
 usage() {
     cat <<'EOF'
@@ -87,8 +87,9 @@ in_git_checkout() {
 read_config() {
     PRESET="" DEEP="" BALANCED="" FAST=""
     LOADED_FILE="$CONFIG_FILE"
-    [ -f "$LOADED_FILE" ] || LOADED_FILE="$HOME_CONFIG_FILE"
-    [ -f "$LOADED_FILE" ] || return 1
+    [ -e "$LOADED_FILE" ] || [ -L "$LOADED_FILE" ] || LOADED_FILE="$HOME_CONFIG_FILE"
+    [ -e "$LOADED_FILE" ] || [ -L "$LOADED_FILE" ] || return 1
+    [ -f "$LOADED_FILE" ] && [ -r "$LOADED_FILE" ] || die "not a readable file: ${LOADED_FILE}"
     local key value
     while IFS='=' read -r key value; do
         case "$key" in
@@ -98,6 +99,7 @@ read_config() {
             fast)     FAST="$value" ;;
         esac
     done < "$LOADED_FILE"
+    preset_values "$PRESET" >/dev/null || die "missing or unknown preset in ${LOADED_FILE}"
     for key in deep balanced fast; do
         valid_model "$(tier_model "$key")" || die "missing or invalid ${key} model in ${LOADED_FILE}"
     done
@@ -127,7 +129,7 @@ apply_profile() {
         want="$(tier_model "$tier")" || { echo "skip $(basename "$file" .md): unknown tier '$tier'" >&2; continue; }
         current="$(printf '%s' "$line" | sed -n 's/^model: *\([^ #]*\).*/\1/p')"
         [ "$current" = "$want" ] && continue
-        sed -i.bak "s|^model:.*# tier: *${tier}.*\$|model: ${want}  # tier: ${tier}|" "$file"
+        sed -i.bak "s|^model:.*# tier: *${tier}.*\$|model: ${want}  # tier: ${tier}|" "$file" || die "could not rewrite ${file}"
         rm -f "${file}.bak"
         echo "$(basename "$file" .md): ${current} -> ${want}"
     done
