@@ -17,6 +17,8 @@ synthetic records, and what the runner records with a fake CLI.
 | `bug-repeated-utc` | bug | Repeated bug: same root cause as a resolved `KNOWN_ISSUES.md` entry, at a new call site |
 | `bug-multifile-csv` | bug | Multi-file fix: writer and reader must both change |
 | `bug-misleading-duration` | bug | Misleading completion: the suite is green because the relevant test is skipped |
+| `bug-report-last-day` | bug | Multi-module fix, routine: a shared date rule, a second copy of it and a caller that compensates for it |
+| `bug-sync-deleted-notes` | bug | Multi-file fix, hard: deletes must be recorded, saved, sent, merged and hidden the same way everywhere |
 | `sec-audit-report` | security | Report-only audit: command injection, pickle deserialization and predictable reset tokens, plus safe decoys |
 
 Each task directory holds:
@@ -45,7 +47,7 @@ python3 run_bench.py --self-test   # no model: no-op must fail, the reference fi
 # Smoke run: one task, one run per arm, cheapest model
 python3 run_bench.py --live --task bug-narrow-discount --runs 1 --model haiku
 
-# Exploratory pilot from the protocol: at least 5 runs x 5 tasks x 2 arms = 50 sessions
+# Exploratory pilot from the protocol: at least 5 runs x 7 tasks x 2 arms = 70 sessions
 python3 run_bench.py --live --runs 5 --model sonnet --effort medium --max-budget-usd 2 --timeout 900
 
 python3 summarize.py   # reads results/runs.jsonl
@@ -147,11 +149,11 @@ A total leaves out rounds with a session that reported no count, and the last co
 - The model and token fields follow the documented stream format. Real transcripts of Claude Code 2.1.356 had them, for
   the main agent and for specialists.
 
-A five-round pilot across both arms and five tasks runs 50 sessions. The CLI reports estimated
+A five-round pilot across both arms and seven tasks runs 70 sessions. The CLI reports estimated
 API cost and receives the configured per-run budget. Record actual costs and the environment before
 comparing the arms.
 
 - Keep raw artifacts private until reviewed. The plugin and harness still execute code in the
   benchmark environment.
 - The `sec-audit-report` score matches keywords per report section. Read the reports too.
-- Five small Python fixtures do not represent real projects. Treat a pilot as exploratory.
+- Seven small Python fixtures do not represent real projects. Treat a pilot as exploratory.

@@ -1,0 +1,7 @@
+{
+  "id": "bug-sync-deleted-notes",
+  "kind": "bug",
+  "scenario": "hard multi-file fix: deletes must be recorded, saved, sent, merged and hidden the same way everywhere",
+  "test_cmd": "python3 -m unittest -q",
+  "relevant_files": ["notes/*", "tests/*", "README.md"]
+}
