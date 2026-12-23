@@ -95,8 +95,8 @@ holds the observed spec only, never requirement text or ids.
 
 Each finding: `id`, `claim`, `label` (`observed`, `inferred` or `unknown`), `evidence`,
 `confidence`, and `check` for an unknown. Evidence is `path:line`, `path:start-end`,
-`runtime:<command> -> <result>` or `test:<command> @<full head SHA> -> exit <code>`, optionally
-followed by `: <summary>`. File paths with spaces cannot be cited, so a changed file with such a name outside the scope is refused. A path must be in the pinned diff, and a test result must come from the
+`runtime:<command> -> <result>` or `test:<command> @<full head SHA> -> exit <code>`, each optionally
+followed by `: <summary>`. A `test:` or `runtime:` result needs its own entry: it is refused in the summary of a path. File paths with spaces cannot be cited, so a changed file with such a name outside the scope is refused. A path must be in the pinned diff, and a test result must come from the
 reviewed head. For `matched` and `partial` a path must also be in the approved scope, and a
 failed test, cited by the reconciler or by a finding it relies on, cannot support `matched`. Results
 are self-reported, and so is the link between the diff file and the two SHAs: the script runs neither

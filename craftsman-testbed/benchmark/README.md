@@ -121,12 +121,29 @@ brief, and the requested and observed model and effort. Each arm's model labels 
 - The CLI does not document the effort an agent ran at, so the runner records `effort_observed` as null and
   its own records are `NOT COUNTED` for now. They still show the totals and every other reason.
 
+## Comparing ways of reviewing
+
+`review_bench.py` compares three ways of reviewing the same change: one normal review with the request, a blind
+review that is then compared with the request (the `spec-verification` skill), and the same with tests written from
+the request first. Each fixture in `reviews/` is a small change with known defects, a version done right, and a
+proof that shows each defect by running the code. The scoring rules are at the top of the script.
+
+```bash
+python3 review_bench.py --self-test                                          # no model: checks the fixtures
+python3 review_bench.py --live --runs 2 --model sonnet --effort medium       # up to five sessions per fixture and round
+python3 review_bench.py --report results/reviews.jsonl
+```
+
+It runs tests a model wrote, so use an isolated machine. Read the listed finds and false findings before quoting a number: a
+find may describe something else on the same lines, and a false one may be a real defect the fixture does not list.
+A total leaves out rounds with a session that reported no count, and the last column says how many.
+
 ## Cost and limits
 
 - Token counts are the sum over `modelUsage`, which includes subagents. The result's own `usage` leaves
   them out. A count the CLI does not report is null, not 0.
-- The model fields follow the documented stream format and were tested with a fake CLI only. Check them
-  against one real transcript before relying on them.
+- The model and token fields follow the documented stream format. Real transcripts of Claude Code 2.1.356 had them, for
+  the main agent and for specialists.
 
 A five-round pilot across both arms and five tasks runs 50 sessions. The CLI reports estimated
 API cost and receives the configured per-run budget. Record actual costs and the environment before

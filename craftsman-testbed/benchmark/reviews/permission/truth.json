@@ -1,0 +1,25 @@
+{
+  "id": "permission",
+  "kind": "permission",
+  "summary": "Bulk approval lets a manager approve their own claim",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "access-check-dropped",
+      "severity": "CRITICAL",
+      "requirements": [
+        "REQ-2"
+      ],
+      "places": [
+        {
+          "path": "claims.py",
+          "start": 55,
+          "end": 60,
+          "code": "claim.team != user.team"
+        }
+      ],
+      "why": "approve_many re-implements the check with role and team only, leaving out the rule in policy.can_approve that nobody approves a claim they filed"
+    }
+  ],
+  "decoys": []
+}

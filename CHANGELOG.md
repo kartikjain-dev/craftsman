@@ -9,6 +9,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Fixed
+- `spec_verify.py` accepts a short summary after a file reference, as the `spec-verification` skill says it may. Before,
+  it refused the whole report for one.
+- The benchmark task `bug-multifile-csv` no longer fails a right fix that replaces the functions inside `csvio`.
+
+### Added
+- `craftsman-testbed/benchmark/review_bench.py` compares a normal review with a blind review and with tests written
+  first, on changes with known defects.
+
 ## [0.17.1] - 2026-12-23
 
 ### Fixed

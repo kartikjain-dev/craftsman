@@ -1,0 +1,27 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "GREEN-13",
+  "title": "Import greenhouse readings without stopping at a bad line",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "A bad line is reported and the other lines are still imported",
+      "acceptance_criteria": [
+        "Each bad line is named on standard error as 'line N: reason', counting from 1",
+        "Blank lines are ignored"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "The person running the import can trust its outcome",
+      "acceptance_criteria": [
+        "The exit status is 0 only when every non-blank line was imported and saved",
+        "If the readings cannot be saved, the command says so on standard error, exits non-zero and leaves the earlier data as it was"
+      ]
+    }
+  ],
+  "constraints": ["Standard library only", "The data file is replaced in one step, never half written"],
+  "non_goals": ["Removing duplicate readings", "Several imports at once", "Keeping the permissions or links of the data file"],
+  "approved_scope": ["importer.py", "store.py", "tests/"],
+  "risk_tier": "medium"
+}

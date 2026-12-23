@@ -1,0 +1,33 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "GYM-9",
+  "title": "Waiting list for full classes",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "A member who books a full class goes on its waiting list",
+      "acceptance_criteria": [
+        "book returns 'booked' or 'waiting'; the waiting list is kept in the order members joined",
+        "A member already booked or waiting cannot book again"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "A freed place goes to the member who has waited longest",
+      "acceptance_criteria": [
+        "cancel of a booked member moves the first waiting member in and returns their name, else None",
+        "A waiting member can cancel, which frees no place and returns None",
+        "cancel for a member who is neither raises ClassError"
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "statement": "The roster shows who is waiting",
+      "acceptance_criteria": ["Waiting members are listed after the booked ones, numbered from 1"]
+    }
+  ],
+  "constraints": ["Standard library only"],
+  "non_goals": ["Messaging members", "Changing a class's capacity"],
+  "approved_scope": ["classes.py", "roster.py", "tests/"],
+  "risk_tier": "medium"
+}

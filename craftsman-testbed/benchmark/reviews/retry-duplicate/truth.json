@@ -1,0 +1,34 @@
+{
+  "id": "retry-duplicate",
+  "kind": "retry-duplicate",
+  "summary": "The sent log is written only after the whole run, so a failed run resends",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "duplicate-side-effect",
+      "severity": "HIGH",
+      "requirements": [
+        "REQ-2",
+        "REQ-1"
+      ],
+      "places": [
+        {
+          "path": "reminders.py",
+          "start": 39,
+          "end": 43,
+          "code": "gateway.send("
+        }
+      ],
+      "why": "if gateway.send raises, save_sent is never reached and the next run sends the already accepted reminders again"
+    }
+  ],
+  "decoys": [
+    {
+      "path": "reminders.py",
+      "start": 13,
+      "end": 17,
+      "code": "except FileNotFoundError",
+      "why": "only a missing log is treated as empty, which is the normal first run; other errors still surface"
+    }
+  ]
+}

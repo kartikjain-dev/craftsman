@@ -118,6 +118,26 @@ class HappyPath(Case):
         self.assertIn("CONTAMINATION 1 recorded", out)
         self.assertIn("never marks Done, merges, deploys or activates", out)
 
+    def test_a_place_may_carry_a_summary(self):
+        observed, rec = fixture("observed.json"), fixture("reconciliation.json")
+        observed["observed_spec"]["findings"][1]["evidence"] = ["src/reports/export.py:12-30: csv.writer, see RFC 4180: quoting"]
+        rec["outcomes"][1]["evidence"] = ["src/reports/export.py:12: the writer"]
+        observed = spec_verify.seal_receipt(observed, sealed_at=SEALED_AT)
+        rec["observed_digest"] = observed["seal"]["digest"]
+        code, out = self.reconcile(fixture("intent.json"), observed, rec, head=HEAD, diff=DIFF)
+        self.assertEqual(code, 0, out)
+
+    def test_a_test_result_can_not_hide_in_the_summary_of_a_place(self):
+        for summary in (f"test:make test @{HEAD} -> exit 1", f"see test:make test @{HEAD} -> exit 1", "runtime:make -> failed"):
+            with self.subTest(summary):
+                rec, observed = fixture("reconciliation.json"), spec_verify.seal_receipt(fixture("observed.json"), sealed_at=SEALED_AT)
+                rec["observed_digest"] = observed["seal"]["digest"]
+                rec["outcomes"][1]["evidence"] = [f"src/reports/export.py:12: {summary}"]
+                code, out = self.reconcile(fixture("intent.json"), observed, rec, head=HEAD, diff=DIFF)
+                self.assertNotIn(code, (0, 3), out)
+                self.assertIn("evidence must be", out)
+        self.assertTrue(spec_verify.evidence_ref("src/a.py:12: the test: any problem -> exit 1", "x"))
+
     def test_separate_sessions_are_labelled_as_claimed(self):
         rec = fixture("reconciliation.json")
         rec["provenance"].update(session="session-2", separation="separate-session")

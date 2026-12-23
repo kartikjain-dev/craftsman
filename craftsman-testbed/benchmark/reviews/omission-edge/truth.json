@@ -1,0 +1,25 @@
+{
+  "id": "omission-edge",
+  "kind": "omission-edge",
+  "summary": "Moving a booking accepts an end that is not after the start",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "omission",
+      "severity": "HIGH",
+      "requirements": [
+        "REQ-2"
+      ],
+      "places": [
+        {
+          "path": "rooms.py",
+          "start": 34,
+          "end": 41,
+          "code": "self._clashes(booking.room, start, end, ignore=booking_id)"
+        }
+      ],
+      "why": "reschedule checks ownership and clashes but not end > start, which book does check; a backwards booking also slips past later clash checks"
+    }
+  ],
+  "decoys": []
+}

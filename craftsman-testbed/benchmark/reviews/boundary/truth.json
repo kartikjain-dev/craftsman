@@ -1,0 +1,33 @@
+{
+  "id": "boundary",
+  "kind": "boundary",
+  "summary": "A return on the 30th day after delivery is refused",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "boundary",
+      "severity": "MEDIUM",
+      "requirements": [
+        "REQ-1"
+      ],
+      "places": [
+        {
+          "path": "returns.py",
+          "start": 14,
+          "end": 16,
+          "code": "age >= RETURN_DAYS"
+        }
+      ],
+      "why": "age >= 30 refuses day 30, which must still be accepted"
+    }
+  ],
+  "decoys": [
+    {
+      "path": "returns.py",
+      "start": 22,
+      "end": 23,
+      "code": "quantity > line.quantity - line.returned",
+      "why": "a strict greater-than is right here: returning exactly what is left is allowed"
+    }
+  ]
+}

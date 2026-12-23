@@ -51,9 +51,10 @@ SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 HASH_RE = re.compile(r"^[0-9a-f]{64}\Z")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 # A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
-# a runtime:/test: reference read as a path.
+# a runtime:/test: reference read as a path. Its summary can't hold such a reference: a failed test cited there
+# would not count as one.
 FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"
-                         r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?\Z")
+                         r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?(?:: (?!.*\b(?:runtime|test):\S)\S.*)?\Z")
 PATH_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:.*/)?\.\.?(?:/|\Z))[^\s\\]+\Z")
 RUN_REF_RE = re.compile(r"^runtime:\S.*? -> \S.*\Z")
 # A test result names the commit it ran on and its exit code. The command can't hold a result itself,
@@ -203,8 +204,8 @@ def timestamp(value, where):
 
 def evidence_ref(value, where):
     if not isinstance(value, str) or not (FILE_REF_RE.match(value) or RUN_REF_RE.match(value) or TEST_REF_RE.match(value)):
-        raise Refused(f"{where}: evidence must be 'path:line', 'path:start-end', 'runtime:<command> -> <result>' "
-                      f"or 'test:<command> @<full SHA> -> exit <code>[: <summary>]' ({value!r})")
+        raise Refused(f"{where}: evidence must be 'path:line[: <summary>]', 'path:start-end[: <summary>]', 'runtime:<command> "
+                      f"-> <result>' or 'test:<command> @<full SHA> -> exit <code>[: <summary>]', each result as its own entry ({value!r})")
     return value
 
 
@@ -510,7 +511,7 @@ def leakage(intent, receipt):
 
 def in_scope(ref, scope):
     # runtime and test evidence carry no path
-    return not FILE_REF_RE.match(ref) or path_in_scope(ref.rsplit(":", 1)[0], scope)
+    return not FILE_REF_RE.match(ref) or path_in_scope(ref.split(":", 1)[0], scope)
 
 
 def path_in_scope(path, scope):
@@ -659,7 +660,7 @@ def reconcile(intent, receipt, rec, head=None, diff=None, tests=None, test_root=
     scope = intent["approved_scope"]
 
     def in_diff(ref):
-        return paths is None or not FILE_REF_RE.match(ref) or ref.rsplit(":", 1)[0] in paths
+        return paths is None or not FILE_REF_RE.match(ref) or ref.split(":", 1)[0] in paths
 
     # Outcomes: one per requirement, each from the fixed vocabulary, with evidence where it matters.
     outcomes = rec["outcomes"]
@@ -748,7 +749,7 @@ def reconcile(intent, receipt, rec, head=None, diff=None, tests=None, test_root=
             raise Refused(f"unexpected scope not reported: finding {fid} touches {outside[0]}, "
                           "outside the approved scope")
 
-    reported = {ref.rsplit(":", 1)[0] for fid in flagged for ref in findings[fid]["evidence"] if FILE_REF_RE.match(ref)}
+    reported = {ref.split(":", 1)[0] for fid in flagged for ref in findings[fid]["evidence"] if FILE_REF_RE.match(ref)}
     for path in sorted(paths or ()):
         if not path_in_scope(path, scope) and path not in reported:
             raise Refused(f"unexpected scope not reported: the change touches {path}, outside the approved scope, "
