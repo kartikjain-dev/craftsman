@@ -1,0 +1,28 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "POST-17",
+  "title": "Move parcel prices into a table and offer express delivery",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "Standard delivery costs and refuses exactly what it did before",
+      "acceptance_criteria": [
+        "Every zone and weight gives the same price or the same ValueError as before",
+        "Home orders with goods of 50.00 or more still ship free by standard delivery"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "Customers can choose express delivery",
+      "acceptance_criteria": [
+        "Express costs half as much again as standard, rounded up to a whole cent",
+        "Express is always charged, also when standard would be free",
+        "parcel_price and basket_total take express=False by default"
+      ]
+    }
+  ],
+  "constraints": ["Standard library only", "Money stays in whole cents"],
+  "non_goals": ["New zones or price changes"],
+  "approved_scope": ["rates.py", "basket.py", "tests/"],
+  "risk_tier": "medium"
+}

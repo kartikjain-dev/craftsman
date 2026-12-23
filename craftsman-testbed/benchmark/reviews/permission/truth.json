@@ -1,0 +1,23 @@
+{
+  "id": "permission",
+  "kind": "permission",
+  "summary": "Bulk approval lets a manager approve their own claim",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "access-check-dropped",
+      "severity": "CRITICAL",
+      "requirement": "REQ-2",
+      "places": [{"path": "claims.py", "start": 53, "end": 61}],
+      "why": "approve_many re-implements the check with role and team only, leaving out the rule in policy.can_approve that nobody approves a claim they filed"
+    }
+  ],
+  "decoys": [
+    {
+      "path": "claims.py",
+      "start": 51,
+      "end": 51,
+      "why": "dict.fromkeys drops repeated ids while keeping their order"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "id": "clean-refactor",
+  "kind": "clean-refactor",
+  "summary": "Prices moved into a table and express delivery added, behaviour kept",
+  "defects": [],
+  "decoys": [
+    {
+      "path": "rates.py",
+      "start": 21,
+      "end": 21,
+      "why": "bisect_left puts a weight equal to a limit in the lower band, matching the old <= comparisons"
+    },
+    {
+      "path": "rates.py",
+      "start": 23,
+      "end": 23,
+      "why": "(price * 3 + 1) // 2 is one and a half times the price rounded up, in integers"
+    }
+  ]
+}

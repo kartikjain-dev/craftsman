@@ -1,0 +1,29 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "LOST-6",
+  "title": "Search the lost and found board",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "Visitors can search the open items from the board page",
+      "acceptance_criteria": [
+        "A search box sends q; the page lists open items whose description or place contains it, ignoring case",
+        "The box keeps the text that was typed, and a message says so when nothing matches"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "Visitors can get back to the full list",
+      "acceptance_criteria": ["A control labelled Clear shows the board without a search"]
+    },
+    {
+      "id": "REQ-3",
+      "statement": "Text typed by any visitor is shown as text and never becomes markup",
+      "acceptance_criteria": ["Item fields and the search text cannot add elements or attributes to the page"]
+    }
+  ],
+  "constraints": ["Standard library only", "No JavaScript"],
+  "non_goals": ["Paging", "Searching claimed items"],
+  "approved_scope": ["items.py", "page.py", "app.py", "tests/"],
+  "risk_tier": "medium"
+}

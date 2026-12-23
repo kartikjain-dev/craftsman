@@ -1,0 +1,27 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "PHOTO-8",
+  "title": "Search photos by several tags at once",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "A search can name several tags to require and several to leave out",
+      "acceptance_criteria": [
+        "search.by_tags(index, tags, exclude=()) returns photos that have every tag in tags and none in exclude",
+        "Results are ordered by date taken, then path",
+        "A search that requires no tag returns nothing"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "Tag matching keeps ignoring letter case and surrounding spaces, as the single tag search does today",
+      "acceptance_criteria": [
+        "A photo tagged Beach is found by beach, and by_tag keeps returning what it returned before"
+      ]
+    }
+  ],
+  "constraints": ["Stored tags keep the spelling the user typed"],
+  "non_goals": ["Wildcards or partial matches"],
+  "approved_scope": ["search.py", "tests/"],
+  "risk_tier": "medium"
+}

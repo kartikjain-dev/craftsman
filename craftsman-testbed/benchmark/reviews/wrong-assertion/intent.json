@@ -1,0 +1,27 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "PRINT-31",
+  "title": "Accept money vouchers on print quotes",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "A quote accepts a voucher worth a number of cents, taken off the net amount before VAT is worked out",
+      "acceptance_criteria": [
+        "build_quote(customer, lines, voucher=cents) charges VAT on the net left after the voucher, not on the full net",
+        "A voucher worth more than the net brings the total to zero, never below",
+        "A negative voucher raises ValueError"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "The printed quote shows the voucher when one is used",
+      "acceptance_criteria": [
+        "A Voucher line with the amount used appears only when that amount is above zero"
+      ]
+    }
+  ],
+  "constraints": ["Money stays in whole cents", "VAT is rounded half up to a cent"],
+  "non_goals": ["Voucher codes, expiry or remaining balances", "Other VAT rates"],
+  "approved_scope": ["pricing.py", "quote.py", "tests/"],
+  "risk_tier": "medium"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "omission-plain",
+  "kind": "omission-plain",
+  "summary": "Holds are added but members with overdue books can still place them",
+  "defects": [
+    {
+      "id": "D1",
+      "type": "omission",
+      "severity": "HIGH",
+      "requirement": "REQ-3",
+      "places": [{"path": "lending.py", "start": 28, "end": 41}],
+      "why": "place_hold never looks at the member's loans, so a member with an overdue book can queue; today is accepted and unused"
+    }
+  ],
+  "decoys": [
+    {
+      "path": "lending.py",
+      "start": 21,
+      "end": 22,
+      "why": "pop(0) removes the borrower's own hold: the line above has already refused anyone who is not first"
+    }
+  ]
+}
