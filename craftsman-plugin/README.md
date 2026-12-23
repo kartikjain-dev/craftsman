@@ -395,15 +395,16 @@ scripts/craftsman-models reset                # back to opus / sonnet / haiku
 | `claude` (default) | opus / sonnet / haiku | — |
 | `claude-fable` | fable / sonnet / haiku | Fable access; costs more than Opus, so it's never the default |
 | `inherit` | inherit ×3 | — every agent uses the session's `/model` |
-| `openai` | gpt-6-astra / gpt-6.1-sol / gpt-6-luna | an Anthropic-compatible gateway |
-| `gemini` | gemini-4-argon / gemini-3.8-flash / gemini-3.5-flash-lite | an Anthropic-compatible gateway |
+| `openai` | gpt-6.3-astra / gpt-6.2-sol / gpt-6-luna | an Anthropic-compatible gateway |
+| `gemini` | gemini-4-carbon / gemini-3.8-flash / gemini-3.5-flash-lite | an Anthropic-compatible gateway |
 | `custom` | your `--deep` / `--balanced` / `--fast` | whatever those models need |
 
 `set` rewrites the agent files in the installed plugin copy and saves the choice to
 `~/.claude/craftsman/models.conf`. A plugin update resets the agent files, so the session-start hook
 re-applies the saved profile; the agents pick it up from the next session. The script refuses to
 rewrite a git checkout (a `--plugin-dir` working copy) unless you pass `--allow-git`. If the saved
-profile can't be used, the session still starts and says so; check it with `/craftsman:models`.
+profile can't be used, the session still starts and says so; check it with `/craftsman:models`. A saved
+profile keeps its model names; when a preset has since moved on, `show` and the re-apply note say so.
 
 With `CLAUDE_CONFIG_DIR` set, the profile is saved in `$CLAUDE_CONFIG_DIR/craftsman/` instead, so each
 account can have its own; `CRAFTSMAN_CONFIG_DIR` overrides both. Use absolute paths: a relative `CRAFTSMAN_CONFIG_DIR`

@@ -240,6 +240,41 @@ class AccountFolder(PluginCopy):
             self.assertFalse(self.home_pin.exists(), config)
 
 
+class SavedNames(PluginCopy):
+    def save(self, text):
+        folder = Path(self.tmp.name) / "conf"
+        folder.mkdir(exist_ok=True)
+        (folder / "models.conf").write_bytes(text)
+
+    def test_a_profile_with_windows_line_ends_is_applied(self):
+        self.save(b"preset=claude\r\ndeep=fable\r\nbalanced=sonnet\r\nfast=haiku\r\n")
+        self.assertIn("(fable/sonnet/haiku)", self.run_script("apply", "--quiet"))
+        files = b"".join(agent_files(self.root).values())
+        self.assertIn(b"model: fable  # tier: deep", files)
+        self.assertNotIn(b"\r", files)
+
+    def test_a_saved_former_name_is_kept_and_named_as_behind(self):
+        for preset, deep, balanced, fast, tiers in (
+                ("openai", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "deep, balanced"),
+                ("gemini", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.5-flash-lite", "deep")):
+            with self.subTest(preset):
+                self.run_script("reset")
+                self.save(f"preset={preset}\ndeep={deep}\nbalanced={balanced}\nfast={fast}\n".encode())
+                said = self.run_script("apply", "--quiet")
+                self.assertEqual(len(said.splitlines()), 1)
+                self.assertIn(f"({deep}/{balanced}/{fast})", said)
+                self.assertIn(f"names a newer model for: {tiers}. 'craftsman-models set {preset}' takes it.", said)
+                self.assertIn(f"note: The {preset} preset", self.run_script("show"))
+                self.assertEqual(self.run_script("apply", "--quiet"), "")
+
+    def test_current_names_and_a_persons_own_choice_get_no_note(self):
+        for args in (("openai",), ("gemini",), ("openai", "--fast", "local-model"), ("custom", "--deep", "gpt-6-astra")):
+            with self.subTest(args):
+                self.run_script("set", *args)
+                for command in ("show", "apply"):
+                    self.assertNotIn("newer model", self.run_script(command))
+
+
 class SessionStart(PluginCopy):
     HOSTS = {"claude": {"CLAUDE_PLUGIN_ROOT": "x"}, "cursor": {"CURSOR_PLUGIN_ROOT": "x"}, "other": {}}
 
@@ -274,6 +309,11 @@ class SessionStart(PluginCopy):
         good = b"preset=claude\ndeep=fable\nbalanced=sonnet\nfast=haiku\n"
         self.assertIn("Re-applied craftsman model profile 'claude' (fable/sonnet/haiku)", self.context(good))
         self.assertNotIn("model profile", self.context(good))
+
+    def test_a_former_name_is_mentioned_once_in_the_note(self):
+        old = b"preset=openai\ndeep=gpt-6-astra\nbalanced=gpt-6.1-sol\nfast=gpt-6-luna\n"
+        self.assertIn("'craftsman-models set openai' takes it.", self.context(old))
+        self.assertNotIn("newer model", self.context(old))
 
     def test_free_text_in_the_preset_never_reaches_the_session(self):
         noisy = b"preset=CANARY \x1b[31m\xff" + b"A" * 5000 + b"\ndeep=opus\nbalanced=sonnet\nfast=haiku\n"

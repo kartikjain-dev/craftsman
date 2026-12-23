@@ -50,26 +50,32 @@ ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,63}\Z")
 SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 HASH_RE = re.compile(r"^[0-9a-f]{64}\Z")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
-# A result has its own entry: one written in the summary of a path is never counted, so these forms of it are refused.
-# Other prose about a run ("make test failed") is accepted and counts for nothing.
+# A result has its own entry: one written in the summary of another entry is never counted, so these forms of it are
+# refused. Other prose about a run ("make test failed") is accepted and counts for nothing.
 _ARROW = r"(?:->|=>|\u2192|\u21d2)"
 # An arrow to an exit code.
 _EXIT_IN_SUMMARY = _ARROW + r"\s*(?i:exit)(?:\s+(?i:code|status))?\s*[=:]?\s*[0-9]"
 # "test:x" or "runtime:x", unless script, task, target or job follows it.
 _REF_IN_SUMMARY = r"\b(?:runtime|test):(?![\w.:-]*\w[`'\"]? (?:script|task|target|job)s?\b)\S"
-# "test:" or "runtime:", however spaced or capitalised, before a commit or an arrow to failed or passed.
-_RESULT_IN_SUMMARY = r"(?i:\b(?:runtime|test)\s*:).*(?:@[0-9a-f]{40}|" + _ARROW + r"\s*(?i:failure|fail(?:s|ed|ing)?|pass(?:es|ed|ing)?)\b)"
+# "test:" or "runtime:", however spaced or capitalised.
+_REF_WORD = r"(?i:\b(?:runtime|test)\s*:)"
+# That before a commit or an arrow to failed or passed. "pass-through" and "fail-fast" are other words.
+_RESULT_IN_SUMMARY = (_REF_WORD + r".*(?:@[0-9a-f]{40}|" + _ARROW
+                      + r"\s*(?i:failure|fail(?:s|ed|ing)?|pass(?:es|ed|ing)?)(?!\w|-\w))")
+_NO_RESULT = r"(?!.*" + _EXIT_IN_SUMMARY + r")(?!.*" + _REF_IN_SUMMARY + r")(?!.*" + _RESULT_IN_SUMMARY + r")"
+_ANY_RESULT = re.compile("|".join((_EXIT_IN_SUMMARY, _REF_IN_SUMMARY, _RESULT_IN_SUMMARY)))
 # A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
 # a runtime:/test: reference read as a path.
 FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"
                          r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?"
-                         r"(?:: (?!.*" + _EXIT_IN_SUMMARY + r")(?!.*" + _REF_IN_SUMMARY + r")(?!.*" + _RESULT_IN_SUMMARY
-                         + r")\S.*)?\Z")
+                         r"(?:: " + _NO_RESULT + r"\S.*)?\Z")
 PATH_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:.*/)?\.\.?(?:/|\Z))[^\s\\]+\Z")
-RUN_REF_RE = re.compile(r"^runtime:\S.*? -> \S.*\Z")
+# What a runtime command answered may not hold a second result either.
+RUN_REF_RE = re.compile(r"^runtime:(?!.*? -> .*(?:" + _RESULT_IN_SUMMARY + "|" + _REF_WORD + ".*" + _EXIT_IN_SUMMARY
+                        + r"))\S.*? -> \S.*\Z")
 # A test result names the commit it ran on and its exit code. The command can't hold a result itself,
 # so a second one can't stand in for the first.
-TEST_REF_RE = re.compile(r"^test:(\S(?:(?!-> exit ).)*) @([0-9a-f]{40}|[0-9a-f]{64}) -> exit ([0-9]{1,3})(?:: \S.*)?\Z")
+TEST_REF_RE = re.compile(r"^test:(\S(?:(?!-> exit ).)*) @([0-9a-f]{40}|[0-9a-f]{64}) -> exit ([0-9]{1,3})(?:: (\S.*))?\Z")
 HUNK_RE = re.compile(rb"^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@")
 DIFF_META = (b"index ", b"old mode ", b"new mode ", b"deleted file mode ", b"new file mode ", b"similarity index ",
              b"dissimilarity index ", b"copy from ", b"Binary files ")
@@ -220,7 +226,11 @@ def evidence_ref(value, where):
     if not isinstance(value, str) or not (FILE_REF_RE.match(value) or RUN_REF_RE.match(value) or TEST_REF_RE.match(value)):
         raise Refused(f"{where}: evidence must be 'path:line[: <summary>]', 'path:start-end[: <summary>]', 'runtime:<command> "
                       f"-> <result>' or 'test:<command> @<full SHA> -> exit <code>[: <summary>]', each result as its own entry, never in the "
-                      f"summary of a path ({value!r})")
+                      f"summary of another ({value!r})")
+    # A passing result could hide a failed one in its summary. A failed one may quote what it likes: it counts.
+    test = TEST_REF_RE.match(value)
+    if test and int(test.group(3)) == 0 and test.group(4) and _ANY_RESULT.search(test.group(4)):
+        raise Refused(f"{where}: the summary of a passing test holds another result; give it its own entry ({value!r})")
     return value
 
 

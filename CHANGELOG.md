@@ -9,6 +9,17 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Changed
+- The `openai` preset and the Codex export now name `gpt-6.3-astra` and `gpt-6.2-sol`, and the `gemini` preset's deep
+  tier is `gemini-4-carbon`: the older names are no longer on the providers' model pages. A saved profile keeps its
+  names; `craftsman-models show`, `apply` and the note after a plugin update now say when a preset has moved on.
+
+### Fixed
+- Spec verification refuses a second result written in the summary of a passing `test:` entry, or a test result in what
+  a `runtime:` command answered. It was accepted and never counted.
+- Spec verification no longer reads `pass-through` or `fail-fast` as a result.
+- A `models.conf` saved with Windows line ends is applied instead of refused.
+
 ## [0.18.1] - 2026-12-23
 
 ### Added

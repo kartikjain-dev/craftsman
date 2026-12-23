@@ -55,7 +55,7 @@ offer to remove them too.
 Installs craftsman for OpenAI's Codex CLI: each agent becomes a Codex custom agent
 (`~/.codex/agents/craftsman_<name>.toml`, model and reasoning effort from its tier, a read-only
 sandbox unless it can edit files) and each skill is copied to `~/.agents/skills/`. Defaults to
-`gpt-6-astra` / `gpt-6.1-sol` / `gpt-6-luna`.
+`gpt-6.3-astra` / `gpt-6.2-sol` / `gpt-6-luna`.
 
 1. Run `"${CLAUDE_PLUGIN_ROOT}/scripts/craftsman-export" codex --dry-run` with the user's flags and
    show the file list, plus any conflicts (files the export didn't write) and removals (files a
