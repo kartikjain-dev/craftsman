@@ -66,11 +66,9 @@ _NO_RESULT = r"(?!.*" + _EXIT_IN_SUMMARY + r")(?!.*" + _REF_IN_SUMMARY + r")(?!.
 _ANY_RESULT = re.compile("|".join((_EXIT_IN_SUMMARY, _REF_IN_SUMMARY, _RESULT_IN_SUMMARY)))
 # A command may name a script such as "test:unit", so only results are refused in it.
 _RESULT_IN_COMMAND = re.compile("|".join((_EXIT_IN_SUMMARY, _RESULT_IN_SUMMARY)))
-# A test result with its commit, which a runtime: entry may not carry: after the commit, and any punctuation that
-# closes what came before it, comes an arrow, a failure or an exit code. A commit named any other way is accepted.
-_TEST_AT_COMMIT = re.compile(r"(?i:\btest\s*:)(?!:).*@[0-9a-f]{40}[0-9a-f]{0,24}[`'\"*_)\]}>.,:;\s]*(?:" + _ARROW
-                             + r"|(?i:fail(?:s|ed|ing|ure)?)(?![\w-])"
-                             r"|(?i:exit)(?:\s+(?i:code|status))?\s*[=:]?\s*[0-9])")
+# A test result with its commit, which a runtime: entry may not carry. A result writes its commit apart, after a space,
+# so whatever follows that counts. A pinned "name@commit" is accepted unless an arrow follows it.
+_TEST_AT_COMMIT = re.compile(r"(?i:\btest\s*:)(?!:).*(?:\s@[0-9a-f]{40}|@[0-9a-f]{40}[0-9a-f]{0,24}\s*" + _ARROW + r")")
 # A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
 # a runtime:/test: reference read as a path.
 FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"

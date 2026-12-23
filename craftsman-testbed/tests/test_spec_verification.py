@@ -162,6 +162,9 @@ class HappyPath(Case):
                       f"runtime:ci -> ran `test:make test @{HEAD}` -> exit 1", f"runtime:ci -> (test:make test @{HEAD}) -> failed",
                       f"runtime:ci -> test:make test @{HEAD}: -> exit 1", f"runtime:make smoke -> ok, test:make test @{HEAD} failed",
                       f"runtime:make smoke -> ok, test:make test @{HEAD} exit 1",
+                      f"runtime:ci -> ok, test:make test @{HEAD} (exit 1)", f"runtime:ci -> ok, test:make test @{HEAD} - failed",
+                      f"runtime:ci -> ok, test:make test @{HEAD} --> exit 1", f"runtime:ci -> ok, test:make test @{HEAD} and failed",
+                      f"runtime:ci -> ok, test:make test@{HEAD} -> exit 1",
                       "src/a.py:12: the test: proxy says make test -> FAIL-closed"):
             with self.subTest(entry):
                 with self.assertRaises(spec_verify.Refused):
