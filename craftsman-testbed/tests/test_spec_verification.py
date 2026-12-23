@@ -152,6 +152,13 @@ class HappyPath(Case):
             with self.subTest(summary):
                 self.assertTrue(spec_verify.evidence_ref(f"src/a.py:12: {summary}", "x"))
 
+    def test_a_very_long_evidence_entry_is_refused_before_it_is_matched(self):
+        longest = "src/a.py:12: " + "x" * (2000 - len("src/a.py:12: "))
+        self.assertTrue(spec_verify.evidence_ref(longest, "x"))
+        for value in (longest + "x", "src/a.py:12: " + "test : " * 20000):
+            with self.assertRaisesRegex(spec_verify.Refused, "longer than 2000"):
+                spec_verify.evidence_ref(value, "x")
+
     def test_separate_sessions_are_labelled_as_claimed(self):
         rec = fixture("reconciliation.json")
         rec["provenance"].update(session="session-2", separation="separate-session")

@@ -97,6 +97,7 @@ TEST_FILE_KEYS = ({"path", "digest"}, set())
 OUTCOME_KEYS = ({"requirement_id", "outcome", "evidence", "observed_findings"}, {"note"})
 UNEXPECTED_KEYS = ({"finding_id", "outcome", "note"}, set())
 
+EVIDENCE_MAX_CHARS = 2000
 LEAK_MIN_WORDS = 4  # shorter intent strings are too generic to call a match a leak
 
 
@@ -213,6 +214,9 @@ def timestamp(value, where):
 
 
 def evidence_ref(value, where):
+    # The patterns above slow down with length; a long enough entry stalls the check.
+    if isinstance(value, str) and len(value) > EVIDENCE_MAX_CHARS:
+        raise Refused(f"{where}: evidence is longer than {EVIDENCE_MAX_CHARS} characters")
     if not isinstance(value, str) or not (FILE_REF_RE.match(value) or RUN_REF_RE.match(value) or TEST_REF_RE.match(value)):
         raise Refused(f"{where}: evidence must be 'path:line[: <summary>]', 'path:start-end[: <summary>]', 'runtime:<command> "
                       f"-> <result>' or 'test:<command> @<full SHA> -> exit <code>[: <summary>]', each result as its own entry, never in the "

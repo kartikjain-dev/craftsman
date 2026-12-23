@@ -25,13 +25,13 @@ reminder=$'Craftsman is installed.\n- End a completed nontrivial task with separ
 
 # A plugin update replaces the agent files, dropping a saved model profile;
 # put it back. The re-applied models take effect from the next session.
-# The note can hold text from the saved file: keep one short, printable line.
+# Only the script's own report is passed on. An error can name a folder, so it gets a fixed line.
+# CRAFTSMAN_PLUGIN_ROOT would point the rewrite at another folder, so the script doesn't get it.
 one_line() { tail -n 1 | LC_ALL=C tr -c '\n[:print:]' '?' | cut -c1-300; }
-if models_note="$("${PLUGIN_ROOT}/scripts/craftsman-models" apply --quiet 2>&1)"; then
+if models_note="$(unset CRAFTSMAN_PLUGIN_ROOT; "${PLUGIN_ROOT}/scripts/craftsman-models" apply --quiet 2>/dev/null)"; then
     models_note="$(printf '%s\n' "$models_note" | grep '^Re-applied ' | one_line || true)"
 else
-    models_note="$(printf '%s\n' "$models_note" | one_line || true)"
-    models_note="Tell the user their saved model profile was not applied (${models_note}). See /craftsman:models."
+    models_note="Tell the user their saved model profile was not applied, and to check it with /craftsman:models."
 fi
 if [ -n "$models_note" ]; then
     reminder="${reminder}"$'\n\n'"${models_note}"

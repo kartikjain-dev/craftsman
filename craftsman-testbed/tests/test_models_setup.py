@@ -41,7 +41,7 @@ class PluginCopy(unittest.TestCase):
         base = {"PATH": os.environ["PATH"], "HOME": self.tmp.name, "CRAFTSMAN_PLUGIN_ROOT": str(root),
                 "CRAFTSMAN_CONFIG_DIR": str(Path(self.tmp.name) / "conf")}
         env = {k: v for k, v in dict(base, **env).items() if v is not None}
-        r = subprocess.run([BASH, str(root / "scripts/craftsman-models"), *args], env=env,
+        r = subprocess.run([BASH, str(root / "scripts/craftsman-models"), *args], env=env, cwd=self.tmp.name,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, code, r.stdout + r.stderr)
         return r.stdout if code == 0 else r.stdout + r.stderr
@@ -106,6 +106,33 @@ class Models(PluginCopy):
                 out = self.run_script(command, code=1)
                 self.assertRegex(out, "missing or unknown preset in .*models.conf")
                 self.assertNotIn("CANARY", out)
+
+    def test_a_relative_profile_folder_is_refused_and_nothing_is_touched(self):
+        shipped = agent_files(self.root)
+        planted = Path(self.tmp.name) / "rel/craftsman/models.conf"
+        planted.parent.mkdir(parents=True)
+        planted.write_text("preset=claude\ndeep=haiku\nbalanced=haiku\nfast=haiku\n")
+        cases = [{"CRAFTSMAN_CONFIG_DIR": "rel/craftsman"}, {"CRAFTSMAN_CONFIG_DIR": "", "CLAUDE_CONFIG_DIR": "rel"}]
+        if os.name != "nt":  # Git Bash rewrites HOME
+            cases.append({"CRAFTSMAN_CONFIG_DIR": "", "HOME": "rel"})
+        for env in cases:
+            for args in (("show",), ("set", "inherit"), ("apply", "--quiet"), ("reset",), ("env",)):
+                with self.subTest(env=env, args=args):
+                    self.assertIn("not an absolute path", self.run_script(*args, code=1, **env))
+        self.assertEqual(agent_files(self.root), shipped)
+        self.assertIn("deep=haiku", planted.read_text())
+        self.assertIn("claude", self.run_script("list", CRAFTSMAN_CONFIG_DIR="rel"))
+
+    def test_a_model_name_that_would_break_the_frontmatter_is_refused(self):
+        for name in ("foo:", "@foo", "-x", ".hidden", "foo:[1m]:"):
+            with self.subTest(name):
+                self.assertIn("invalid model name", self.run_script("set", "custom", "--deep", name, code=1))
+        for name in ("qwen3:32b", "claude-opus-5-6[1m]", "openrouter/anthropic/x@2", "7b"):
+            with self.subTest(name):
+                self.run_script("set", "custom", "--deep", name)
+        conf = Path(self.tmp.name) / "conf/models.conf"
+        conf.write_text("preset=custom\ndeep=foo:\nbalanced=sonnet\nfast=haiku\n")
+        self.assertIn("invalid deep model", self.run_script("apply", "--quiet", code=1))
 
     @unittest.skipIf(NO_MODES, "needs file permissions")
     def test_a_failed_rewrite_is_an_error_and_never_reported_as_done(self):
@@ -201,13 +228,14 @@ class AccountFolder(PluginCopy):
 class SessionStart(PluginCopy):
     HOSTS = {"claude": {"CLAUDE_PLUGIN_ROOT": "x"}, "cursor": {"CURSOR_PLUGIN_ROOT": "x"}, "other": {}}
 
-    def context(self, conf, host="claude"):
+    def context(self, conf, host="claude", **more):
         shutil.copytree(PLUGIN / "hooks", self.root / "hooks", dirs_exist_ok=True)
         folder = Path(self.tmp.name) / "conf"
         folder.mkdir(exist_ok=True)
         (folder / "models.conf").write_bytes(conf)
         env = {"PATH": os.environ["PATH"], "HOME": self.tmp.name, "CRAFTSMAN_CONFIG_DIR": str(folder),
-               "CRAFTSMAN_PLUGIN_ROOT": str(self.root), "CRAFTSMAN_OVERLAY_CEILING": self.tmp.name, **self.HOSTS[host]}
+               "CRAFTSMAN_PLUGIN_ROOT": str(self.root), "CRAFTSMAN_OVERLAY_CEILING": self.tmp.name, **self.HOSTS[host],
+               **more}
         r = subprocess.run([BASH, str(self.root / "hooks/session-start")], env=env, cwd=self.tmp.name,
                            capture_output=True, input=json.dumps({"cwd": self.tmp.name}).encode(), timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -221,7 +249,8 @@ class SessionStart(PluginCopy):
             with self.subTest(host=host):
                 lines = [l for l in self.context(conf, host).splitlines() if "model profile" in l]
                 self.assertEqual(len(lines), 1)
-                self.assertRegex(lines[0], "was not applied .*deep model.*models")
+                self.assertRegex(lines[0], "was not applied.*/craftsman:models")
+                self.assertNotIn(self.tmp.name, lines[0])
                 self.assertLess(len(lines[0]), 450)
                 self.assertTrue(lines[0].isprintable())
                 self.assertNotIn("CANARY", lines[0])
@@ -234,19 +263,32 @@ class SessionStart(PluginCopy):
     def test_free_text_in_the_preset_never_reaches_the_session(self):
         noisy = b"preset=CANARY \x1b[31m\xff" + b"A" * 5000 + b"\ndeep=opus\nbalanced=sonnet\nfast=haiku\n"
         text = self.context(noisy)
-        self.assertRegex(text, "was not applied .*unknown preset")
+        self.assertRegex(text, "was not applied.*/craftsman:models")
         self.assertNotIn("CANARY", text)
 
     def test_apply_runs_once_and_its_exit_code_decides(self):
         script, calls = self.root / "scripts/craftsman-models", Path(self.tmp.name) / "calls"
-        for code, want in ((0, "Re-applied it"), (1, "was not applied (CANARY)")):
+        for code, want in ((0, "Re-applied it"), (1, "was not applied")):
             calls.write_text("")
             script.write_bytes((f'#!/usr/bin/env bash\necho x >> "$HOME/calls"\necho "Re-applied it"\n'
                               f'echo CANARY >&2\n[ "$(wc -l < "$HOME/calls")" -gt 1 ] || exit {code}\n').encode())
             text = self.context(b"")
             self.assertIn(want, text)
-            self.assertEqual("CANARY" in text, code == 1)
+            self.assertNotIn("CANARY", text)
             self.assertEqual(calls.read_text().split(), ["x"])
+
+    def test_only_what_the_script_prints_on_stdout_is_passed_on(self):
+        script = self.root / "scripts/craftsman-models"
+        script.write_bytes(b'#!/usr/bin/env bash\necho "Re-applied FORGED" >&2\n')
+        self.assertNotIn("FORGED", self.context(b""))
+
+    def test_the_hook_rewrites_its_own_agents_whatever_the_environment_says(self):
+        other = self.copy("other")
+        shipped = agent_files(other)
+        good = b"preset=claude\ndeep=fable\nbalanced=sonnet\nfast=haiku\n"
+        self.assertIn("Re-applied", self.context(good, CRAFTSMAN_PLUGIN_ROOT=str(other)))
+        self.assertEqual(agent_files(other), shipped)
+        self.assertNotEqual(agent_files(self.root), shipped)
 
 
 class Frontmatter(unittest.TestCase):
