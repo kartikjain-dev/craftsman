@@ -362,6 +362,7 @@ def folder_name_checks(root, env):
     assert install(codex, "sk", cwd=one, plugin=readonly).returncode == 0, "read-only plugin files stopped the export"
     result = install(codex, "sk", cwd=two)
     assert result.returncode == 1 and f"{theirs.parent} already exists" in result.stderr, result.stderr[-300:]
+    assert "agents/craftsman_" not in result.stderr, "the export didn't recognise its own agents"
     assert install(codex, "sk", "--uninstall", cwd=two).returncode == 0
     assert theirs.read_text() == "theirs", "another project's skill was changed"
     assert install(codex, "sk", "--uninstall", cwd=one).returncode == 0, "the list of files was lost"
@@ -376,6 +377,52 @@ def folder_name_checks(root, env):
         assert install(codex, given, "--uninstall", cwd=old).returncode == 0
         assert not skill.exists(), f"an older export to {given} wasn't uninstalled"
     print("PASS: a relative skills folder never touches another project's skills")
+
+    # The list of files stays as long as something on it is left to remove.
+    listing = codex / "craftsman-export.manifest"
+    locked = base / "locked"
+    assert install(codex, locked).returncode == 0
+    listed = listing.read_text()
+    if os.geteuid():  # root can read and remove everything
+        listing.chmod(0)
+        result = install(codex, locked, "--uninstall")
+        listing.chmod(0o644)
+        assert result.returncode == 1 and "nothing removed" in result.stderr, result.stderr[-300:]
+        locked.chmod(0o555)
+        result = install(codex, locked, "--uninstall")
+        locked.chmod(0o755)
+        assert result.returncode == 1 and "could not be removed" in result.stderr, result.stderr[-300:]
+        assert listing.read_text() == listed
+    listing.write_text(f"{listed}{base}/gone/ui-craft\n")
+    assert install(codex, locked, "--uninstall").returncode == 0
+    assert not list(locked.iterdir()) and not listing.exists(), "a file that is gone kept the list"
+
+    # However the folder is written, --check sees what an export wrote.
+    real = base / "real folder"
+    real.mkdir()
+    (base / "link").symlink_to(real)
+    for given, cwd in (("sk/", base / "link"), (".", real / "sk"), (f"{real}//./sk/", base)):
+        named = {**env, "PWD": str(cwd)}  # as a shell in that folder sets it
+        for args in (("--codex-home", codex, "--skills-dir", given), ("--check", given)):
+            result = subprocess.run([export, "codex", *args], cwd=cwd, env=named, encoding="utf-8",
+                                    capture_output=True, timeout=60)
+            assert result.returncode == (args[0] == "--check"), (given, result.stderr[-300:])
+        report = json.loads(result.stdout)
+        # Only the version is unknown, because an installed skills folder has no version file.
+        assert (report["changed"], report["missing"], report["extra"], report["version"]) == ([], [], [], "unknown"), report
+        listing.unlink()
+        shutil.rmtree(real / "sk" / "ui-craft")
+        for path in (real / "sk").iterdir():
+            shutil.rmtree(path, ignore_errors=True)
+        for path in (codex / "agents").iterdir():
+            path.unlink()
+    # The command a skill names runs as written, with a space in the path.
+    assert install(codex, real / "sk").returncode == 0
+    text = (real / "sk/spec-verification/SKILL.md").read_text()
+    command = re.search(r"`(python3 [^`]*spec_verify\.py[^`]*)`", text).group(1)
+    result = subprocess.run(["/bin/sh", "-c", f"{command} --help"], env=env, encoding="utf-8", capture_output=True, timeout=20)
+    assert result.returncode == 0, (command, result.stderr[-300:])
+    print("PASS: uninstall keeps its list while files are left, and --check accepts a folder with extra slashes or as .")
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ Keep account identifiers, private product names, unpublished plans, campaign lis
 
 ### Local inventory helper
 
-Run `python3 <skill base directory>/scripts/audit.py .` from the intended repository (or use an available Python executable). This standard-library helper performs only fixed-path presence checks, does not read file contents, run repository code, write files or contact a network. It reports `observed`, `missing` or `unknown`; observed means presence, not quality or readiness. Review content and public metadata separately. If Python is unavailable, perform equivalent read-only checks and mark unverified fields unknown. Do not send the report to an external service without authorization.
+Run `python3 "<skill base directory>/scripts/audit.py" .` from the intended repository (or use an available Python executable). This standard-library helper performs only fixed-path presence checks, does not read file contents, run repository code, write files or contact a network. It reports `observed`, `missing` or `unknown`; observed means presence, not quality or readiness. Review content and public metadata separately. If Python is unavailable, perform equivalent read-only checks and mark unverified fields unknown. Do not send the report to an external service without authorization.
 
 ## 2. Make the project usable
 

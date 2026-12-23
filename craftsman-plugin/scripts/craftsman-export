@@ -131,13 +131,20 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# Sets FULL to the full path of $1. Agents, skills and the manifest are read from any folder.
+# Sets FULL to the full path of $1. Agents, skills and the manifest are read from any folder. The same folder
+# always gives the same text: `sk`, `./sk` and `sk/` are one.
 full_path() {
+    local slash=/ double=// dot=/./
     case "$1" in
-        /*) FULL="$1" ;;
-        .)  FULL="$PWD" ;;
-        *)  FULL="${PWD%/}/${1#./}" ;;
+        /*) FULL="$1/" ;;
+        *)  FULL="$PWD/$1/" ;;
     esac
+    while :; do
+        case "$FULL" in *//*|*/./*) ;; *) break ;; esac
+        FULL=${FULL//"$dot"/"$slash"}
+        FULL=${FULL//"$double"/"$slash"}
+    done
+    FULL="${FULL%/}"
 }
 full_path "$CODEX_DIR"; CODEX_DIR="$FULL"
 full_path "$SKILLS_DIR"; SKILLS_DIR="$FULL"
@@ -149,7 +156,8 @@ if [ -n "$DIST_MODE" ]; then
         die "distribution modes cannot be combined with install options"
     export LC_ALL=C
     if [ "$DIST_MODE" = --check ]; then
-        exec python3 -I -B "$SCRIPT_DIR/craftsman_distribution.py" check "$PLUGIN_ROOT" "$DIST_DIR"
+        full_path "$DIST_DIR" # as an export into this folder writes it
+        exec python3 -I -B "$SCRIPT_DIR/craftsman_distribution.py" check "$PLUGIN_ROOT" "$DIST_DIR" "$FULL"
     fi
     for m in "$DEEP" "$BALANCED" "$FAST"; do
         valid_model "$m" || die "invalid model name"
@@ -194,14 +202,24 @@ exported_path() {
 
 if [ "$UNINSTALL" = yes ]; then
     [ -f "$MANIFEST" ] || die "nothing to uninstall (no ${MANIFEST})"
-    skipped=no
+    [ -r "$MANIFEST" ] || die "nothing removed; can't read ${MANIFEST}"
+    keep=no failed=no
     while IFS= read -r path; do
         # Only ever remove inside the two export directories, whatever the manifest says.
-        exported_path "$path" || { echo "skipped ${path} (outside the export directories)"; skipped=yes; continue; }
-        if [ "$DRY_RUN" = yes ]; then echo "would remove ${path}"; else rm -rf "$path" && echo "removed ${path}"; fi
+        if ! exported_path "$path"; then
+            echo "skipped ${path} (outside the export directories)"
+            [ ! -e "$path" ] || keep=yes
+        elif [ "$DRY_RUN" = yes ]; then
+            echo "would remove ${path}"
+        elif rm -rf "$path"; then
+            echo "removed ${path}"
+        else
+            keep=yes failed=yes
+        fi
     done < <(manifest_paths)
-    # Keep the list while it names files in another folder, so they can still be uninstalled with that folder.
-    [ "$DRY_RUN:$skipped" != no:no ] || rm -f "$MANIFEST"
+    # Keep the list while files on it exist: in another folder, or because they couldn't be removed.
+    [ "$DRY_RUN:$keep" != no:no ] || rm -f "$MANIFEST"
+    [ "$failed" = no ] || die "some files could not be removed; run this again after fixing that"
     exit 0
 fi
 

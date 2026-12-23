@@ -23,7 +23,7 @@ fails closed on anything missing, stale, unsealed, tampered or leaked.
 review and it never replaces the normal independent review and CI, which stay mandatory. Without an
 opt-in, every command and agent behaves exactly as before.
 
-Below, `verify` means `python3 <skill base directory>/scripts/spec_verify.py` (the base directory is shown when this skill loads).
+Below, `verify` means `python3 "<skill base directory>/scripts/spec_verify.py"` (the base directory is shown when this skill loads).
 
 ## Risk tiers
 

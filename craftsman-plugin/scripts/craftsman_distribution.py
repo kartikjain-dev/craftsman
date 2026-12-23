@@ -96,7 +96,8 @@ def drift(expected, actual, installed_version, canonical_version, legacy_root=No
     }
 
 
-def report_check(root, target):
+def report_check(root, target, written):
+    """`written` is the target's path as an export writes it into the skills."""
     if target.is_symlink():
         raise ValueError("check target is a symlink")
     direct_manifest = target / MANIFEST
@@ -110,7 +111,7 @@ def report_check(root, target):
     installed = read_distribution_version(manifest)
     actual = skill_files(skills)
     result = drift(skill_files(root / "skills"), actual, installed, plugin_version(root),
-                   legacy_root=None if bundled else skills.absolute())
+                   legacy_root=None if bundled else written)
     print(json.dumps(result, indent=2))
     return int(any(result[key] for key in ("missing", "extra", "changed"))
                or result["version"] != "match")
@@ -237,10 +238,10 @@ def build(root, output):
 if __name__ == "__main__":
     try:
         require_safe_filesystem()
-        mode, root, target = sys.argv[1:]
+        mode, root, target, *written = sys.argv[1:]
         root, target = Path(root), Path(target)
         if mode == "check":
-            sys.exit(report_check(root, target))
+            sys.exit(report_check(root, target, Path(*written)))
         if mode != "build":
             raise ValueError("unknown distribution mode")
         build(root, target)
