@@ -179,6 +179,8 @@ class AccountFolder(PluginCopy):
             self.own.chmod(0)
             self.assertIn("not a readable file", self.run_account("apply", "--quiet", code=1))
 
+    # Git Bash fills in a missing HOME, so on Windows these calls would reach the real home folder.
+    @unittest.skipIf(os.name == "nt", "HOME cannot be left unset for Git Bash")
     def test_home_is_needed_only_when_no_other_folder_is_set(self):
         self.run_account("set", "inherit", HOME=None)
         self.assertIn("Saved profile: inherit", self.run_account("show", HOME=None))
@@ -239,8 +241,8 @@ class SessionStart(PluginCopy):
         script, calls = self.root / "scripts/craftsman-models", Path(self.tmp.name) / "calls"
         for code, want in ((0, "Re-applied it"), (1, "was not applied (CANARY)")):
             calls.write_text("")
-            script.write_text(f'#!/usr/bin/env bash\necho x >> "$HOME/calls"\necho "Re-applied it"\n'
-                              f'echo CANARY >&2\n[ "$(wc -l < "$HOME/calls")" -gt 1 ] || exit {code}\n')
+            script.write_bytes((f'#!/usr/bin/env bash\necho x >> "$HOME/calls"\necho "Re-applied it"\n'
+                              f'echo CANARY >&2\n[ "$(wc -l < "$HOME/calls")" -gt 1 ] || exit {code}\n').encode())
             text = self.context(b"")
             self.assertIn(want, text)
             self.assertEqual("CANARY" in text, code == 1)

@@ -31,7 +31,7 @@ if models_note="$("${PLUGIN_ROOT}/scripts/craftsman-models" apply --quiet 2>&1)"
     models_note="$(printf '%s\n' "$models_note" | grep '^Re-applied ' | one_line || true)"
 else
     models_note="$(printf '%s\n' "$models_note" | one_line || true)"
-    models_note="Tell the user their saved model profile was not applied (${models_note}). /craftsman:models can save a new one."
+    models_note="Tell the user their saved model profile was not applied (${models_note}). See /craftsman:models."
 fi
 if [ -n "$models_note" ]; then
     reminder="${reminder}"$'\n\n'"${models_note}"
