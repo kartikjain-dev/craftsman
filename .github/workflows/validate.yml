@@ -319,3 +319,12 @@ jobs:
       - name: Install, list and uninstall in a throwaway home
         shell: bash
         run: python craftsman-testbed/smoke_install.py
+
+      # The test above cannot move Codex's user skills folder on Windows. This runner is thrown
+      # away, so export into its real profile and check that Codex lists a skill from there.
+      - name: Codex reads exported skills from the default folder
+        shell: bash
+        run: |
+          craftsman-plugin/scripts/craftsman-export codex >/dev/null
+          codex debug prompt-input > prompt.txt
+          grep -q -- '- integration-first: ' prompt.txt

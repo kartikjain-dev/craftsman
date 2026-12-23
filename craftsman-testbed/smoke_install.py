@@ -3,7 +3,8 @@
 
     python3 craftsman-testbed/smoke_install.py [claude] [codex]
 
-On Windows the export script runs in Git for Windows' bash.
+On Windows the export script runs in Git for Windows' bash, and the exported skills go to the
+project's own `.agents/skills`: Codex there asks the system for the user's folder, so HOME cannot move it.
 
 No login, no model call, and nothing outside a temporary directory is written. With no names it checks
 both CLIs. A CLI that is not installed is reported as SKIP and makes the run fail, so a missing tool is
@@ -77,18 +78,24 @@ def codex(home, env):
     project = home / "project"
     project.mkdir()
     run(env, "git", "init", "-q", cwd=project)
+    skills, where, note = home / ".agents/skills", [], ""
+    if os.name == "nt":
+        skills = project / ".agents/skills"
+        # Relative to the project: the export script reads `C:/...` as a relative path.
+        where, note = ["--skills-dir", ".agents/skills"], ", skills loaded from the project folder"
     seen = lambda: run(env, "codex", "debug", "prompt-input", cwd=project)  # noqa: E731
     skill_line = lambda name: re.compile(rf"(?m)(?:^|\\n)- {re.escape(name)}: ")  # noqa: E731
-    run(env, *export, "codex")
+    run(env, *export, "codex", *where, cwd=project)
     same("agent files", {p.stem.removeprefix("craftsman_").replace("_", "-") for p in (home / ".codex/agents").glob("craftsman_*.toml")}, AGENTS)
     prompt = seen()
     same("skills Codex offers the model", {s for s in SKILLS if skill_line(s).search(prompt)}, SKILLS)
-    run(env, *export, "codex", "--uninstall")
-    left = [str(p.relative_to(home)) for d in (".codex/agents", ".agents/skills") for p in (home / d).glob("*")]
+    run(env, *export, "codex", "--uninstall", *where, cwd=project)
+    left = [str(p.relative_to(home)) for d in (home / ".codex/agents", skills) for p in d.glob("*")]
     left += [str(p.relative_to(home)) for p in (home / ".codex").glob("craftsman*")]
     assert not left, f"left after uninstall: {left}"
     prompt = seen()
     same("skills after uninstall", {s for s in SKILLS if skill_line(s).search(prompt)}, set())
+    return note
 
 
 def main(names):
@@ -110,8 +117,8 @@ def main(names):
                        APPDATA=str(home / "AppData/Roaming"), LOCALAPPDATA=str(home / "AppData/Local"))
             version = run(env, name, "--version").strip().splitlines()[0]
             try:
-                checks[name](home, env)
-                print(f"PASS {name} ({version}, {platform.system()} {platform.release()})")
+                note = checks[name](home, env) or ""
+                print(f"PASS {name} ({version}, {platform.system()} {platform.release()}{note})")
             except (AssertionError, subprocess.TimeoutExpired) as exc:
                 print(f"FAIL {name} ({version}): {exc}")
                 failed = True
