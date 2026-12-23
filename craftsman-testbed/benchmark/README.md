@@ -118,8 +118,9 @@ brief, and the requested and observed model and effort. Each arm's model labels 
   counted.
 - The models in `modelUsage` must be exactly the ones the agents' messages name. A helper model that
   belongs to no agent makes the run `unknown`.
-- The CLI does not document the effort an agent ran at, so the runner records `effort_observed` as null and
-  its own records are `NOT COUNTED` for now. They still show the totals and every other reason.
+- The CLI's output names no effort, but the replies it saves do. The runner saves each session, reads the effort
+  from it into `effort_observed` and removes that session's files; an interrupted run can leave them behind.
+  The field is not documented, so where it is missing the run is `NOT COUNTED`.
 
 ## Comparing ways of reviewing
 

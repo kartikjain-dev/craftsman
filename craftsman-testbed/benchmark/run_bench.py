@@ -139,7 +139,7 @@ def claude_cmd(args, arm, prompt):
     cmd = [args.claude, "-p", prompt, "--output-format", "stream-json", "--verbose",
            "--model", args.model, "--restricted", "--permission-mode", "acceptEdits",
            "--tools", "Read,Glob,Grep,Edit,Write,Skill,Agent",
-           "--disallowedTools", "mcp__*", "--strict-mcp-config", "--no-session-persistence",
+           "--disallowedTools", "mcp__*", "--strict-mcp-config",  # the session is saved: see session_efforts
            "--forward-subagent-text"]  # without it, an agent that only writes text leaves no message naming its model
     if args.effort:
         cmd += ["--effort", args.effort]
@@ -194,11 +194,11 @@ def agent_defaults(kind):
 def model_evidence(info, model, effort):
     """Which model each agent was asked to use and which one its messages name (see compare_models.py).
 
-    The CLI documents neither the effort an agent ran at nor a fallback event. So effort_observed stays None, and
-    a fallback is one agent's messages naming more than one model."""
+    The effort comes from the session's own files (session_efforts). The CLI reports no fallback event, so a fallback
+    is one agent's messages naming more than one model."""
     if not info["models"].get(None) or set(info["models"]) - {None} - {call[0] for call in info["agent_calls"]}:
         return None  # no parent message, or messages from an agent whose call was not seen
-    asked = {None: (model, effort)}
+    asked, efforts = {None: (model, effort)}, info.get("efforts", {})
     specialists = []
     for call_id, kind, caller, wanted, wanted_effort in info["agent_calls"]:
         own_model, own_effort = agent_defaults(kind)
@@ -206,14 +206,54 @@ def model_evidence(info, model, effort):
         inherits = kind.startswith("craftsman:") or kind == "general-purpose"
         above = asked.get(caller, (None, None)) if inherits else (None, None)
         asked[call_id] = (wanted or own_model or above[0], wanted_effort or own_effort or above[1])
-        specialists.append(dict(agent=kind, **evidence_call(asked[call_id], info["models"].get(call_id))))
-    return {"parent": evidence_call(asked[None], info["models"][None]), "specialists": specialists,
+        specialists.append(dict(agent=kind, **evidence_call(asked[call_id], info["models"].get(call_id), efforts.get(call_id))))
+    return {"parent": evidence_call(asked[None], info["models"][None], efforts.get(None)), "specialists": specialists,
             "overrides": sorted(k for k, v in os.environ.items() if v and MODEL_OVERRIDE_ENV.search(k)),
             "fallback": any(len(seen) > 1 for seen in info["models"].values())}
 
 
-def evidence_call(asked, seen):
-    return {"requested": asked[0], "observed": seen[-1] if seen else None, "effort_requested": asked[1], "effort_observed": None}
+def evidence_call(asked, seen, effort):
+    return {"requested": asked[0], "observed": seen[-1] if seen else None, "effort_requested": asked[1], "effort_observed": effort}
+
+
+def one_effort(path):
+    """The one effort the saved replies in this file name; None when they name none, or more than one."""
+    seen = set()
+    for line in path.read_text(errors="ignore").splitlines() if path.is_file() else []:
+        try:
+            reply = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(reply, dict) and reply.get("type") == "assistant" and isinstance(reply.get("effort"), str):
+            if (reply.get("message") or {}).get("model") != "<synthetic>":
+                seen.add(reply["effort"])
+    return seen.pop() if len(seen) == 1 else None
+
+
+def session_efforts(session_id):
+    """The effort of each agent in one session, keyed by the call that started it (None: the parent).
+
+    The output stream names no effort, but the CLI stamps it on each reply it saves. The runner reads it from the
+    session's own files and then removes them, so a finished run leaves nothing in the account's history."""
+    try:
+        session_id = str(uuid.UUID(session_id))  # it becomes part of a path that gets removed
+    except (TypeError, ValueError, AttributeError):
+        return {}
+    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+    found = {}
+    for main in config.glob(f"projects/*/{session_id}.jsonl"):
+        folder = main.with_suffix("")
+        found[None] = one_effort(main)
+        for meta in folder.glob("subagents/*.meta.json"):
+            try:
+                call = json.loads(meta.read_text()).get("toolUseId")
+            except (ValueError, AttributeError):
+                continue
+            if call:
+                found[str(call)] = one_effort(meta.with_name(meta.name.replace(".meta.json", ".jsonl")))
+        main.unlink()
+        shutil.rmtree(folder, ignore_errors=True)
+    return found
 
 
 def token_totals(result):
@@ -323,6 +363,7 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
         visible_after = run_visible_tests(task, work)
         added, deleted, files, unrelated = diff_stats(work, base_sha, art, task["relevant_files"])
         info = parse_transcript(art / "transcript.jsonl")
+        info["efforts"] = session_efforts(info["init"].get("session_id"))
     finally:  # whatever failed, the saved files must not keep private paths
         if not args.keep:
             shutil.rmtree(root, ignore_errors=True)

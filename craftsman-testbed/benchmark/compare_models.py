@@ -12,8 +12,8 @@ Models and effort are compared as observed, not as requested. Descriptive only: 
 Each record needs details.model_evidence, because aggregate modelUsage can't say which agent ran on what:
     {"parent": CALL, "specialists": [CALL + "agent"], "overrides": [setting names], "fallback": true|false}
     CALL = {"requested", "observed", "effort_requested", "effort_observed"}
-details.model_ids must name exactly the models observed. run_bench.py leaves effort_observed null, because the CLI
-does not document reporting it, so its own records are NOT COUNTED until it does.
+details.model_ids must name exactly the models observed. run_bench.py reads effort_observed from the session's saved
+replies; where they name none, it stays null and the run is NOT COUNTED.
 """
 import argparse
 import json
