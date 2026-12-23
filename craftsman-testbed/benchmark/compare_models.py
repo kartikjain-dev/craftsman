@@ -13,7 +13,7 @@ Each record needs details.model_evidence, because aggregate modelUsage can't say
     {"parent": CALL, "specialists": [CALL + "agent"], "overrides": [setting names], "fallback": true|false}
     CALL = {"requested", "observed", "effort_requested", "effort_observed"}
 details.model_ids must name exactly the models observed. run_bench.py reads effort_observed from the session's saved
-replies; where they name none, it stays null and the run is NOT COUNTED.
+replies; where one names none, or two differ, it stays null and the run is NOT COUNTED.
 """
 import argparse
 import json

@@ -383,7 +383,6 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
     art = out_dir / "artifacts" / run_id
     art.mkdir(parents=True)
     root = pathlib.Path(tempfile.mkdtemp(prefix="craftsman-bench-"))
-    efforts = {}
     try:
         work, base_sha = prepare_workdir(task, root)
         before, _ = run_hidden(task, work, root, "before")
@@ -394,13 +393,14 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
         added, deleted, files, unrelated = diff_stats(work, base_sha, art, task["relevant_files"])
         info = parse_transcript(art / "transcript.jsonl")
     finally:  # whatever failed, no saved session stays behind and the saved files keep no private paths
-        efforts = take_session(session_id_of(art / "transcript.jsonl"))
+        session = session_id_of(art / "transcript.jsonl")
         if not args.keep:
             shutil.rmtree(root, ignore_errors=True)
         for name in ("transcript.jsonl", "stderr.txt", "patch.diff"):
             p = art / name
             if p.is_file():
                 p.write_text(redact(p.read_text(errors="ignore")))
+        efforts = take_session(session)
     info["efforts"] = efforts
     (art / "commands.json").write_text(redact(json.dumps(info["commands"], indent=2)))
     (art / "checks.json").write_text(json.dumps({"before": before, "after": after, "stderr": redact(check_err)},
