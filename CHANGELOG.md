@@ -9,7 +9,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
-### Changed
+### Breaking
 - `spec_verify.py` moved from `scripts/` to `skills/spec-verification/scripts/`. If you call it by its path,
   change the path.
 
@@ -17,7 +17,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - The `spec-verification` skill works after an export to Codex. Before, it named a script that wasn't exported.
 - `craftsman-export` handles a skills folder whose path contains `|`, `&` or a backslash. Before, a `|` could make
   it write files to another folder. It refuses a path with `'''` or a control character before it writes anything.
-- With a relative `--skills-dir`, exported agents and skills name the full path, so they work from any folder.
+- With a relative `--skills-dir`, exported agents, skills and the manifest hold the full path. Before, agents and
+  skills only worked from one folder, and exporting or uninstalling from another folder could overwrite or delete
+  a skill there that has the same name.
 
 ## [0.16.0] - 2026-12-23
 
