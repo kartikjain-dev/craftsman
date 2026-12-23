@@ -7,6 +7,11 @@ set -uo pipefail
 
 TESTBED="$(cd "$(dirname "$0")" && pwd)"
 . "$TESTBED/check-slot.sh"; craftsman_take_check_slot  # at most two runs at once per machine
+# This run gates a merge: a filter, a short deadline or another copy of a script (or of the repository) left over
+# in a shell may not narrow or redirect it.
+unset CRAFTSMAN_EXPECTED_FAILURE_PATTERN CRAFTSMAN_KEEP_GOING CRAFTSMAN_VARIANTS CRAFTSMAN_MUTANT_ONLY \
+  CRAFTSMAN_GUARD_UNDER_TEST CRAFTSMAN_GUARD_PY_UNDER_TEST CRAFTSMAN_GUARD_DEADLINE_S \
+  STATE_AUDIT_PY REPO_INVENTORY_PY NODE_OPTIONS GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 PASS=0; FAIL=0
 
 # Seconds since the last result, so a slow check is visible in the log.
