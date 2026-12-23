@@ -147,7 +147,8 @@ class HappyPath(Case):
         for summary in ("adds the test:ci script", "the runtime: field is read twice", "the test: any problem exits 1",
                         "maps None -> 0", "run() -> exit path", "latest: a -> b", "unit-test: a -> b",
                         "adds the `test:ci` script", "renames the test:unit:fast task", "the runtime:lint job",
-                        "Runtime: O(n^2) -> O(n)", "the test: helper maps None -> 0"):
+                        "Runtime: O(n^2) -> O(n)", "the test: helper maps None -> 0",
+                        "the test: fixture maps user -> password"):
             with self.subTest(summary):
                 self.assertTrue(spec_verify.evidence_ref(f"src/a.py:12: {summary}", "x"))
 
