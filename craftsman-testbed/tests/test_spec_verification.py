@@ -159,6 +159,9 @@ class HappyPath(Case):
                       f"runtime:make smoke -> ok, {second}", f"runtime:make smoke, {second}", f"runtime:{second}",
                       f"runtime:make smoke =>ok; {second}", f"test:make test @{HEAD} ->exit 1; true @{HEAD} -> exit 0",
                       f"test:make test => exit 1; make lint @{HEAD} -> exit 0",
+                      f"runtime:ci -> ran `test:make test @{HEAD}` -> exit 1", f"runtime:ci -> (test:make test @{HEAD}) -> failed",
+                      f"runtime:ci -> test:make test @{HEAD}: -> exit 1", f"runtime:make smoke -> ok, test:make test @{HEAD} failed",
+                      f"runtime:make smoke -> ok, test:make test @{HEAD} exit 1",
                       "src/a.py:12: the test: proxy says make test -> FAIL-closed"):
             with self.subTest(entry):
                 with self.assertRaises(spec_verify.Refused):
@@ -174,7 +177,8 @@ class HappyPath(Case):
                       "runtime:make smoke -> smoke test: all routes 200 -> passed",
                       f"{passed}: covers auth::test::rejects_empty",
                       f"{passed}: covers auth::test::expired: empty token -> fails",
-                      f"runtime:npm run test:unit -> passed with ui-kit@{HEAD}", f"test:npm run test:unit @{HEAD} -> exit 0"):
+                      f"runtime:npm run test:unit -> passed with ui-kit@{HEAD}",
+                      f"runtime:npm run test:unit -> passed with ui-kit@{HEAD}, then deployed", f"test:npm run test:unit @{HEAD} -> exit 0"):
             with self.subTest(entry):
                 self.assertTrue(spec_verify.evidence_ref(entry, "x"))
 
