@@ -13,12 +13,6 @@
       "places": [
         {
           "path": "lending.py",
-          "start": 28,
-          "end": 29,
-          "code": "def place_hold"
-        },
-        {
-          "path": "lending.py",
           "start": 35,
           "end": 41,
           "code": "queue.append(member_id)"

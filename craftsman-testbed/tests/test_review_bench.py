@@ -107,7 +107,7 @@ class Scoring(unittest.TestCase):
 
     def test_a_finding_counts_for_one_defect_only(self):
         for line, requirement, found, decoys in ((20, "REQ-2", ["D2"], 0), (18, "REQ-1", ["D1"], 0), (20, None, ["D2"], 0),
-                                                 (17, None, ["D1"], 0), (19, None, [], 0), (22, None, [], 1),
+                                                 (17, None, ["D1"], 0), (19, None, ["D1"], 0), (22, None, [], 1),
                                                  (18, "REQ-3", ["D1"], 0), (17, "REQ-3", [], 0),  # another requirement: its own line only
                                                  (18, "REQ-2", ["D1"], 0), (19, "REQ-2", ["D2"], 0), (23, "REQ-1", [], 1), (90, "REQ-1", ["D1"], 0)):
             with self.subTest(line=line, requirement=requirement):
@@ -132,7 +132,7 @@ class Scoring(unittest.TestCase):
 
     def test_places_are_read_in_the_usual_spellings(self):
         for text in ("`app.py:11` is wrong", "**app.py:11** is wrong", "b/app.py:11 is wrong", "./app.py:11", "/tmp/x/repo/app.py:11",
-                     "other.py:1, app.py:11: wrong", "`app.py`:11", "app.py, line 11", "app.py lines 11-12", "REQ-1 is not met: five is refused"):
+                     "other.py:1, app.py:11: wrong", "`app.py`:11", "app.py, line 11", "app.py lines 11-12", "`app.py` (line 11)", "app.py, lines 1 to 11", "REQ-1 is not met: five is refused"):
             with self.subTest(text):
                 self.assertEqual(self.blind(blocking=[text])["found"], ["D1"])
         for path in ("b/app.py", "./app.py", "/tmp/x/repo/app.py", "`app.py`"):
@@ -147,6 +147,25 @@ class Scoring(unittest.TestCase):
         truth = {"defects": [dict(self.NEAR["defects"][0], requirements=["REQ-1", "REQ-2"])], "decoys": []}
         got = self.blind([{"requirement_id": q, "evidence": ["app.py:18"]} for q in ("REQ-1", "REQ-2")], truth=truth)
         self.assertEqual((got["found"], got["false"]), (["D1"], []))
+
+    def test_a_claim_scores_the_same_with_a_line_and_with_its_whole_function(self):
+        truth = {"defects": [{"id": "D1", "requirements": ["REQ-1"], "places": [{"path": "app.py", "start": 14, "end": 16}]}],
+                 "decoys": [{"path": "app.py", "start": 22, "end": 23}]}
+        for requirement, lines, want in (("REQ-2", ("22", "11-25"), ([], 1)), ("REQ-2", ("12", "10-18"), ([], 0)),
+                                         ("REQ-2", ("15", "13-18"), (["D1"], 0)), ("REQ-1", ("15", "11-25"), (["D1"], 0))):
+            for line in lines:
+                with self.subTest(requirement=requirement, line=line):
+                    got = self.blind([{"requirement_id": requirement, "evidence": [f"app.py:{line}"]}], truth=truth)
+                    self.assertEqual((got["found"], got["decoys"]), want)
+
+    def test_a_right_finding_beside_a_decoy_is_not_lost(self):
+        self.assertEqual(self.review(self.finding(line=57, requirement="REQ-1"))["found"], ["D1"])
+        self.assertEqual(self.review(self.finding(line=60, requirement="REQ-1"))["decoys"], 1)
+
+    def test_merging_does_not_depend_on_the_order(self):
+        blocking = ["app.py:200: REQ-3 is not met", "app.py:300: REQ-3 is not met", "REQ-3 is not met"]
+        for order in (blocking, blocking[::-1]):
+            self.assertEqual(len(self.blind(blocking=order)["false"]), 2)
 
     def test_a_find_without_a_line_says_so(self):
         got = self.review(self.finding(line=11), self.finding(line=200, requirement="REQ-1"))

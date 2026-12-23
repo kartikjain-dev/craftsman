@@ -17,9 +17,11 @@ Rules for scoring, the same for each way and fixed before the first measured run
   - An item of `review` is a finding of MEDIUM or above at high or medium confidence. An item of the other two is a
     requirement that is partial, missing or contradicted, an unexpected behaviour, or a blocking finding.
   - An item points at one defect at most. Where it cites decides first: the nearest defect or decoy (right code that
-    looks wrong) within 3 lines of a line it cites. If it names a requirement, a defect that does not break that one
-    counts only when its own lines are cited. Equally near: first the defect that breaks the named requirement, then
-    a defect before a decoy, and of two such defects neither. A citation of more than 15 lines points at nothing.
+    looks wrong) within 3 lines of a line it cites, a defect before a decoy and the one listed first when equally
+    near. A citation of more than 15 lines points at nothing.
+  - An item that names a requirement a listed defect breaks points at a decoy only when it cites the decoy's own lines.
+    A defect that does not break the named requirement counts only when its own lines are cited, with no line further
+    than 3 away, and no decoy is. So a claim about a whole function scores like the same claim about one line.
   - If it cites nothing that near, it points at the defect that breaks the requirement it names. The report marks such
     a find "by requirement only".
   - A defect no item points at is a miss. An item that points at no defect is a false finding, until a person has
@@ -60,7 +62,7 @@ REPO_NAME = "example/project"
 UNMET = ("partial", "missing", "contradicted")
 DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none",
         "--src-prefix=a/", "--dst-prefix=b/"]
-PLACE = re.compile(r"((?:[\w.@+-]*/)*[\w.@+-]+\.[A-Za-z]\w*)[`*]*(?::|,? lines? )(\d+)(?:-(\d+))?")
+PLACE = re.compile(r"((?:[\w.@+-]*/)*[\w.@+-]+\.[A-Za-z]\w*)[`*]*(?::|,? \(?lines? )(\d+)(?:(?:-| to )(\d+))?")
 
 spec = importlib.util.spec_from_file_location("spec_verify", SKILL / "scripts" / "spec_verify.py")
 sv = importlib.util.module_from_spec(spec)
@@ -367,17 +369,27 @@ def tests_only(item):
     return bool(item["places"]) and all(p.startswith("tests/") for p, _, _ in item["places"])
 
 
+def cites_only(item, defect):
+    """Whether a citation covers a line of the defect and none further than SLACK away from it."""
+    return any(any(p == q["path"] and a <= q["end"] and q["start"] <= b for q in defect["places"])
+               and all(any(p == q["path"] and q["start"] - SLACK <= n <= q["end"] + SLACK for q in defect["places"])
+                       for n in range(a, b + 1)) for p, a, b in item["places"])
+
+
 def points_at(item, truth, broken=()):
     """The id of the defect an item points at, "decoy" or None, and whether only the requirement says so.
     `broken`: requirements whose designed test proves nothing."""
-    asked = item["requirement"]
+    asked, near = item["requirement"], []
     breaks = [d for d in truth["defects"] if asked in d["requirements"]]
-    near = [(gap, d not in breaks, d["id"]) for d in truth["defects"] for gap in (distance(item, p) for p in d["places"])
-            if gap == 0 or gap and (d in breaks or not asked)]
-    near += [(gap, 2, "decoy") for gap in (distance(item, d) for d in truth["decoys"]) if gap is not None]
+    for n, d in enumerate(truth["defects"]):
+        gap = min((g for g in (distance(item, p) for p in d["places"]) if g is not None), default=None)
+        if gap is not None and (d in breaks or not asked):
+            near.append((gap, 0, n, d["id"]))
+        elif cites_only(item, d):
+            near.append((0, 2, n, d["id"]))
+    near += [(g, 1, 0, "decoy") for g in (distance(item, d) for d in truth["decoys"]) if g == 0 or g and not breaks]
     if near:
-        best = {n[2] for n in near if n[:2] == min(near)[:2]}
-        return (best.pop() if len(best) == 1 else None), False
+        return min(near)[-1], False
     if breaks and asked not in broken and not tests_only(item):
         return breaks[0]["id"], True
     return None, False
@@ -398,9 +410,7 @@ def score(arm, answer, truth, broken=()):
         i["at"], i["by_requirement_only"] = points_at(i, truth, broken)
     hits = [i for i in items if i["at"] not in (None, "decoy")]
     remarks, wrong = [], []
-    for i in items:
-        if i in hits:
-            continue
+    for i in sorted((i for i in items if i not in hits), key=lambda i: not i["places"]):
         twin = next((w for w in wrong if same(i, w)), None)
         if tests_only(i):
             remarks.append(i)

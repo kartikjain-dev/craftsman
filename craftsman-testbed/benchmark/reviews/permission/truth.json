@@ -13,12 +13,6 @@
       "places": [
         {
           "path": "claims.py",
-          "start": 46,
-          "end": 49,
-          "code": "def approve_many"
-        },
-        {
-          "path": "claims.py",
           "start": 55,
           "end": 60,
           "code": "claim.team != user.team"
@@ -27,13 +21,5 @@
       "why": "approve_many re-implements the check with role and team only, leaving out the rule in policy.can_approve that nobody approves a claim they filed"
     }
   ],
-  "decoys": [
-    {
-      "path": "claims.py",
-      "start": 51,
-      "end": 51,
-      "code": "dict.fromkeys(claim_ids)",
-      "why": "dict.fromkeys drops repeated ids while keeping their order"
-    }
-  ]
+  "decoys": []
 }
