@@ -53,9 +53,10 @@ export HOME="$PROJ/home"; mkdir -p "$HOME"
 
 # hook_json <tool> <cwd> [<name> <value> ...]: the hook input for one call
 hook_json() { "$PY" -c 'import json,sys; t,c,*a=sys.argv[1:]; print(json.dumps({"tool_name":t,"tool_input":dict(zip(a[::2],a[1::2])),"cwd":c}))' "$@"; }
-# Windows limits a command line to 32767 characters, so a longer command reaches Python on stdin there.
+# Windows limits a command line to 32767 characters, and quoting it can double a command's length there,
+# so a long one reaches Python on stdin.
 json_bash() {
-  if [ "${#1}" -le 30000 ]; then hook_json Bash "$PROJ" command "$1"
+  if [ "${#1}" -le 15000 ]; then hook_json Bash "$PROJ" command "$1"
   else printf '%s' "$1" | "$PY" -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.stdin.buffer.read().decode("utf-8","surrogateescape")},"cwd":sys.argv[1]}))' "$PROJ"
   fi
 }

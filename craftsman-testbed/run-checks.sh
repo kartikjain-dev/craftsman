@@ -160,10 +160,11 @@ rm -f "$IF_LOG"
 # (no-op, mandatory boundaries removed, self-approval, mode ignored, no version
 # binding, fail-open without python, empty preflight, permissive validator).
 NC_LOG="$(mktemp)"
-if [[ "${CRAFTSMAN_SKIP_NEGATIVE_CONTROLS:-}" == 1 ]]; then
-  # For CI on Windows, where the controls run in parts on machines of their own.
+# Only hosted CI may leave them out or run a part (on Windows they run on machines of their own): a variable
+# left over in a shell must not shorten the check that gates a merge.
+if [[ "${CRAFTSMAN_SKIP_NEGATIVE_CONTROLS:-}" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
   echo "SKIP: integration-first negative controls — CRAFTSMAN_SKIP_NEGATIVE_CONTROLS=1"
-elif bash "$TESTBED/integration-first/negative-controls.sh" >"$NC_LOG" 2>&1; then
+elif CRAFTSMAN_MUTANT_SHARD= bash "$TESTBED/integration-first/negative-controls.sh" >"$NC_LOG" 2>&1; then
   if grep -q '^SKIP' "$NC_LOG"; then
     echo "SKIP: integration-first negative controls — $(grep '^SKIP' "$NC_LOG" | head -1)"
   else

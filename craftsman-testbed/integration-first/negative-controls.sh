@@ -129,6 +129,13 @@ run_mutant() {
   fi
 }
 py_mutant() { run_mutant guard "$@"; }
+# posix_mutant breaks code that only a POSIX system runs (the one-process git reader; Windows takes another path),
+# so only there does a check exist that can catch it (see "if POSIX" in check-hooks.sh). Elsewhere it isn't run.
+NOT_HERE=0; POSIX=""
+"$PY" -c 'import os,sys; sys.exit(os.name == "nt")' && POSIX=1
+posix_mutant() {
+  if [ -n "$POSIX" ]; then py_mutant "$@"; else NOT_HERE=$((NOT_HERE+1)); fi
+}
 hook_mutant() { run_mutant hook "$@"; }
 # Since US-286 a policy read is judged twice: by the older per-command checks and by the allow-list for the whole
 # line (Scan.steady). Breaking one of the checks below alone changes no answer in these checks, so these controls switch the
@@ -255,16 +262,16 @@ py_mutant "git environment trusted (Codex 3)" "GIT-OBJECTS" '" if k.upper() not 
 
 # The one-process reader (BATCH-READ): each branch of _Batch.ask and once().
 py_mutant "a name with a line break sent to the batch reader (BATCH-READ)" "BATCH-READ" '"if not name or any(c in name for c in \"\\n\\r\\0\"):"' '"if not name:"'
-py_mutant "a new git process for every request (BATCH-READ)" "BATCH-READ" '"        p = cls.procs.get(root)\n"' '"        p = None\n"'
-py_mutant "a dead git process kept and written to (BATCH-READ)" "BATCH-READ" '"if p is None or p.poll() is not None:"' '"if p is None:"'
-py_mutant "a stalled git left running after the time limit (BATCH-READ)" "BATCH-READ" '"                    p.kill()\n"' '""'
-py_mutant "a stalled git kept for the next request (BATCH-READ)" "BATCH-READ" '"                    cls.procs.pop(root, None)\n                    raise subprocess.TimeoutExpired"' '"                    raise subprocess.TimeoutExpired"'
-py_mutant "a git that ended kept for the next request (BATCH-READ)" "BATCH-READ" '"                    cls.procs.pop(root, None)\n                    raise OSError(\"git cat-file --batch ended\")"' '"                    raise OSError(\"git cat-file --batch ended\")"'
-py_mutant "a failed write to git kept for the next request (BATCH-READ)" "BATCH-READ" '"        except OSError:\n            cls.procs.pop(root, None)\n            raise\n"' '"        except OSError:\n            raise\n"'
-py_mutant "a 3 s limit stretched to 8 s (BATCH-READ)" "BATCH-READ" '"time.monotonic() + 3, p.stdout.fileno()"' '"time.monotonic() + 8, p.stdout.fileno()"'
+posix_mutant "a new git process for every request (BATCH-READ)" "BATCH-READ" '"        p = cls.procs.get(root)\n"' '"        p = None\n"'
+posix_mutant "a dead git process kept and written to (BATCH-READ)" "BATCH-READ" '"if p is None or p.poll() is not None:"' '"if p is None:"'
+posix_mutant "a stalled git left running after the time limit (BATCH-READ)" "BATCH-READ" '"                    p.kill()\n"' '""'
+posix_mutant "a stalled git kept for the next request (BATCH-READ)" "BATCH-READ" '"                    cls.procs.pop(root, None)\n                    raise subprocess.TimeoutExpired"' '"                    raise subprocess.TimeoutExpired"'
+posix_mutant "a git that ended kept for the next request (BATCH-READ)" "BATCH-READ" '"                    cls.procs.pop(root, None)\n                    raise OSError(\"git cat-file --batch ended\")"' '"                    raise OSError(\"git cat-file --batch ended\")"'
+posix_mutant "a failed write to git kept for the next request (BATCH-READ)" "BATCH-READ" '"        except OSError:\n            cls.procs.pop(root, None)\n            raise\n"' '"        except OSError:\n            raise\n"'
+posix_mutant "a 3 s limit stretched to 8 s (BATCH-READ)" "BATCH-READ" '"time.monotonic() + 3, p.stdout.fileno()"' '"time.monotonic() + 8, p.stdout.fileno()"'
 py_mutant "Windows reads through the persistent process (BATCH-READ)" "BATCH-READ" '"        if os.name == \"nt\":\n            return cls.once(root, name)\n"' '""'
 py_mutant "the one-process reader returns the trailing newline too (BATCH-READ)" "BATCH-READ" '"return parts[0], parts[1], rest[:int(parts[2])]"' '"return parts[0], parts[1], rest"'
-py_mutant "the batch process gets the whole environment (BATCH-READ)" "BATCH-READ" '"stderr=subprocess.DEVNULL, bufsize=0, env=_git_env()"' '"stderr=subprocess.DEVNULL, bufsize=0"'
+posix_mutant "the batch process gets the whole environment (BATCH-READ)" "BATCH-READ" '"stderr=subprocess.DEVNULL, bufsize=0, env=_git_env()"' '"stderr=subprocess.DEVNULL, bufsize=0"'
 py_mutant "_rev answers for a commit it could not read (BATCH-READ)" "BATCH-READ" '"    except Exception:\n        return None\n\n\ndef base_commit"' '"    except Exception:\n        return \"0\" * 40\n\n\ndef base_commit"'
 
 # A glob folder and a `..` after it (NESTED-CLIMB).
@@ -569,18 +576,20 @@ for ((n = 1; n <= MUTANTS; n++)); do
 done
 
 # Every control written above must have run and been counted once.
-DECLARED="$(grep -cE '^(py_mutant|below_steady|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
+DECLARED="$(grep -cE '^(py_mutant|posix_mutant|below_steady|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
+[ "$NOT_HERE" -eq 0 ] || echo "NOTE: $NOT_HERE of $DECLARED controls break code that only a POSIX system runs; macOS and Linux run them"
+EXPECTED=$((DECLARED - NOT_HERE))  # what a full run runs here
 if [ -n "$ONLY$SHARD" ]; then
   [ $((PASS+FAIL)) -eq $((SELECTED+1)) ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $((SELECTED+1)) were selected"; FAIL=$((FAIL+1)); }
   # The parts only add up to the full set when each of them saw every declared control (+1: the no-op guard).
-  [ $((SEEN+1)) -eq "$DECLARED" ] || { echo "FAIL: $((SEEN+1)) controls were reached, $DECLARED are declared"; FAIL=$((FAIL+1)); }
+  [ $((SEEN+1)) -eq "$EXPECTED" ] || { echo "FAIL: $((SEEN+1)) controls were reached, $EXPECTED are declared for this system"; FAIL=$((FAIL+1)); }
   echo "SKIP: negative controls — partial run of $((SELECTED+1)) of $DECLARED (${ONLY:+CRAFTSMAN_MUTANT_ONLY=$ONLY }${SHARD:+CRAFTSMAN_MUTANT_SHARD=$SHARD}); the full set runs at merge"
   echo "negative controls, partial: $PASS caught, $FAIL failed in ${SECONDS}s."
   [ "$FAIL" -eq 0 ]
   exit
 fi
-[ $((PASS+FAIL)) -eq "$DECLARED" ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $DECLARED are declared"; FAIL=$((FAIL+1)); }
+[ $((PASS+FAIL)) -eq "$EXPECTED" ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $EXPECTED are declared for this system"; FAIL=$((FAIL+1)); }
 
 echo ""
-echo "negative controls: $PASS of $DECLARED caught, $FAIL failed."
-[ "$PASS" -eq "$DECLARED" ] && [ "$FAIL" -eq 0 ]
+echo "negative controls: $PASS of $EXPECTED caught, $FAIL failed."
+[ "$PASS" -eq "$EXPECTED" ] && [ "$FAIL" -eq 0 ]
