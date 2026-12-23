@@ -55,6 +55,8 @@ class Record(unittest.TestCase):
     maxDiff = None
 
     def record(self, events, arm="craftsman", model=OPUS, effort="medium", label=None, env=None, also="true"):
+        if os.name == "nt":
+            self.skipTest("the fake CLI is a shell script, which Windows can't start")
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "events").write_text("".join(json.dumps(e) + "\n" for e in events))
@@ -300,6 +302,7 @@ class Record(unittest.TestCase):
                          {"the requested effort was not observed", "observed parent effort is not recorded for every run"})
 
 
+@unittest.skipIf(os.name == "nt", "POSIX signals, ps and a shell script as the fake CLI")
 class Interrupted(unittest.TestCase):
     """Stopping the runner must stop the agent too: it would keep spending and write after the redaction."""
 

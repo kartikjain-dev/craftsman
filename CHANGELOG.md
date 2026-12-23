@@ -9,6 +9,16 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Changed
+- The hosted Windows checks run the negative controls in 12 parts on separate runners (`CRAFTSMAN_MUTANT_SHARD=I/N`).
+  In one job they did not finish in three hours.
+
+### Fixed
+- The repository scan crashed on a Windows console when a file held a character the console cannot print; it now
+  prints that character escaped.
+- A hook check with a very long command failed on Windows: the test passed the command as an argument, past the limit
+  of a Windows command line.
+
 ## [0.18.1] - 2026-12-23
 
 ### Added
