@@ -1,5 +1,5 @@
 ---
-description: Carry one goal through the craftsman pipeline with a single approved run brief — decide small reversible choices, park blocked pieces and continue, cap reviews, checkpoint each step, and report decisions, parked work and open questions at the end.
+description: "Carry one goal through the pipeline on a single approved run brief, parking blocked pieces, and report at the end."
 argument-hint: <the goal to carry through>
 ---
 

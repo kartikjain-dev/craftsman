@@ -1,6 +1,6 @@
 ---
 name: commit-craft
-description: Use before any git commit, branch, or pull request — defines the project's conventions for atomic commits, message format, branch naming, and PR hygiene so history stays navigable, bisectable, and safe to ship.
+description: "Use before any git commit, branch or pull request: atomic commits, message format, branch naming and PR hygiene."
 ---
 
 # Commit Craft

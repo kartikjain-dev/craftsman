@@ -1,6 +1,6 @@
 ---
 name: graphify-recurring-bugs
-description: Use during root-cause investigation of any bug in a project that has graphify-out/graph.json — surfaces related code before grepping, flags likely duplicates of existing KNOWN_ISSUES.md entries before filing a new one, and when a match lands on a resolved entry surfaces its recorded fix so a known-good fix can be reused. No-op in any project without a built graph.
+description: "Use when root-causing a bug in a project with graphify-out/graph.json: finds related code before grepping, flags likely duplicates of KNOWN_ISSUES.md entries and surfaces recorded fixes. No-op without a graph."
 ---
 
 # Graphify-Aware Recurring Bugs

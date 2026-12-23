@@ -1,6 +1,6 @@
 ---
 name: ideation-first
-description: "Use before planning a new feature or greenfield refactor whose requirements aren't yet pinned down — clarifies intent through questions and ends with a scope brief the planner can build on. Runs at two depths: quick (3–5 questions, the default) and deep (a full requirements interview producing a numbered spec, used by /craftsman:discover or when asked for thorough requirements)."
+description: "Use before planning a new feature or greenfield refactor whose requirements aren't pinned down: clarifying questions ending in a scope brief, quick (default) or deep (numbered spec, for /craftsman:discover or thorough requirements)."
 ---
 
 # Ideation First

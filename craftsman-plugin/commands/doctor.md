@@ -1,5 +1,5 @@
 ---
-description: Check the local craftsman install for known silent-failure conditions — Git Bash availability, graphify graph status, the Windows python3 Store-stub trap, and whether Claude Code's sandbox is configured with default-deny network — and list the hooks, MCP servers and permissions the repository brings, showing only what changed since you accepted them. Prints OK or MISSING for each (CHANGED or UNREADABLE for the repository check). Pass --fix to remediate detected issues, each one confirmed before it runs.
+description: "Check the local Craftsman install for silent failures and list the hooks, MCP servers and permissions the repository brings. --fix repairs, confirming each."
 argument-hint: "[--fix]  (no args = diagnostic only)"
 ---
 

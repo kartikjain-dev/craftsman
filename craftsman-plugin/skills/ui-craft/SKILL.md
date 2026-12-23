@@ -1,6 +1,6 @@
 ---
 name: ui-craft
-description: Use before writing or changing any UI — screens, components, styling, layout, theming, transitions — in any framework (Compose, Flutter, React, SwiftUI, web), and when asked to modernize or speed up an existing UI. Framework-adaptive modern-UI craft — design-token discipline, target awareness (desktop web, mobile web, native app), accessibility, keyboard operability and interaction states, responsive layout, text scaling, state-driven UI, purposeful motion and transitions, rendering and startup performance.
+description: "Use before writing or changing any UI (screens, components, styling, layout, theming, transitions) in any framework (Compose, Flutter, React, SwiftUI, web), and to modernize or speed up an existing UI. Covers design tokens, accessibility, interaction states, responsive layout, motion and performance."
 ---
 
 # UI Craft
