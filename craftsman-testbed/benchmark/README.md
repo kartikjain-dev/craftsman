@@ -65,7 +65,7 @@ Both arms run `claude -p <prompt> --output-format stream-json --verbose` with th
   directory. The explicit tool list permits file inspection, editing, skills and subagents.
 - `--permission-mode acceptEdits` permits edits for the task. The harness runs the tests separately.
 - `--strict-mcp-config` and `--disallowedTools mcp__*` disable MCP tools in both arms.
-- `--no-session-persistence` gives each run a fresh session.
+- Each run is a new session. The CLI saves it, and the runner removes its transcripts afterwards (see below).
 - `--forward-subagent-text` puts subagent text in the transcript, so each agent's messages name its model.
 
 See the [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference) for flag details.
@@ -118,9 +118,10 @@ brief, and the requested and observed model and effort. Each arm's model labels 
   counted.
 - The models in `modelUsage` must be exactly the ones the agents' messages name. A helper model that
   belongs to no agent makes the run `unknown`.
-- The CLI's output names no effort, but the replies it saves do. The runner saves each session, reads the effort
-  from it into `effort_observed` and removes that session's files; an interrupted run can leave them behind.
-  The field is not documented, so where it is missing the run is `NOT COUNTED`.
+- The CLI's output names no effort, but the replies it saves do. The runner reads it from the saved session into
+  `effort_observed` and removes that session's transcripts, however the run ends; a killed runner can leave them
+  behind. The field is not documented: where a reply lacks it, the run is `NOT COUNTED`. What it says for a model
+  that ignores the effort asked for has not been checked.
 
 ## Comparing ways of reviewing
 

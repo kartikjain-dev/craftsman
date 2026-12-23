@@ -5,8 +5,9 @@
 
 On Windows the export script runs in Git for Windows' bash, and the exported skills go to the
 project's own `.agents/skills`: Codex there asks the system for the user's folder, so HOME cannot move it.
+Codex still reads the real `~/.agents/skills`, so the check fails if it offers a Craftsman skill before the export.
 
-No login, no model call, and nothing outside a temporary directory is written. With no names it checks
+No login and no model call. What it installs goes into a temporary directory. With no names it checks
 both CLIs. A CLI that is not installed is reported as SKIP and makes the run fail, so a missing tool is
 never read as a pass; name only the CLIs you want checked to leave one out.
 """
@@ -83,8 +84,14 @@ def codex(home, env):
         skills = project / ".agents/skills"
         # Relative to the project: the export script reads `C:/...` as a relative path.
         where, note = ["--skills-dir", ".agents/skills"], ", skills loaded from the project folder"
-    seen = lambda: run(env, "codex", "debug", "prompt-input", cwd=project)  # noqa: E731
+    # CODEX_HOME moves Codex's own folder on every system. The export script does not get it: it reads a
+    # Windows path as relative.
+    (home / ".codex").mkdir(exist_ok=True)  # Codex refuses a CODEX_HOME that does not exist
+    codex_env = {**env, "CODEX_HOME": str(home / ".codex")}
+    seen = lambda: run(codex_env, "codex", "debug", "prompt-input", cwd=project)  # noqa: E731
     skill_line = lambda name: re.compile(rf"(?m)(?:^|\\n)- {re.escape(name)}: ")  # noqa: E731
+    before = seen()
+    same("skills before export", {s for s in SKILLS if skill_line(s).search(before)}, set())
     run(env, *export, "codex", *where, cwd=project)
     same("agent files", {p.stem.removeprefix("craftsman_").replace("_", "-") for p in (home / ".codex/agents").glob("craftsman_*.toml")}, AGENTS)
     prompt = seen()

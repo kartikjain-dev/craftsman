@@ -217,8 +217,12 @@ class Record(unittest.TestCase):
         sid = "11111111-2222-3333-4444-555555555555"
         folder = config / "projects" / "work" / sid / "subagents"
         folder.mkdir(parents=True, exist_ok=True)
-        replies = lambda efforts: "".join(json.dumps({"type": "assistant", "effort": e, "message": {}}) + "\n" for e in efforts)
-        (folder.parent.with_suffix(".jsonl")).write_text(replies(parent))
+        replies = lambda efforts: "".join(json.dumps({"type": "assistant", "message": {}, **({"effort": e} if e else {})}) + "\n"
+                                          for e in efforts)
+        # A CLI notice and a reply in an unexpected shape, which must not change what is read.
+        odd = [{"type": "assistant", "effort": "low", "message": {"model": "<synthetic>"}},
+               {"type": "assistant", "effort": parent[0], "message": "text"}]
+        (folder.parent.with_suffix(".jsonl")).write_text(replies(parent) + "".join(json.dumps(o) + "\n" for o in odd))
         if specialist:
             (folder / "agent-1.meta.json").write_text(json.dumps({"toolUseId": "t1"}))
             (folder / "agent-1.jsonl").write_text(replies(specialist))
@@ -243,6 +247,31 @@ class Record(unittest.TestCase):
         e = self.saved(["medium", "high"])
         self.assertIsNone(e["parent"]["effort_observed"])
 
+    def test_a_reply_without_an_effort_gives_no_effort(self):
+        self.assertIsNone(self.saved(["medium", None])["parent"]["effort_observed"])
+
+    def test_only_the_run_own_session_is_removed(self):
+        with tempfile.TemporaryDirectory() as config:
+            others = []
+            for project in ("work", "other"):
+                other = Path(config) / "projects" / project / "99999999-2222-3333-4444-555555555555"
+                (other / "subagents").mkdir(parents=True)
+                for path in (other.with_suffix(".jsonl"), other / "subagents" / "agent-9.jsonl"):
+                    path.write_text("{}\n")
+                    others.append(path)
+            events = stream(message(OPUS, TEXT))
+            events[0]["session_id"] = self.saved_session(Path(config), ["medium"], ["high"])
+            self.record(events, env={"CLAUDE_CONFIG_DIR": config})
+            self.assertEqual(sorted(Path(config).rglob("*.jsonl")), sorted(others))
+
+    def test_a_run_that_fails_after_the_agent_still_removes_its_session(self):
+        with tempfile.TemporaryDirectory() as config, mock.patch.object(rb, "diff_stats", side_effect=RuntimeError("boom")):
+            events = stream(message(OPUS, TEXT))
+            events[0]["session_id"] = self.saved_session(Path(config), ["medium"])
+            record = self.record(events, env={"CLAUDE_CONFIG_DIR": config})
+            self.assertEqual(record["exit_status"], "harness_error")
+            self.assertEqual(list(Path(config).rglob("*")), [Path(config) / "projects"])
+
     def test_a_session_id_that_is_not_one_touches_no_file(self):
         e = self.saved(["medium"], session="*")
         self.assertIsNone(e["parent"]["effort_observed"])
@@ -260,7 +289,7 @@ class Record(unittest.TestCase):
         self.assertEqual(cm.compare(recs, "a", "b", "model", 2)[0]["reasons"], [])
 
     def test_the_scorer_reads_runner_records(self):
-        """Everything matches; only the effort the CLI doesn't report keeps them from counting."""
+        """Everything matches; these runs saved no session, so only the missing effort keeps them from counting."""
         recs = []
         for arm, model in (("a", "claude-opus-5-5"), ("b", OPUS)):
             for i in range(2):

@@ -139,7 +139,7 @@ def claude_cmd(args, arm, prompt):
     cmd = [args.claude, "-p", prompt, "--output-format", "stream-json", "--verbose",
            "--model", args.model, "--restricted", "--permission-mode", "acceptEdits",
            "--tools", "Read,Glob,Grep,Edit,Write,Skill,Agent",
-           "--disallowedTools", "mcp__*", "--strict-mcp-config",  # the session is saved: see session_efforts
+           "--disallowedTools", "mcp__*", "--strict-mcp-config",  # the session is saved: see take_session
            "--forward-subagent-text"]  # without it, an agent that only writes text leaves no message naming its model
     if args.effort:
         cmd += ["--effort", args.effort]
@@ -194,7 +194,7 @@ def agent_defaults(kind):
 def model_evidence(info, model, effort):
     """Which model each agent was asked to use and which one its messages name (see compare_models.py).
 
-    The effort comes from the session's own files (session_efforts). The CLI reports no fallback event, so a fallback
+    The effort comes from the session's own files (take_session). The CLI reports no fallback event, so a fallback
     is one agent's messages naming more than one model."""
     if not info["models"].get(None) or set(info["models"]) - {None} - {call[0] for call in info["agent_calls"]}:
         return None  # no parent message, or messages from an agent whose call was not seen
@@ -217,24 +217,49 @@ def evidence_call(asked, seen, effort):
 
 
 def one_effort(path):
-    """The one effort the saved replies in this file name; None when they name none, or more than one."""
+    """The effort every saved reply in this file names; None when one names none, or two differ."""
+    try:
+        lines = path.read_text(errors="ignore").splitlines()
+    except OSError:
+        return None
     seen = set()
-    for line in path.read_text(errors="ignore").splitlines() if path.is_file() else []:
+    for line in lines:
         try:
             reply = json.loads(line)
         except ValueError:
             continue
-        if isinstance(reply, dict) and reply.get("type") == "assistant" and isinstance(reply.get("effort"), str):
-            if (reply.get("message") or {}).get("model") != "<synthetic>":
-                seen.add(reply["effort"])
+        if not isinstance(reply, dict) or reply.get("type") != "assistant":
+            continue
+        message = reply.get("message")
+        if isinstance(message, dict) and message.get("model") == "<synthetic>":  # a CLI notice, no model ran
+            continue
+        effort = reply.get("effort")
+        seen.add(effort if isinstance(effort, str) else None)
     return seen.pop() if len(seen) == 1 else None
 
 
-def session_efforts(session_id):
-    """The effort of each agent in one session, keyed by the call that started it (None: the parent).
+def session_id_of(path):
+    """The session the CLI started, from the first event of its output; None when the output names none."""
+    try:
+        lines = path.read_text(errors="ignore").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init":
+            return event.get("session_id")
+    return None
 
-    The output stream names no effort, but the CLI stamps it on each reply it saves. The runner reads it from the
-    session's own files and then removes them, so a finished run leaves nothing in the account's history."""
+
+def take_session(session_id):
+    """Returns the effort of each agent in one session, keyed by the call that started it (None: the parent), and
+    removes that session's transcripts.
+
+    The output stream names no effort, but the CLI stamps it on each reply it saves. This never fails the run: what
+    cannot be read gives no effort, and what cannot be removed stays."""
     try:
         session_id = str(uuid.UUID(session_id))  # it becomes part of a path that gets removed
     except (TypeError, ValueError, AttributeError):
@@ -247,12 +272,16 @@ def session_efforts(session_id):
         for meta in folder.glob("subagents/*.meta.json"):
             try:
                 call = json.loads(meta.read_text()).get("toolUseId")
-            except (ValueError, AttributeError):
+            except (OSError, ValueError, AttributeError):
                 continue
             if call:
                 found[str(call)] = one_effort(meta.with_name(meta.name.replace(".meta.json", ".jsonl")))
-        main.unlink()
         shutil.rmtree(folder, ignore_errors=True)
+        try:
+            main.unlink()
+            main.parent.rmdir()  # succeeds only when no other session is in it
+        except OSError:
+            pass
     return found
 
 
@@ -354,6 +383,7 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
     art = out_dir / "artifacts" / run_id
     art.mkdir(parents=True)
     root = pathlib.Path(tempfile.mkdtemp(prefix="craftsman-bench-"))
+    efforts = {}
     try:
         work, base_sha = prepare_workdir(task, root)
         before, _ = run_hidden(task, work, root, "before")
@@ -363,14 +393,15 @@ def one_run(args, task, arm, out_dir, redact, cli_version, harness_sha):
         visible_after = run_visible_tests(task, work)
         added, deleted, files, unrelated = diff_stats(work, base_sha, art, task["relevant_files"])
         info = parse_transcript(art / "transcript.jsonl")
-        info["efforts"] = session_efforts(info["init"].get("session_id"))
-    finally:  # whatever failed, the saved files must not keep private paths
+    finally:  # whatever failed, no saved session stays behind and the saved files keep no private paths
+        efforts = take_session(session_id_of(art / "transcript.jsonl"))
         if not args.keep:
             shutil.rmtree(root, ignore_errors=True)
         for name in ("transcript.jsonl", "stderr.txt", "patch.diff"):
             p = art / name
             if p.is_file():
                 p.write_text(redact(p.read_text(errors="ignore")))
+    info["efforts"] = efforts
     (art / "commands.json").write_text(redact(json.dumps(info["commands"], indent=2)))
     (art / "checks.json").write_text(json.dumps({"before": before, "after": after, "stderr": redact(check_err)},
                                                 indent=2))
