@@ -132,7 +132,7 @@ class Scoring(unittest.TestCase):
 
     def test_places_are_read_in_the_usual_spellings(self):
         for text in ("`app.py:11` is wrong", "**app.py:11** is wrong", "b/app.py:11 is wrong", "./app.py:11", "/tmp/x/repo/app.py:11",
-                     "other.py:1, app.py:11: wrong", "`app.py`:11", "app.py, line 11", "app.py lines 11-12", "`app.py` (line 11)", "app.py, lines 1 to 11", "REQ-1 is not met: five is refused"):
+                     "other.py:1, app.py:11: wrong", "`app.py`:11", "app.py, line 11", "app.py lines 11-12", "`app.py` (line 11)", "app.py, lines 1 to 11", "app.py:1–11 is wrong", "app.py(line 11)", "app.py: line 11", "REQ-1 is not met: five is refused"):
             with self.subTest(text):
                 self.assertEqual(self.blind(blocking=[text])["found"], ["D1"])
         for path in ("b/app.py", "./app.py", "/tmp/x/repo/app.py", "`app.py`"):
@@ -157,6 +157,10 @@ class Scoring(unittest.TestCase):
                 with self.subTest(requirement=requirement, line=line):
                     got = self.blind([{"requirement_id": requirement, "evidence": [f"app.py:{line}"]}], truth=truth)
                     self.assertEqual((got["found"], got["decoys"]), want)
+
+    def test_a_find_that_also_covers_a_decoy_says_so(self):
+        got = self.blind(blocking=["app.py:18-24 is wrong", "app.py:20 is wrong"], truth=self.NEAR)
+        self.assertEqual([h["on_a_decoy_too"] for h in got["hits"]], [True, False])
 
     def test_a_right_finding_beside_a_decoy_is_not_lost(self):
         self.assertEqual(self.review(self.finding(line=57, requirement="REQ-1"))["found"], ["D1"])
@@ -236,6 +240,7 @@ class EndToEnd(unittest.TestCase):
         line = next(ln for ln in out.getvalue().splitlines() if ln.startswith("blind"))
         self.assertEqual((line.split()[1], line.split()[-1]), ("1/2", "1"))
         self.assertIn("D1 REQ-1", out.getvalue())
+        self.assertNotIn("on a decoy too", out.getvalue())
 
     def test_self_test_wants_places_that_can_be_told_apart(self):
         truth, out = r.FIXTURES / "off-by-one" / "truth.json", io.StringIO()

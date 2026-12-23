@@ -21,7 +21,9 @@ Rules for scoring, the same for each way and fixed before the first measured run
     near. A citation of more than 15 lines points at nothing.
   - An item that names a requirement a listed defect breaks points at a decoy only when it cites the decoy's own lines.
     A defect that does not break the named requirement counts only when its own lines are cited, with no line further
-    than 3 away, and no decoy is. So a claim about a whole function scores like the same claim about one line.
+    than 3 away, and no decoy is. So a claim that names a requirement scores the same with one line and with its
+    whole function. Without one, a wide citation can cover a defect and a decoy: the report marks such a find "on a
+    decoy too".
   - If it cites nothing that near, it points at the defect that breaks the requirement it names. The report marks such
     a find "by requirement only".
   - A defect no item points at is a miss. An item that points at no defect is a false finding, until a person has
@@ -62,7 +64,7 @@ REPO_NAME = "example/project"
 UNMET = ("partial", "missing", "contradicted")
 DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none",
         "--src-prefix=a/", "--dst-prefix=b/"]
-PLACE = re.compile(r"((?:[\w.@+-]*/)*[\w.@+-]+\.[A-Za-z]\w*)[`*]*(?::|,? \(?lines? )(\d+)(?:(?:-| to )(\d+))?")
+PLACE = re.compile(r"((?:[\w.@+-]*/)*[\w.@+-]+\.[A-Za-z]\w*)[`*]*(?::|[:,]? ?\(?lines? )(\d+)(?:(?:[-–]| to )(\d+))?")
 
 spec = importlib.util.spec_from_file_location("spec_verify", SKILL / "scripts" / "spec_verify.py")
 sv = importlib.util.module_from_spec(spec)
@@ -418,6 +420,8 @@ def score(arm, answer, truth, broken=()):
             twin["also"] = twin.get("also", []) + [i["title"]]
         else:
             wrong.append(i)
+    for i in hits:
+        i["on_a_decoy_too"] = any(distance(i, d) == 0 for d in truth["decoys"])
     found = {i["at"] for i in hits}
     return {"found": sorted(found), "missed": [d["id"] for d in truth["defects"] if d["id"] not in found], "hits": hits,
             "false": wrong, "remarks": len(remarks), "unsettled": unsettled,
@@ -511,6 +515,7 @@ def report_group(rows):
                 for x in r["arms"][arm][key]:
                     if isinstance(x, dict):
                         x = " ".join([x["at"] or "-", x["requirement"] or "-", "(by requirement only)" * x["by_requirement_only"],
+                                      "(on a decoy too)" * x.get("on_a_decoy_too", False),
                                       str(x["places"][:2]), *(t[:150] for t in [x["title"], *x.get("also", [])])])
                     print(f"  {r['fixture']} round {r['round']} {arm}: {x}")
 
