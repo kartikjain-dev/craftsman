@@ -1,5 +1,5 @@
 ---
-description: "Choose the models the agents run on: Claude tiers, another provider behind a gateway, or a Codex CLI export."
+description: "Choose the agents' models: Claude tiers or Fable, a gateway provider (OpenAI, Gemini, local model), or a Codex CLI export."
 argument-hint: "[list | show | set <preset> [--deep M --balanced M --fast M] | reset | env | export codex]"
 ---
 

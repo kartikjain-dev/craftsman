@@ -9,6 +9,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Fixed
+- `spec_verify.py` again refuses a test or runtime result written loosely in the summary of a file reference, such as
+  `make test -> exit 1`, which 0.18.0 accepted without counting it. It now accepts a summary that only names a test, such
+  as the `test:ci` script. A summary with `-> exit <code>` is refused even when it describes what code does; write
+  "exits 2" instead.
+- The descriptions of `/craftsman:doctor`, `/craftsman:models` and `workspace-overlays` name again what 0.18.0 dropped
+  from them: the doctor's checks, the other model providers and Fable, and keeping private details out.
+
 ## [0.18.0] - 2026-12-23
 
 ### Changed

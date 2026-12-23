@@ -1,5 +1,5 @@
 ---
-description: "Check the local Craftsman install for silent failures and list the hooks, MCP servers and permissions the repository brings. --fix repairs, confirming each."
+description: "Check the Craftsman install for silent failures (Git Bash, graphify, python3 stub, sandbox) and list the repository's hooks, MCP servers and permissions. --fix repairs, confirming each."
 argument-hint: "[--fix]  (no args = diagnostic only)"
 ---
 
