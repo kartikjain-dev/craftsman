@@ -9,6 +9,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-23
+
+### Breaking
+- **Installs can be refused when the guard can't read the base branch's policy.** The usual case is a partial
+  clone after a `git fetch`. With `--filter=tree:0` it happens even if the project has no policy. The message
+  gives the command that downloads the files. A git that needs more than three seconds to answer can cause it
+  too; then try again.
+- **A base branch's `deny` policy now applies in a repository that uses git's SHA-256 format.**
+
 ### Security
 - **The dependency guard no longer runs a repository's own code in two cases.** When its helper fails, its
   check that Python works no longer loads a Python file from the project (this needed an empty or relative
