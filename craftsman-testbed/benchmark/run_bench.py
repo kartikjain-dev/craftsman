@@ -158,12 +158,17 @@ def run_agent(args, arm, task, work, art):
     if args.dry_run == "oracle":
         shutil.copytree(task["dir"] / "hidden" / "solution", work, dirs_exist_ok=True)
         return "dry_run_oracle", time.monotonic() - start
+    return run_cli(claude_cmd(args, arm, task["prompt"]), work, art, args.timeout), time.monotonic() - start
+
+
+def run_cli(cmd, cwd, art, timeout):
+    """Runs one CLI session, with its transcript and stderr in `art`. Returns its exit status."""
     env = {k: v for k, v in os.environ.items() if not PARENT_SESSION_ENV.search(k)}
     with open(art / "transcript.jsonl", "w") as out, open(art / "stderr.txt", "w") as err:
-        proc = subprocess.Popen(claude_cmd(args, arm, task["prompt"]), cwd=work, stdout=out, stderr=err,
+        proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=err,
                                 stdin=subprocess.DEVNULL, env=env, start_new_session=True)
         try:
-            code = proc.wait(timeout=args.timeout)
+            code = proc.wait(timeout=timeout)
             status = "ok" if code == 0 else f"cli_exit_{code}"
         except subprocess.TimeoutExpired:
             status = "timeout"
@@ -173,7 +178,7 @@ def run_agent(args, arm, task, work, art):
             except (ProcessLookupError, PermissionError):  # already gone; macOS says EPERM for a finished group
                 pass
             proc.wait()
-    return status, time.monotonic() - start
+    return status
 
 
 def agent_defaults(kind):

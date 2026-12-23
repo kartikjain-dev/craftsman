@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""review_bench.py with a fake CLI: scoring rules, the three ways end to end, and what a failed session counts as.
+No model, no network.
+
+    python3 craftsman-testbed/tests/test_review_bench.py
+"""
+import json
+import os
+import pathlib
+import stat
+import sys
+import tempfile
+import types
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "benchmark"))
+import review_bench as r  # noqa: E402
+
+TRUTH = {"defects": [{"id": "D1", "requirement": "REQ-1", "places": [{"path": "app.py", "start": 10, "end": 12}]},
+                     {"id": "D2", "requirement": None, "places": [{"path": "app.py", "start": 40, "end": 40}]}],
+         "decoys": [{"path": "app.py", "start": 60, "end": 61}]}
+
+# Answers by what the session was asked for. FAKE names a session that fails.
+FAKE_CLI = r'''#!%s
+import json, os, pathlib, re, sys
+prompt = sys.argv[sys.argv.index("-p") + 1]
+kind = ("tests" if "requirements-first" in prompt[:60] else "blind" if prompt.startswith("Do a blind") else
+        "reconcile" if prompt.startswith("You are the reconciler") else "review")
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps({"kind": kind, "args": sys.argv[1:], "prompt": prompt, "files": sorted(str(p) for p in pathlib.Path(".").rglob("*") if p.is_file())}) + "\n")
+if os.environ.get("FAKE") == kind:
+    sys.exit(1)
+answer = None
+if kind == "tests":
+    for path in re.findall(r"`(designed_tests/\S+\.py)`", prompt):
+        pathlib.Path("repo", path).parent.mkdir(exist_ok=True)
+        pathlib.Path("repo", path).write_text("import unittest, app\nclass T(unittest.TestCase):\n    def test_limit(self):\n        self.assertTrue(app.allowed(5))\n")
+elif kind == "blind":
+    answer = {"observed_spec": {"summary": "Adds a check.", "findings": [{"id": "F1", "claim": "allowed is true below five", "label": "observed", "evidence": ["app.py:2"], "confidence": "high"}]},
+              "confidence": "high", "uncertainty": "Nothing was run.", "contamination": []}
+elif kind == "reconcile":
+    result = re.search(r"^(test:.* -> exit \d+)$", prompt, re.M)
+    answer = {"outcomes": [{"requirement_id": "REQ-1", "outcome": "contradicted", "evidence": ["app.py:2"] + ([result.group(1)] if result else []), "observed_findings": ["F1"], "note": "five is refused"}],
+              "unexpected": [], "blocking_findings": []}
+else:
+    answer = {"findings": [{"severity": "HIGH", "confidence": "high", "path": "repo/app.py", "line": 2, "requirement": "REQ-1", "title": "five is refused", "detail": "d"},
+                           {"severity": "MEDIUM", "confidence": "medium", "path": "app.py", "line": 30, "requirement": None, "title": "not real", "detail": "d"},
+                           {"severity": "LOW", "confidence": "high", "path": "app.py", "line": 1, "requirement": None, "title": "style", "detail": "d"}]}
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.01, "structured_output": answer,
+                  "modelUsage": {"m": {"inputTokens": 1, "outputTokens": 2, "cacheReadInputTokens": 3, "cacheCreationInputTokens": 4}}}))
+''' % sys.executable
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+class Scoring(unittest.TestCase):
+    def finding(self, **change):
+        return dict({"severity": "HIGH", "confidence": "high", "path": "app.py", "line": 11, "requirement": None, "title": "t"}, **change)
+
+    def review(self, *findings):
+        return r.score("review", {"findings": list(findings)}, TRUTH)
+
+    def test_a_line_near_the_place_finds_the_defect(self):
+        self.assertEqual(self.review(self.finding(line=15))["found"], ["D1"])
+        self.assertEqual(self.review(self.finding(line=16))["found"], [])
+        self.assertEqual(self.review(self.finding(line=11, path="other.py"))["missed"], ["D1", "D2"])
+
+    def test_naming_the_requirement_finds_it_but_not_a_defect_without_one(self):
+        got = self.review(self.finding(line=200, requirement="REQ-1"))
+        self.assertEqual((got["found"], got["missed"], got["false"]), (["D1"], ["D2"], []))
+        self.assertEqual(self.review(self.finding(line=200))["found"], [])
+
+    def test_low_severity_and_low_confidence_do_not_count(self):
+        got = self.review(self.finding(severity="LOW"), self.finding(confidence="low"))
+        self.assertEqual((got["found"], got["false"], got["flagged"]), ([], [], False))
+
+    def test_a_finding_elsewhere_is_false_and_a_decoy_is_counted(self):
+        got = self.review(self.finding(line=60), self.finding(line=90))
+        self.assertEqual((len(got["false"]), got["decoys"]), (2, 1))
+
+    def test_a_remark_about_tests_only_is_counted_on_its_own(self):
+        got = self.review(self.finding(path="repo/tests/test_app.py", line=3))
+        self.assertEqual((got["false"], got["remarks"], got["missed"]), ([], 1, ["D1", "D2"]))
+
+    def test_unverifiable_is_neither_found_nor_false(self):
+        answer = {"outcomes": [{"requirement_id": "REQ-1", "outcome": "unverifiable", "evidence": ["app.py:11"], "observed_findings": []}],
+                  "unexpected": [], "blocking_findings": [], "findings": {}}
+        got = r.score("blind", answer, TRUTH)
+        self.assertEqual((got["found"], got["false"], got["unsettled"], got["flagged"]), ([], [], ["REQ-1"], True))
+
+    def test_an_unexpected_behaviour_uses_the_evidence_of_its_finding(self):
+        answer = {"outcomes": [], "unexpected": [{"finding_id": "F1", "outcome": "unexpected", "note": "deletes"}],
+                  "blocking_findings": ["app.py:11 is wrong"], "findings": {"F1": {"evidence": ["app.py:38-41"]}}}
+        self.assertEqual(r.score("blind", answer, TRUTH)["found"], ["D1", "D2"])
+
+    def test_a_failed_session_misses_everything(self):
+        got = r.score("blind", None, TRUTH)
+        self.assertEqual((got["missed"], got["flagged"]), (["D1", "D2"], None))
+
+
+class EndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = pathlib.Path(self.tmp.name)
+        self.cli, self.log, self.out = root / "claude", root / "log", root / "out"
+        self.cli.write_text(FAKE_CLI)
+        self.cli.chmod(self.cli.stat().st_mode | stat.S_IXUSR)
+        self.out.mkdir()
+        d = root / "reviews" / "limit"
+        code = "def allowed(n):\n    return n %s 5\n"
+        test = "import unittest, app\nclass T(unittest.TestCase):\n    def test_low(self):\n        self.assertTrue(app.allowed(1))\n"
+        for tree, text in (("base", "def allowed(n):\n    return True\n"), ("head", code % "<"), ("fixed", code % "<=")):
+            write(d / tree / "app.py", text)
+            write(d / tree / "tests" / "__init__.py", "")
+            write(d / tree / "tests" / "test_app.py", test)
+        write(d / "intent.json", json.dumps({
+            "schema": r.sv.INTENT_SCHEMA, "intent_id": "LIMIT-1", "title": "Refuse large orders",
+            "requirements": [{"id": "REQ-1", "statement": "Orders of up to five pieces are allowed", "acceptance_criteria": ["Five pieces pass"]}],
+            "constraints": [], "non_goals": [], "approved_scope": ["app.py", "tests/"], "risk_tier": "medium"}))
+        write(d / "truth.json", json.dumps({"id": "limit", "defects": [
+            {"id": "D1", "requirement": "REQ-1", "places": [{"path": "app.py", "start": 2, "end": 2}]}], "decoys": []}))
+        self.addCleanup(setattr, r, "FIXTURES", r.FIXTURES)
+        r.FIXTURES = root / "reviews"
+        os.environ["FAKE_LOG"] = str(self.log)
+        self.addCleanup(os.environ.pop, "FAKE", None)
+        self.addCleanup(os.environ.pop, "FAKE_LOG", None)
+
+    def round(self, fail=""):
+        os.environ["FAKE"] = fail
+        args = types.SimpleNamespace(claude=str(self.cli), model="m", effort="medium", max_budget_usd=1, timeout=60)
+        row = r.one_round(args, "limit", 1, self.out, lambda s: s, "v", "sha")
+        return row, [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_three_ways(self):
+        row, calls = self.round()
+        self.assertEqual([c["kind"] for c in calls], ["tests", "review", "blind", "reconcile", "reconcile"])
+        self.assertEqual({a: x["found"] for a, x in row["arms"].items()}, dict.fromkeys(r.ARMS, ["D1"]))
+        self.assertEqual([len(row["arms"][a]["false"]) for a in r.ARMS], [1, 0, 0])
+        for name in ("reconcile", "reconcile-tests"):
+            self.assertEqual(row["sessions"][name]["check"], "not eligible", row["sessions"][name])
+        self.assertEqual(row["sessions"]["tests"]["false_alarms"], [])
+        self.assertIn("-> exit 1", row["sessions"]["tests"]["results"][0])
+        self.assertEqual([row["arms"][a]["output"] for a in r.ARMS], [2, 4, 6])
+
+    def test_nobody_sees_what_they_must_not(self):
+        _, calls = self.round()
+        tests, review, blind = calls[:3]
+        self.assertFalse([f for f in tests["files"] if "change.diff" in f])
+        self.assertNotIn("designed_tests", " ".join(blind["files"]))
+        for text in ("five pieces", "LIMIT-1", "Refuse large", "REQ-1"):
+            self.assertNotIn(text, blind["prompt"])
+            self.assertIn(text, review["prompt"] + tests["prompt"] + json.dumps(calls[3]["prompt"]))
+        for call in calls:
+            self.assertFalse([f for f in call["files"] if "truth" in f or "fixed" in f or "intent" in f])
+            self.assertNotIn("Bash", call["args"][call["args"].index("--tools") + 1])
+            self.assertIn("--strict-mcp-config", call["args"])
+
+    def test_a_failed_session_counts_against_the_ways_that_need_it(self):
+        failed = {"review": ["review"], "blind": ["blind", "tests-first"], "tests": ["tests-first"], "reconcile": ["blind", "tests-first"]}
+        for kind, arms in failed.items():
+            with self.subTest(kind):
+                row, _ = self.round(kind)
+                self.assertEqual([a for a in r.ARMS if row["arms"][a]["failures"]], [a for a in r.ARMS if a in arms])
+                self.assertEqual([a for a in r.ARMS if row["arms"][a]["missed"]], [a for a in r.ARMS if a in arms])
+
+
+if __name__ == "__main__":
+    unittest.main()

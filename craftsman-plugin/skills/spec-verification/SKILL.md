@@ -95,7 +95,7 @@ holds the observed spec only, never requirement text or ids.
 
 Each finding: `id`, `claim`, `label` (`observed`, `inferred` or `unknown`), `evidence`,
 `confidence`, and `check` for an unknown. Evidence is `path:line`, `path:start-end`,
-`runtime:<command> -> <result>` or `test:<command> @<full head SHA> -> exit <code>`, optionally
+`runtime:<command> -> <result>` or `test:<command> @<full head SHA> -> exit <code>`, each optionally
 followed by `: <summary>`. File paths with spaces cannot be cited, so a changed file with such a name outside the scope is refused. A path must be in the pinned diff, and a test result must come from the
 reviewed head. For `matched` and `partial` a path must also be in the approved scope, and a
 failed test, cited by the reconciler or by a finding it relies on, cannot support `matched`. Results

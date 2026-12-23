@@ -423,6 +423,22 @@ else
   fail "benchmark runner: no working Python"
 fi
 
+# ---------------------------------------------------------------------------
+# benchmark/review_bench.py, using a fake CLI (no model), and its fixtures
+# Covers: what counts as found, missed and false, no reviewer sees what it must
+# not, a failed session counts as missed, each fixture's defects are real
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  if review_out=$("$pybin" -B "$TESTBED/tests/test_review_bench.py" 2>&1 && "$pybin" -B "$TESTBED/benchmark/review_bench.py" --self-test 2>&1); then
+    ok "review comparison: scoring tests ($(printf '%s\n' "$review_out" | grep -E '^Ran ')) and fixtures ($(printf '%s\n' "$review_out" | tail -1))"
+  else
+    printf '%s\n' "$review_out" | tail -40
+    fail "review comparison: scoring tests and fixtures"
+  fi
+else
+  fail "review comparison: no working Python"
+fi
+
 echo ""
 echo "Testbed checks: $PASS passed, $FAIL failed in ${SECONDS}s."
 [[ $FAIL -eq 0 ]]
