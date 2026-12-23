@@ -10,8 +10,8 @@ description: Which tools and systems Craftsman is tested on, what is unknown, an
 
 | Tool | Status | What works | What does not |
 |---|---|---|---|
-| Claude Code | Supported. Install, component list and uninstall tested with 2.1.356 on macOS 27.2.1, 2026-12-22 | Agents, skills, slash commands, hooks and MCP servers are all registered. Hook behavior has its own tests. Connecting to the MCP servers is not tested | |
-| Codex CLI | Supported through an export. Export, skill loading and uninstall tested with 0.179.0 on macOS 27.2.1, 2026-12-22 | Skills, and agents as custom agent files. The test confirms the agent files are written, not that Codex runs them | Hooks and slash commands, so none of the guards run |
+| Claude Code | Supported. Install, component list and uninstall tested with 2.1.356 on macOS 27.2.1, 2026-12-23 | Agents, skills, slash commands, hooks and MCP servers are all registered. Hook behavior has its own tests. Connecting to the MCP servers is not tested | |
+| Codex CLI | Supported through an export. Export, skill loading and uninstall tested with 0.179.0 on macOS 27.2.1, 2026-12-23 | Skills, and agents as custom agent files. The test confirms the agent files are written, not that Codex runs them | Hooks and slash commands, so none of the guards run |
 | OpenCode, GitHub Copilot, Gemini CLI | Not supported, not tested | Their documentation says they read skills from `~/.agents/skills`, where the Codex export puts them | Agents, hooks and commands are not exported |
 | Cursor | Not supported, unknown | | |
 
@@ -48,16 +48,16 @@ The version follows [semantic versioning](https://semver.org/). Until 1.0, a bre
 
 ## Going back to an earlier version
 
-Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.14.0`:
+Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.15.0`:
 
 ~~~sh
-git clone --branch v0.14.0 https://github.com/kartikjain-dev/craftsman craftsman-previous
+git clone --branch v0.15.0 https://github.com/kartikjain-dev/craftsman craftsman-previous
 claude plugin uninstall craftsman@craftsman
 claude plugin marketplace remove craftsman
 claude plugin marketplace add ./craftsman-previous
 claude plugin install craftsman@craftsman
 ~~~
 
-Version 0.14.0 and earlier can run Python files from the project you open; see the 0.15.0 security entry in the [changelog](https://github.com/kartikjain-dev/craftsman/blob/main/CHANGELOG.md). Use them only with projects you trust.
+Version 0.15.0 and earlier can run code from the project you open in some cases; see the 0.15.0 and 0.16.0 security entries in the [changelog](https://github.com/kartikjain-dev/craftsman/blob/main/CHANGELOG.md). Use them only with projects you trust.
 
 For Codex, run `craftsman-previous/craftsman-plugin/scripts/craftsman-export codex` again. A faulty release is fixed by a new version. Published tags are never moved.
