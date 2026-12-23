@@ -48,10 +48,10 @@ The version follows [semantic versioning](https://semver.org/). Until 1.0, a bre
 
 ## Going back to an earlier version
 
-Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.17.1`:
+Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.18.0`:
 
 ~~~sh
-git clone --branch v0.17.1 https://github.com/kartikjain-dev/craftsman craftsman-previous
+git clone --branch v0.18.0 https://github.com/kartikjain-dev/craftsman craftsman-previous
 claude plugin uninstall craftsman@craftsman
 claude plugin marketplace remove craftsman
 claude plugin marketplace add ./craftsman-previous
@@ -59,5 +59,8 @@ claude plugin install craftsman@craftsman
 ~~~
 
 Version 0.15.0 and earlier can run code from the project you open in some cases; see the 0.15.0 and 0.16.0 security entries in the [changelog](https://github.com/kartikjain-dev/craftsman/blob/main/CHANGELOG.md). Use them only with projects you trust.
+
+Versions before 0.18.1 ignore `$CLAUDE_CONFIG_DIR` and keep one model profile in `~/.claude/craftsman`. After going
+back, set the profile again if an account had saved its own.
 
 For Codex, run `craftsman-previous/craftsman-plugin/scripts/craftsman-export codex` again. A faulty release is fixed by a new version. Published tags are never moved.
