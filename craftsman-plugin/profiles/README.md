@@ -39,10 +39,10 @@ it needs a new map `version`: the line a run records names the map by it.
 
 `profiles.py run` takes the pinned profile (`--pin`), else the repository's default (`--repo-default`), else
 `balanced`, and prints the choice as JSON. A pin leaves a repository default of `deep` or `local-first` only with
-the owner's approval, which the caller states with `--leave-approved`. `--unclear` takes the map's stronger model.
-A pinned model (`--model`) beats the map, except on a local run, which it could move to a cloud; a cloud run refuses `local` and `ollama/`
-names, and no other name is checked against a provider. The `record` field is one line to put in the run's log, so that what was asked for
-can be read beside what ran:
+the owner's approval, which the caller states with `--leave-approved`. `--unclear` takes the map's stronger model. A
+pinned model (`--model`) beats the map, except on a local run, which it could move to a cloud; a cloud run refuses
+`local` and `ollama/` names, and no other name is checked against a provider. The `record` field is one line to put
+in the run's log, so that what was asked for can be read beside what ran:
 
 ```text
 profile balanced@0.2.0 (default); run-policy 0.1.0; requested model sonnet, effort medium; cloud run
