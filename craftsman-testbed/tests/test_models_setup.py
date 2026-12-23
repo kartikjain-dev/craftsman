@@ -264,7 +264,8 @@ class SavedNames(PluginCopy):
                 said = self.run_script("apply", "--quiet")
                 self.assertEqual(len(said.splitlines()), 1)
                 self.assertIn(f"({deep}/{balanced}/{fast})", said)
-                self.assertIn(f"names a newer model for: {tiers}. '/craftsman:models set {preset}' takes its names", said)
+                self.assertIn(f"names a newer model for: {tiers}. Setting it again drops your own names: "
+                              f"/craftsman:models set {preset}", said)
                 self.assertIn(f"note: The {preset} preset", self.run_script("show"))
                 self.assertEqual(self.run_script("apply", "--quiet"), "")
 
@@ -313,7 +314,7 @@ class SessionStart(PluginCopy):
 
     def test_a_former_name_is_mentioned_once_in_the_note(self):
         old = b"preset=openai\ndeep=gpt-6-astra\nbalanced=gpt-6.1-sol\nfast=gpt-6-luna\n"
-        self.assertIn("'/craftsman:models set openai' takes its names and drops your own.", self.context(old))
+        self.assertIn("drops your own names: /craftsman:models set openai", self.context(old))
         self.assertNotIn("newer model", self.context(old))
 
     def test_free_text_in_the_preset_never_reaches_the_session(self):

@@ -172,7 +172,9 @@ class HappyPath(Case):
                       f"test:make test @{HEAD} -> exit 1: the log says @{HEAD} -> exit 0",
                       "runtime:./ci.sh -> unit test: 33 cases -> exit 0", "runtime:make help -> test:ci script -> exit 0",
                       "runtime:make smoke -> smoke test: all routes 200 -> passed",
-                      f"{passed}: covers auth::test::rejects_empty", f"test:npm run test:unit @{HEAD} -> exit 0"):
+                      f"{passed}: covers auth::test::rejects_empty",
+                      f"{passed}: covers auth::test::expired: empty token -> fails",
+                      f"runtime:npm run test:unit -> passed with ui-kit@{HEAD}", f"test:npm run test:unit @{HEAD} -> exit 0"):
             with self.subTest(entry):
                 self.assertTrue(spec_verify.evidence_ref(entry, "x"))
 

@@ -106,7 +106,7 @@ newer_note() {
         fi
     done
     if [ -n "$behind" ]; then
-        echo "The ${PRESET} preset now names a newer model for: ${behind}. '/craftsman:models set ${PRESET}' takes its names and drops your own."
+        echo "The ${PRESET} preset now names a newer model for: ${behind}. Setting it again drops your own names: /craftsman:models set ${PRESET}"
     fi
 }
 
