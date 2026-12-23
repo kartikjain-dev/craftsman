@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""craftsman-models on disposable copies of the plugin, and command frontmatter. No model, no network.
+"""craftsman-models and its session-start note on disposable copies of the plugin, and command frontmatter.
+No model, no network.
 
     python3 craftsman-testbed/tests/test_models_setup.py
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -15,13 +17,14 @@ PLUGIN = Path(__file__).resolve().parents[2] / "craftsman-plugin"
 BASH = os.environ.get("CRAFTSMAN_TEST_BASH") or shutil.which("bash") or "/bin/bash"
 DEEP, BALANCED = "claude-opus-5-6", "claude-sonnet-5-6"
 FORCED = "agents ignore their model field"
+NO_MODES = os.name == "nt" or os.geteuid() == 0  # file permissions don't stop this user
 
 
 def agent_files(root):
     return {p.name: p.read_bytes() for p in sorted((root / "agents").glob("*.md"))}
 
 
-class Models(unittest.TestCase):
+class PluginCopy(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -33,15 +36,18 @@ class Models(unittest.TestCase):
             shutil.copytree(PLUGIN / part, root / part, ignore=shutil.ignore_patterns("__pycache__"))
         return root
 
-    def run_script(self, *args, root=None, **env):
+    def run_script(self, *args, root=None, code=0, **env):
         root = root or self.root
         base = {"PATH": os.environ["PATH"], "HOME": self.tmp.name, "CRAFTSMAN_PLUGIN_ROOT": str(root),
                 "CRAFTSMAN_CONFIG_DIR": str(Path(self.tmp.name) / "conf")}
-        r = subprocess.run([BASH, str(root / "scripts/craftsman-models"), *args], env=dict(base, **env),
+        env = {k: v for k, v in dict(base, **env).items() if v is not None}
+        r = subprocess.run([BASH, str(root / "scripts/craftsman-models"), *args], env=env,
                            capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return r.stdout
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r.stdout if code == 0 else r.stdout + r.stderr
 
+
+class Models(PluginCopy):
     def test_an_exact_pair_changes_only_the_model_and_reset_restores_the_bytes(self):
         shipped = agent_files(self.root)
         self.run_script("set", "claude", "--deep", DEEP, "--balanced", BALANCED)
@@ -84,6 +90,163 @@ class Models(unittest.TestCase):
         out = self.run_script("show")
         self.assertRegex(out, "Configured in the agent files .*observed in a run can differ")
         self.assertRegex(out, r"reviewer +sonnet +# tier: balanced +effort: medium")
+
+    def test_every_preset_set_can_save_is_accepted_and_any_other_is_refused(self):
+        presets = [l.split()[0] for l in self.run_script("list").splitlines()[1:7]]
+        self.assertEqual(presets, ["claude", "claude-fable", "inherit", "openai", "gemini", "custom"])
+        for preset in presets:
+            self.run_script("set", preset)
+            self.assertIn(f"Saved profile: {preset} ", self.run_script("show"))
+            self.run_script("apply", "--quiet")
+            self.run_script("env")
+        conf = Path(self.tmp.name) / "conf/models.conf"
+        for line in ("preset=CANARY text\n", ""):
+            conf.write_text(line + "deep=fable\nbalanced=sonnet\nfast=haiku\n")
+            for command in ("apply", "env"):
+                out = self.run_script(command, code=1)
+                self.assertRegex(out, "missing or unknown preset in .*models.conf")
+                self.assertNotIn("CANARY", out)
+
+    @unittest.skipIf(NO_MODES, "needs file permissions")
+    def test_a_failed_rewrite_is_an_error_and_never_reported_as_done(self):
+        self.run_script("set", "claude-fable")
+        update = self.copy("update")
+        for root in (self.root, update):
+            self.addCleanup((root / "agents").chmod, 0o755)
+            (root / "agents").chmod(0o555)
+        for root, *args in ((update, "apply", "--quiet"), (update, "set", "claude-fable"), (self.root, "reset")):
+            out = self.run_script(*args, root=root, code=1)
+            self.assertRegex(out, "could not rewrite .*agents/coder.md")
+            self.assertNotRegex(out, "Re-applied|->|already match|Back to")
+
+
+class AccountFolder(PluginCopy):
+    """Where the pin lives when CLAUDE_CONFIG_DIR is set and CRAFTSMAN_CONFIG_DIR is not."""
+
+    def setUp(self):
+        super().setUp()
+        self.account = Path(self.tmp.name) / "account"
+        self.own = self.account / "craftsman/models.conf"
+        self.home_pin = Path(self.tmp.name) / ".claude/craftsman/models.conf"
+
+    def run_account(self, *args, **env):
+        return self.run_script(*args, **{"CRAFTSMAN_CONFIG_DIR": "", "CLAUDE_CONFIG_DIR": str(self.account), **env})
+
+    def pin_home(self):
+        self.run_account("set", "claude-fable", CLAUDE_CONFIG_DIR="")
+        return self.home_pin.read_bytes()
+
+    def test_the_pin_follows_the_account_and_the_explicit_folder_wins(self):
+        self.run_account("set", "claude", "--deep", DEEP)
+        self.assertIn(DEEP, self.own.read_text())
+        self.assertFalse(self.home_pin.exists())
+        explicit = Path(self.tmp.name) / "explicit"
+        self.run_account("set", "inherit", CRAFTSMAN_CONFIG_DIR=str(explicit))
+        self.assertIn("inherit", (explicit / "models.conf").read_text())
+        self.assertIn(DEEP, self.own.read_text())
+
+    def test_a_home_pin_is_used_until_the_account_has_its_own(self):
+        before = self.pin_home()
+        update = self.copy("update")
+        self.assertIn("claude-fable", self.run_account("apply", "--quiet", root=update))
+        self.assertIn(".claude/craftsman/models.conf", self.run_account("show"))
+        self.assertIn("none", self.run_account("show", CRAFTSMAN_CONFIG_DIR=str(Path(self.tmp.name) / "empty")))
+        self.run_account("set", "inherit")
+        self.assertIn("Saved profile: inherit", self.run_account("show"))
+        self.assertEqual(self.home_pin.read_bytes(), before)
+
+    def test_reset_does_not_leave_the_home_pin_active_or_delete_it(self):
+        shipped = agent_files(self.root)
+        before = self.pin_home()
+        self.assertIn(".claude/craftsman/models.conf", self.run_account("reset"))
+        self.assertEqual(agent_files(self.root), shipped)
+        self.assertEqual(self.run_account("apply", "--quiet"), "")
+        self.assertEqual(agent_files(self.root), shipped)
+        self.assertEqual(self.home_pin.read_bytes(), before)
+
+    def test_an_account_pin_that_cannot_be_read_is_reported_not_skipped(self):
+        self.pin_home()
+        self.own.parent.mkdir(parents=True)
+        self.own.mkdir()
+        self.assertIn("not a readable file", self.run_account("apply", "--quiet", code=1))
+        self.own.rmdir()
+        if os.name != "nt":
+            self.own.symlink_to("missing")
+            self.assertIn("not a readable file", self.run_account("apply", "--quiet", code=1))
+            self.own.unlink()
+        if not NO_MODES:
+            self.own.write_text("preset=claude\n")
+            self.own.chmod(0)
+            self.assertIn("not a readable file", self.run_account("apply", "--quiet", code=1))
+
+    # Git Bash fills in a missing HOME, so on Windows these calls would reach the real home folder.
+    @unittest.skipIf(os.name == "nt", "HOME cannot be left unset for Git Bash")
+    def test_home_is_needed_only_when_no_other_folder_is_set(self):
+        self.run_account("set", "inherit", HOME=None)
+        self.assertIn("Saved profile: inherit", self.run_account("show", HOME=None))
+        self.run_account("reset", HOME=None)
+        self.assertIn("none", self.run_account("show", HOME=None))
+        self.assertIn("CLAUDE_CONFIG_DIR", self.run_account("set", "claude", HOME=None, CLAUDE_CONFIG_DIR="", code=1))
+
+    def test_reset_removes_the_only_pin(self):
+        self.run_account("set", "inherit")
+        self.run_account("reset")
+        self.assertFalse(self.own.exists())
+        for config in ("", str(self.home_pin.parents[1])):
+            self.pin_home()
+            self.run_account("reset", CLAUDE_CONFIG_DIR=config)
+            self.assertFalse(self.home_pin.exists(), config)
+
+
+class SessionStart(PluginCopy):
+    HOSTS = {"claude": {"CLAUDE_PLUGIN_ROOT": "x"}, "cursor": {"CURSOR_PLUGIN_ROOT": "x"}, "other": {}}
+
+    def context(self, conf, host="claude"):
+        shutil.copytree(PLUGIN / "hooks", self.root / "hooks", dirs_exist_ok=True)
+        folder = Path(self.tmp.name) / "conf"
+        folder.mkdir(exist_ok=True)
+        (folder / "models.conf").write_bytes(conf)
+        env = {"PATH": os.environ["PATH"], "HOME": self.tmp.name, "CRAFTSMAN_CONFIG_DIR": str(folder),
+               "CRAFTSMAN_PLUGIN_ROOT": str(self.root), "CRAFTSMAN_OVERLAY_CEILING": self.tmp.name, **self.HOSTS[host]}
+        r = subprocess.run([BASH, str(self.root / "hooks/session-start")], env=env, cwd=self.tmp.name,
+                           capture_output=True, input=json.dumps({"cwd": self.tmp.name}).encode(), timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.decode("utf-8"))
+        return {"claude": lambda: out["hookSpecificOutput"]["additionalContext"],
+                "cursor": lambda: out["additional_context"], "other": lambda: out["additionalContext"]}[host]()
+
+    def test_a_rejected_pin_is_reported_in_one_short_clean_line(self):
+        conf = b"preset=claude\ndeep=CANARY \x1b[31m\xff\"\\" + b"A" * 5000 + b"\nbalanced=sonnet\nfast=haiku\n"
+        for host in self.HOSTS:
+            with self.subTest(host=host):
+                lines = [l for l in self.context(conf, host).splitlines() if "model profile" in l]
+                self.assertEqual(len(lines), 1)
+                self.assertRegex(lines[0], "was not applied .*deep model.*models")
+                self.assertLess(len(lines[0]), 450)
+                self.assertTrue(lines[0].isprintable())
+                self.assertNotIn("CANARY", lines[0])
+
+    def test_a_pin_that_applies_gets_one_note(self):
+        good = b"preset=claude\ndeep=fable\nbalanced=sonnet\nfast=haiku\n"
+        self.assertIn("Re-applied craftsman model profile 'claude' (fable/sonnet/haiku)", self.context(good))
+        self.assertNotIn("model profile", self.context(good))
+
+    def test_free_text_in_the_preset_never_reaches_the_session(self):
+        noisy = b"preset=CANARY \x1b[31m\xff" + b"A" * 5000 + b"\ndeep=opus\nbalanced=sonnet\nfast=haiku\n"
+        text = self.context(noisy)
+        self.assertRegex(text, "was not applied .*unknown preset")
+        self.assertNotIn("CANARY", text)
+
+    def test_apply_runs_once_and_its_exit_code_decides(self):
+        script, calls = self.root / "scripts/craftsman-models", Path(self.tmp.name) / "calls"
+        for code, want in ((0, "Re-applied it"), (1, "was not applied (CANARY)")):
+            calls.write_text("")
+            script.write_bytes((f'#!/usr/bin/env bash\necho x >> "$HOME/calls"\necho "Re-applied it"\n'
+                              f'echo CANARY >&2\n[ "$(wc -l < "$HOME/calls")" -gt 1 ] || exit {code}\n').encode())
+            text = self.context(b"")
+            self.assertIn(want, text)
+            self.assertEqual("CANARY" in text, code == 1)
+            self.assertEqual(calls.read_text().split(), ["x"])
 
 
 class Frontmatter(unittest.TestCase):

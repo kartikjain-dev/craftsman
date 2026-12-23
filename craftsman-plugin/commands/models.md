@@ -29,7 +29,8 @@ the names of environment overrides; don't look up or print their values.
 ## `set <preset> [--deep M] [--balanced M] [--fast M]`
 
 1. Say what will change: the preset's tier → model mapping, and that it rewrites the agent files in
-   the installed plugin and saves the choice to `~/.claude/craftsman/models.conf`.
+   the installed plugin and saves the choice to `~/.claude/craftsman/models.conf`, or to
+   `$CLAUDE_CONFIG_DIR/craftsman/models.conf` when that variable is set.
 2. For `claude-fable`, say it is opt-in: Fable costs more than Opus and needs Fable access on the
    account. For `openai`, `gemini`, or any non-Claude model, say that Claude Code can only reach
    those through an Anthropic-compatible gateway (LiteLLM, OpenRouter, a Codex router, Ollama),
@@ -46,7 +47,7 @@ that and only pass `--allow-git` if the user asks for it.
 
 ## `reset`
 
-Ask **y/n**, then run `craftsman-models reset`. If you added model keys to `settings.json` earlier,
+Ask **y/n**, then run `craftsman-models reset` and print its output as-is. If you added model keys to `settings.json` earlier,
 offer to remove them too.
 
 ## `export codex [--deep M --balanced M --fast M]`

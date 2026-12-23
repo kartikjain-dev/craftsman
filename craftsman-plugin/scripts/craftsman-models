@@ -4,8 +4,10 @@
 # Every agent's frontmatter carries a tier comment: `model: opus  # tier: deep`.
 # A profile maps the three tiers (deep / balanced / fast) to model names, and
 # this script rewrites each agent's `model:` value to match. The choice is saved
-# to $CRAFTSMAN_CONFIG_DIR/models.conf so it survives plugin updates — the
-# session-start hook re-applies it when an update resets the agent files.
+# to models.conf so it survives plugin updates — the session-start hook
+# re-applies it when an update resets the agent files. The file is in
+# $CRAFTSMAN_CONFIG_DIR, else $CLAUDE_CONFIG_DIR/craftsman, else
+# ~/.claude/craftsman. An account with no file of its own uses the last one.
 #
 # Bash 3.2-compatible (stock macOS): no associative arrays.
 
@@ -14,8 +16,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="${CRAFTSMAN_PLUGIN_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 AGENTS_DIR="${PLUGIN_ROOT}/agents"
-CONFIG_DIR="${CRAFTSMAN_CONFIG_DIR:-${HOME}/.claude/craftsman}"
+CONFIG_DIR="${CRAFTSMAN_CONFIG_DIR:-${CLAUDE_CONFIG_DIR:-${HOME:?or CLAUDE_CONFIG_DIR must be set}/.claude}/craftsman}"
 CONFIG_FILE="${CONFIG_DIR}/models.conf"
+HOME_CONFIG_FILE=""
+[ -n "${CRAFTSMAN_CONFIG_DIR:-}" ] || [ -z "${HOME:-}" ] || HOME_CONFIG_FILE="${HOME}/.claude/craftsman/models.conf"
 
 usage() {
     cat <<'EOF'
@@ -82,7 +86,10 @@ in_git_checkout() {
 # Reads models.conf as key=value lines; never sources it.
 read_config() {
     PRESET="" DEEP="" BALANCED="" FAST=""
-    [ -f "$CONFIG_FILE" ] || return 1
+    LOADED_FILE="$CONFIG_FILE"
+    [ -e "$LOADED_FILE" ] || [ -L "$LOADED_FILE" ] || LOADED_FILE="$HOME_CONFIG_FILE"
+    [ -e "$LOADED_FILE" ] || [ -L "$LOADED_FILE" ] || return 1
+    [ -f "$LOADED_FILE" ] && [ -r "$LOADED_FILE" ] || die "not a readable file: ${LOADED_FILE}"
     local key value
     while IFS='=' read -r key value; do
         case "$key" in
@@ -91,10 +98,16 @@ read_config() {
             balanced) BALANCED="$value" ;;
             fast)     FAST="$value" ;;
         esac
-    done < "$CONFIG_FILE"
-    for value in "$DEEP" "$BALANCED" "$FAST"; do
-        valid_model "$value" || die "invalid model '${value}' in ${CONFIG_FILE}"
+    done < "$LOADED_FILE"
+    preset_values "$PRESET" >/dev/null || die "missing or unknown preset in ${LOADED_FILE}"
+    for key in deep balanced fast; do
+        valid_model "$(tier_model "$key")" || die "missing or invalid ${key} model in ${LOADED_FILE}"
     done
+}
+
+save_config() {
+    mkdir -p "$CONFIG_DIR"
+    printf 'preset=%s\ndeep=%s\nbalanced=%s\nfast=%s\n' "$1" "$DEEP" "$BALANCED" "$FAST" > "$CONFIG_FILE"
 }
 
 tier_model() {
@@ -116,7 +129,7 @@ apply_profile() {
         want="$(tier_model "$tier")" || { echo "skip $(basename "$file" .md): unknown tier '$tier'" >&2; continue; }
         current="$(printf '%s' "$line" | sed -n 's/^model: *\([^ #]*\).*/\1/p')"
         [ "$current" = "$want" ] && continue
-        sed -i.bak "s|^model:.*# tier: *${tier}.*\$|model: ${want}  # tier: ${tier}|" "$file"
+        sed -i.bak "s|^model:.*# tier: *${tier}.*\$|model: ${want}  # tier: ${tier}|" "$file" || die "could not rewrite ${file}"
         rm -f "${file}.bak"
         echo "$(basename "$file" .md): ${current} -> ${want}"
     done
@@ -125,6 +138,7 @@ apply_profile() {
 cmd_show() {
     if read_config; then
         echo "Saved profile: ${PRESET} (deep=${DEEP}, balanced=${BALANCED}, fast=${FAST})"
+        [ "$LOADED_FILE" = "$CONFIG_FILE" ] || echo "  from ${LOADED_FILE}; 'set' saves one for this account only"
     else
         echo "Saved profile: none (shipped defaults)"
     fi
@@ -178,8 +192,7 @@ cmd_set() {
     if in_git_checkout && [ "$allow_git" = no ]; then
         die "${PLUGIN_ROOT} is a git checkout; rewriting its agents would dirty the repo. Pass --allow-git to do it anyway."
     fi
-    mkdir -p "$CONFIG_DIR"
-    printf 'preset=%s\ndeep=%s\nbalanced=%s\nfast=%s\n' "$preset" "$DEEP" "$BALANCED" "$FAST" > "$CONFIG_FILE"
+    save_config "$preset"
     PRESET="$preset"
     echo "Saved ${PRESET} to ${CONFIG_FILE}"
     local changes
@@ -224,6 +237,11 @@ cmd_reset() {
     DEEP=opus BALANCED=sonnet FAST=haiku
     apply_profile
     rm -f "$CONFIG_FILE"
+    if [ -f "$HOME_CONFIG_FILE" ]; then
+        save_config claude
+        echo "Kept ${HOME_CONFIG_FILE}, which other accounts may use."
+        echo "Saved the shipped profile to ${CONFIG_FILE} so this account doesn't use it."
+    fi
     echo "Back to the shipped profile (opus / sonnet / haiku). Takes effect next session."
 }
 
