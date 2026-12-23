@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""craftsman-models on disposable copies of the plugin, and command frontmatter. No model, no network.
+"""craftsman-models and its session-start note on disposable copies of the plugin, and command frontmatter.
+No model, no network.
 
     python3 craftsman-testbed/tests/test_models_setup.py
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -21,7 +23,7 @@ def agent_files(root):
     return {p.name: p.read_bytes() for p in sorted((root / "agents").glob("*.md"))}
 
 
-class Models(unittest.TestCase):
+class PluginCopy(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -42,6 +44,8 @@ class Models(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
+
+class Models(PluginCopy):
     def test_an_exact_pair_changes_only_the_model_and_reset_restores_the_bytes(self):
         shipped = agent_files(self.root)
         self.run_script("set", "claude", "--deep", DEEP, "--balanced", BALANCED)
@@ -84,6 +88,98 @@ class Models(unittest.TestCase):
         out = self.run_script("show")
         self.assertRegex(out, "Configured in the agent files .*observed in a run can differ")
         self.assertRegex(out, r"reviewer +sonnet +# tier: balanced +effort: medium")
+
+
+class AccountFolder(PluginCopy):
+    """Where the pin lives when CLAUDE_CONFIG_DIR is set and CRAFTSMAN_CONFIG_DIR is not."""
+
+    def setUp(self):
+        super().setUp()
+        self.account = Path(self.tmp.name) / "account"
+        self.own = self.account / "craftsman/models.conf"
+        self.home_pin = Path(self.tmp.name) / ".claude/craftsman/models.conf"
+
+    def run_account(self, *args, **env):
+        return self.run_script(*args, **{"CRAFTSMAN_CONFIG_DIR": "", "CLAUDE_CONFIG_DIR": str(self.account), **env})
+
+    def pin_home(self):
+        self.run_account("set", "claude-fable", CLAUDE_CONFIG_DIR="")
+        return self.home_pin.read_bytes()
+
+    def test_the_pin_follows_the_account_and_the_explicit_folder_wins(self):
+        self.run_account("set", "claude", "--deep", DEEP)
+        self.assertIn(DEEP, self.own.read_text())
+        self.assertFalse(self.home_pin.exists())
+        explicit = Path(self.tmp.name) / "explicit"
+        self.run_account("set", "inherit", CRAFTSMAN_CONFIG_DIR=str(explicit))
+        self.assertIn("inherit", (explicit / "models.conf").read_text())
+        self.assertIn(DEEP, self.own.read_text())
+
+    def test_a_home_pin_is_used_until_the_account_has_its_own(self):
+        before = self.pin_home()
+        update = self.copy("update")
+        self.assertIn("claude-fable", self.run_account("apply", "--quiet", root=update))
+        self.assertIn(".claude/craftsman/models.conf", self.run_account("show"))
+        self.assertIn("none", self.run_account("show", CRAFTSMAN_CONFIG_DIR=str(Path(self.tmp.name) / "empty")))
+        self.run_account("set", "inherit")
+        self.assertIn("Saved profile: inherit", self.run_account("show"))
+        self.assertEqual(self.home_pin.read_bytes(), before)
+
+    def test_reset_does_not_leave_the_home_pin_active_or_delete_it(self):
+        shipped = agent_files(self.root)
+        before = self.pin_home()
+        self.assertIn(".claude/craftsman/models.conf", self.run_account("reset"))
+        self.assertEqual(agent_files(self.root), shipped)
+        self.assertEqual(self.run_account("apply", "--quiet"), "")
+        self.assertEqual(agent_files(self.root), shipped)
+        self.assertEqual(self.home_pin.read_bytes(), before)
+
+    def test_reset_removes_the_only_pin(self):
+        self.run_account("set", "inherit")
+        self.run_account("reset")
+        self.assertFalse(self.own.exists())
+        for config in ("", str(self.home_pin.parents[1])):
+            self.pin_home()
+            self.run_account("reset", CLAUDE_CONFIG_DIR=config)
+            self.assertFalse(self.home_pin.exists(), config)
+
+
+class SessionStart(PluginCopy):
+    HOSTS = {"claude": {"CLAUDE_PLUGIN_ROOT": "x"}, "cursor": {"CURSOR_PLUGIN_ROOT": "x"}, "other": {}}
+
+    def context(self, conf, host="claude"):
+        shutil.copytree(PLUGIN / "hooks", self.root / "hooks", dirs_exist_ok=True)
+        folder = Path(self.tmp.name) / "conf"
+        folder.mkdir(exist_ok=True)
+        (folder / "models.conf").write_bytes(conf)
+        env = {"PATH": os.environ["PATH"], "HOME": self.tmp.name, "CRAFTSMAN_CONFIG_DIR": str(folder),
+               "CRAFTSMAN_PLUGIN_ROOT": str(self.root), "CRAFTSMAN_OVERLAY_CEILING": self.tmp.name, **self.HOSTS[host]}
+        r = subprocess.run([BASH, str(self.root / "hooks/session-start")], env=env, cwd=self.tmp.name,
+                           capture_output=True, input=json.dumps({"cwd": self.tmp.name}).encode(), timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.decode("utf-8"))
+        return {"claude": lambda: out["hookSpecificOutput"]["additionalContext"],
+                "cursor": lambda: out["additional_context"], "other": lambda: out["additionalContext"]}[host]()
+
+    def test_a_rejected_pin_is_reported_in_one_short_clean_line(self):
+        conf = b"preset=claude\ndeep=CANARY \x1b[31m\xff\"\\" + b"A" * 5000 + b"\nbalanced=sonnet\nfast=haiku\n"
+        for host in self.HOSTS:
+            with self.subTest(host=host):
+                lines = [l for l in self.context(conf, host).splitlines() if "model profile" in l]
+                self.assertEqual(len(lines), 1)
+                self.assertRegex(lines[0], "was not applied .*deep model.*models")
+                self.assertLess(len(lines[0]), 450)
+                self.assertTrue(lines[0].isprintable())
+                self.assertNotIn("CANARY", lines[0])
+
+    def test_a_pin_that_applies_keeps_its_note_clean(self):
+        good = b"preset=claude\ndeep=fable\nbalanced=sonnet\nfast=haiku\n"
+        self.assertIn("Re-applied craftsman model profile 'claude' (fable/sonnet/haiku)", self.context(good))
+        self.assertNotIn("model profile", self.context(good))
+        noisy = b"preset=\x1b[31m\xff" + b"A" * 5000 + b"\ndeep=opus\nbalanced=sonnet\nfast=haiku\n"
+        line = next(l for l in self.context(noisy).splitlines() if "model profile" in l)
+        self.assertTrue(line.isprintable())
+        self.assertLess(len(line), 450)
 
 
 class Frontmatter(unittest.TestCase):

@@ -402,7 +402,13 @@ scripts/craftsman-models reset                # back to opus / sonnet / haiku
 `set` rewrites the agent files in the installed plugin copy and saves the choice to
 `~/.claude/craftsman/models.conf`. A plugin update resets the agent files, so the session-start hook
 re-applies the saved profile; the agents pick it up from the next session. The script refuses to
-rewrite a git checkout (a `--plugin-dir` working copy) unless you pass `--allow-git`.
+rewrite a git checkout (a `--plugin-dir` working copy) unless you pass `--allow-git`. If the saved
+profile can't be used, the session still starts and says why.
+
+With `CLAUDE_CONFIG_DIR` set, the profile is saved in `$CLAUDE_CONFIG_DIR/craftsman/` instead, so each
+account can have its own; `CRAFTSMAN_CONFIG_DIR` overrides both. An account with no profile of its own
+uses the one in `~/.claude/craftsman/`. `set` and `reset` never change that one from another account:
+`reset` saves the shipped profile for the account, so the shared one no longer applies to it.
 
 **Other providers.** Claude Code speaks the Anthropic API, so non-Claude models need a gateway that
 translates: LiteLLM, OpenRouter, a Codex router, or a local server such as Ollama. Point
@@ -609,7 +615,7 @@ environment-shaped fails.
 craftsman collects nothing and runs no servers of its own: no telemetry, no analytics, no account.
 Its hooks and scripts run on your machine and write only local files: the quirks file under
 `~/.claude/craftsman-memory/`, the saved model profile and state-audit dates under
-`~/.claude/craftsman/`, and the project files you approve (`CLAUDE.md`, `KNOWN_ISSUES.md`).
+`~/.claude/craftsman/` (the profile follows `CLAUDE_CONFIG_DIR`), and the project files you approve (`CLAUDE.md`, `KNOWN_ISSUES.md`).
 
 Some parts talk to other services, and only when you use them:
 
