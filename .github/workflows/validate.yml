@@ -214,13 +214,7 @@ jobs:
         run: bash craftsman-testbed/run-checks.sh
 
       - name: Spellcheck prose (codespell)
-        run: |
-          codespell \
-            --ignore-words-list "iff,missable" \
-            --skip ".git,*.json,*.yml,*.yaml,*.lock,craftsman-testbed,docs/_config.yml,_site" \
-            README.md craftsman-plugin/README.md CONTRIBUTING.md \
-            craftsman-plugin/agents craftsman-plugin/skills craftsman-plugin/commands \
-            craftsman-plugin/hooks docs
+        run: bash craftsman-testbed/spellcheck.sh
 
       - name: Hook output — behavioral test (items 1 and 5)
         run: |

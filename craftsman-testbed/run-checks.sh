@@ -308,6 +308,20 @@ if pybin=$(pick_python); then
 fi
 
 # ---------------------------------------------------------------------------
+# craftsman-testbed/spellcheck.sh
+# Proves: the prose passes the same codespell command the hosted workflow runs
+# ---------------------------------------------------------------------------
+spell_out=$(bash "$TESTBED/spellcheck.sh" 2>&1); spell_rc=$?
+if [[ $spell_rc -eq 0 ]]; then
+  ok "spellcheck: prose is clean ($(printf '%s\n' "$spell_out" | head -1))"
+elif [[ $spell_rc -eq 3 ]]; then
+  echo "SKIP: spellcheck — $spell_out"
+else
+  printf '%s\n' "$spell_out"
+  fail "spellcheck: codespell"
+fi
+
+# ---------------------------------------------------------------------------
 # skills/ui-craft/responsive harness
 # Proves: matrix coverage, config validation, exceptions; with Playwright
 # available, positive and negative controls in a real browser
