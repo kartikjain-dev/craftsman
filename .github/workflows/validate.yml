@@ -301,3 +301,21 @@ jobs:
             Write-Error "FAIL: missing hookSpecificOutput.additionalContext. Raw output: $out"; exit 1
           }
           Write-Host "OK: run-hook.cmd output has expected JSON shape"
+
+  windows-install:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.x"
+
+      - name: Install the two command-line tools the plugin targets
+        shell: bash
+        run: npm install --global --no-audit --no-fund @anthropic-ai/claude-code@2.1.356 @openai/codex@0.179.0
+
+      # No login and no model call: see the script's own description.
+      - name: Install, list and uninstall in a throwaway home
+        shell: bash
+        run: python craftsman-testbed/smoke_install.py

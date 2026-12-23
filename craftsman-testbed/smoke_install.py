@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Install this checkout into the real Claude Code and Codex CLIs, in a throwaway home.
 
-    python3 craftsman-testbed/smoke_install.py [claude] [codex]      (macOS and Linux)
+    python3 craftsman-testbed/smoke_install.py [claude] [codex]
+
+On Windows the export script runs in Git for Windows' bash.
 
 No login, no model call, and nothing outside a temporary directory is written. With no names it checks
 both CLIs. A CLI that is not installed is reported as SKIP and makes the run fail, so a missing tool is
@@ -27,9 +29,22 @@ MCP_SERVERS = set(json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))
 
 
 def run(env, *args, cwd=None):
-    out = subprocess.run([str(a) for a in args], env=env, cwd=cwd, capture_output=True, encoding="utf-8", timeout=120)
+    # Windows starts an npm shim such as claude.cmd only when it is named by its full path.
+    program = shutil.which(str(args[0])) or str(args[0])
+    out = subprocess.run([program, *map(str, args[1:])], env=env, cwd=cwd, capture_output=True, encoding="utf-8", timeout=120)
     assert out.returncode == 0, f"{args[0]} {args[1]}: exit {out.returncode}\n{out.stdout[-1500:]}{out.stderr[-1500:]}"
     return out.stdout
+
+
+def script(path):
+    """The command that runs one of the repository's bash scripts."""
+    if os.name != "nt":
+        return [path]
+    # Git's own bash: a bare `bash` on Windows can be WSL's, which sees another file system.
+    for root in Path(shutil.which("git") or "").parents:
+        if (root / "bin" / "bash.exe").is_file():
+            return [root / "bin" / "bash.exe", path.as_posix()]
+    raise AssertionError("Git for Windows' bash was not found")
 
 
 def same(what, found, expected):
@@ -58,17 +73,17 @@ def claude(home, env):
 
 
 def codex(home, env):
-    export = PLUGIN / "scripts" / "craftsman-export"
+    export = script(PLUGIN / "scripts" / "craftsman-export")
     project = home / "project"
     project.mkdir()
     run(env, "git", "init", "-q", cwd=project)
     seen = lambda: run(env, "codex", "debug", "prompt-input", cwd=project)  # noqa: E731
     skill_line = lambda name: re.compile(rf"(?m)(?:^|\\n)- {re.escape(name)}: ")  # noqa: E731
-    run(env, export, "codex")
+    run(env, *export, "codex")
     same("agent files", {p.stem.removeprefix("craftsman_").replace("_", "-") for p in (home / ".codex/agents").glob("craftsman_*.toml")}, AGENTS)
     prompt = seen()
     same("skills Codex offers the model", {s for s in SKILLS if skill_line(s).search(prompt)}, SKILLS)
-    run(env, export, "codex", "--uninstall")
+    run(env, *export, "codex", "--uninstall")
     left = [str(p.relative_to(home)) for d in (".codex/agents", ".agents/skills") for p in (home / d).glob("*")]
     left += [str(p.relative_to(home)) for p in (home / ".codex").glob("craftsman*")]
     assert not left, f"left after uninstall: {left}"
@@ -89,8 +104,10 @@ def main(names):
             continue
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
-            env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TMPDIR", "TEMP", "LANG") if k in os.environ}
-            env.update(HOME=str(home), USERPROFILE=str(home), TERM="dumb")
+            keep = ("PATH", "PATHEXT", "SYSTEMROOT", "COMSPEC", "TMPDIR", "TEMP", "TMP", "LANG")
+            env = {k: os.environ[k] for k in keep if k in os.environ}
+            env.update(HOME=str(home), USERPROFILE=str(home), TERM="dumb",
+                       APPDATA=str(home / "AppData/Roaming"), LOCALAPPDATA=str(home / "AppData/Local"))
             version = run(env, name, "--version").strip().splitlines()[0]
             try:
                 checks[name](home, env)
