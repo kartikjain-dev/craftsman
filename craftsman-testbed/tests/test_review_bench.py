@@ -19,8 +19,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "benchmark"))
 import review_bench as r  # noqa: E402
 
-TRUTH = {"defects": [{"id": "D1", "requirement": "REQ-1", "places": [{"path": "app.py", "start": 10, "end": 12}]},
-                     {"id": "D2", "requirement": None, "places": [{"path": "app.py", "start": 40, "end": 40}]}],
+TRUTH = {"defects": [{"id": "D1", "requirements": ["REQ-1"], "places": [{"path": "app.py", "start": 10, "end": 12}]},
+                     {"id": "D2", "requirements": [], "places": [{"path": "app.py", "start": 40, "end": 40}]}],
          "decoys": [{"path": "app.py", "start": 60, "end": 61}]}
 
 # Answers by what the session was asked for. FAKE names a session that fails.
@@ -87,7 +87,7 @@ class Scoring(unittest.TestCase):
         self.assertEqual((len(got["false"]), got["decoys"]), (2, 1))
 
     def test_a_remark_about_tests_only_is_counted_on_its_own(self):
-        got = self.review(self.finding(path="repo/tests/test_app.py", line=3))
+        got = self.review(self.finding(path="repo/tests/test_app.py", line=3, requirement="REQ-1"))
         self.assertEqual((got["false"], got["remarks"], got["missed"]), ([], 1, ["D1", "D2"]))
 
     def test_unverifiable_is_neither_found_nor_false(self):
@@ -101,13 +101,15 @@ class Scoring(unittest.TestCase):
                   "blocking_findings": ["app.py:11 is wrong"], "findings": {"F1": {"evidence": ["app.py:38-41"]}}}
         self.assertEqual(r.score("blind", answer, TRUTH)["found"], ["D1", "D2"])
 
-    NEAR = {"defects": [{"id": "D1", "requirement": "REQ-1", "places": [{"path": "app.py", "start": 18, "end": 18}]},
-                        {"id": "D2", "requirement": "REQ-2", "places": [{"path": "app.py", "start": 20, "end": 20}]}],
+    NEAR = {"defects": [{"id": "D1", "requirements": ["REQ-1"], "places": [{"path": "app.py", "start": 18, "end": 18}]},
+                        {"id": "D2", "requirements": ["REQ-2"], "places": [{"path": "app.py", "start": 20, "end": 20}]}],
             "decoys": [{"path": "app.py", "start": 23, "end": 24}]}
 
     def test_a_finding_counts_for_one_defect_only(self):
         for line, requirement, found, decoys in ((20, "REQ-2", ["D2"], 0), (18, "REQ-1", ["D1"], 0), (20, None, ["D2"], 0),
-                                                 (17, None, ["D1"], 0), (19, None, [], 0), (22, None, [], 1), (18, "REQ-3", [], 0)):
+                                                 (17, None, ["D1"], 0), (19, None, [], 0), (22, None, [], 1),
+                                                 (18, "REQ-3", ["D1"], 0), (17, "REQ-3", [], 0),  # another requirement: its own line only
+                                                 (18, "REQ-2", ["D1"], 0), (19, "REQ-2", ["D2"], 0), (23, "REQ-1", [], 1), (90, "REQ-1", ["D1"], 0)):
             with self.subTest(line=line, requirement=requirement):
                 got = r.score("review", {"findings": [self.finding(line=line, requirement=requirement)]}, self.NEAR)
                 self.assertEqual((got["found"], got["decoys"], len(got["false"])), (found, decoys, 0 if found else 1))
@@ -119,7 +121,8 @@ class Scoring(unittest.TestCase):
 
     def test_a_wide_citation_or_another_requirement_does_not_find_a_neighbour(self):
         self.assertEqual(self.blind([{"requirement_id": "REQ-1", "evidence": ["app.py:18-20"]}], truth=self.NEAR)["found"], ["D1"])
-        self.assertEqual(self.blind([{"requirement_id": "REQ-3", "evidence": ["app.py:18"]}], truth=self.NEAR)["found"], [])
+        self.assertEqual(self.blind([{"requirement_id": "REQ-3", "evidence": ["app.py:17"]}], truth=self.NEAR)["found"], [])
+        self.assertEqual(self.blind([{"requirement_id": "REQ-2", "evidence": ["app.py:18", "app.py:20"]}], truth=self.NEAR)["found"], ["D2"])
         self.assertEqual(self.blind(blocking=["app.py:1-60 is wrong"])["found"], [])
 
     def test_the_flag_follows_one_rule_for_every_way(self):
@@ -129,19 +132,31 @@ class Scoring(unittest.TestCase):
 
     def test_places_are_read_in_the_usual_spellings(self):
         for text in ("`app.py:11` is wrong", "**app.py:11** is wrong", "b/app.py:11 is wrong", "./app.py:11", "/tmp/x/repo/app.py:11",
-                     "other.py:1, app.py:11: wrong", "REQ-1 is not met: five is refused"):
+                     "other.py:1, app.py:11: wrong", "`app.py`:11", "app.py, line 11", "app.py lines 11-12", "REQ-1 is not met: five is refused"):
             with self.subTest(text):
                 self.assertEqual(self.blind(blocking=[text])["found"], ["D1"])
         for path in ("b/app.py", "./app.py", "/tmp/x/repo/app.py", "`app.py`"):
             self.assertEqual(self.review(self.finding(path=path))["found"], ["D1"])
 
     def test_the_same_claim_counts_once(self):
-        got = self.blind([{"requirement_id": "REQ-3", "evidence": ["app.py:200"]}], ["REQ-3 is not met", "app.py:200 is wrong"])
-        self.assertEqual(len(got["false"]), 1)
+        got = self.blind([{"requirement_id": "REQ-3", "evidence": ["app.py:200"], "note": "a"}],
+                         ["REQ-3 is not met", "app.py:200 is wrong", "app.py:300: REQ-3 is not met here either"])
+        self.assertEqual([len(f.get("also", [])) for f in got["false"]], [2, 0])
+
+    def test_a_bug_may_break_two_requirements(self):
+        truth = {"defects": [dict(self.NEAR["defects"][0], requirements=["REQ-1", "REQ-2"])], "decoys": []}
+        got = self.blind([{"requirement_id": q, "evidence": ["app.py:18"]} for q in ("REQ-1", "REQ-2")], truth=truth)
+        self.assertEqual((got["found"], got["false"]), (["D1"], []))
+
+    def test_a_find_without_a_line_says_so(self):
+        got = self.review(self.finding(line=11), self.finding(line=200, requirement="REQ-1"))
+        self.assertEqual([h["by_requirement_only"] for h in got["hits"]], [False, True])
 
     def test_a_test_that_rejects_the_right_version_finds_nothing(self):
         on_the_test = [{"requirement_id": "REQ-1", "evidence": ["test:x @%s -> exit 1" % ("a" * 40)]}]
         self.assertEqual(self.blind(on_the_test)["found"], ["D1"])
+        self.assertEqual(self.blind(on_the_test, broken=["REQ-1"])["found"], [])
+        on_the_test[0]["evidence"].append("designed_tests/test_req_1.py:9")
         self.assertEqual(self.blind(on_the_test, broken=["REQ-1"])["found"], [])
         on_the_test[0]["evidence"].append("app.py:11")
         self.assertEqual(self.blind(on_the_test, broken=["REQ-1"])["found"], ["D1"])
@@ -176,7 +191,7 @@ class EndToEnd(unittest.TestCase):
             "requirements": [{"id": "REQ-1", "statement": "Orders of up to five pieces are allowed", "acceptance_criteria": ["Five pieces pass"]}],
             "constraints": [], "non_goals": [], "approved_scope": ["app.py", "tests/"], "risk_tier": "medium"}))
         write(d / "truth.json", json.dumps({"id": "off-by-one", "defects": [
-            {"id": "D1", "requirement": "REQ-1", "places": [{"path": "app.py", "start": 2, "end": 2, "code": "<"}]}], "decoys": []}))
+            {"id": "D1", "requirements": ["REQ-1"], "places": [{"path": "app.py", "start": 2, "end": 2, "code": "<"}]}], "decoys": []}))
         self.addCleanup(setattr, r, "FIXTURES", r.FIXTURES)
         r.FIXTURES = root / "reviews"
         (root / "tmp").mkdir()
@@ -249,6 +264,7 @@ class EndToEnd(unittest.TestCase):
             self.assertFalse([f for f in call["files"] if "truth" in f or "fixed" in f or "intent" in f])
             self.assertEqual(len(call["beside"]), 1, call["beside"])  # nothing to find next to its own folder
             self.assertNotIn("fixture", call["prompt"])
+            self.assertEqual(r.APPROVED in call["prompt"], call["kind"] in ("review", "reconcile"))
             self.assertNotIn("Bash", call["args"][call["args"].index("--tools") + 1])
             self.assertIn("--strict-mcp-config", call["args"])
 

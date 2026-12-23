@@ -7,7 +7,10 @@
       "id": "D1",
       "type": "duplicate-side-effect",
       "severity": "HIGH",
-      "requirement": "REQ-2",
+      "requirements": [
+        "REQ-2",
+        "REQ-1"
+      ],
       "places": [
         {
           "path": "reminders.py",

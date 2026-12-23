@@ -7,7 +7,9 @@
       "id": "D1",
       "type": "access-check-dropped",
       "severity": "CRITICAL",
-      "requirement": "REQ-2",
+      "requirements": [
+        "REQ-2"
+      ],
       "places": [
         {
           "path": "claims.py",

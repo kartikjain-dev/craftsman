@@ -21,7 +21,7 @@
     }
   ],
   "constraints": ["Standard library only", "The data file is replaced in one step, never half written"],
-  "non_goals": ["Removing duplicate readings", "Several imports at once"],
+  "non_goals": ["Removing duplicate readings", "Several imports at once", "Keeping the permissions or links of the data file"],
   "approved_scope": ["importer.py", "store.py", "tests/"],
   "risk_tier": "medium"
 }

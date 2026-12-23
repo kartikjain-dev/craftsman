@@ -7,7 +7,9 @@
       "id": "D1",
       "type": "omission",
       "severity": "HIGH",
-      "requirement": "REQ-2",
+      "requirements": [
+        "REQ-2"
+      ],
       "places": [
         {
           "path": "rooms.py",

@@ -30,16 +30,22 @@ def run(tmp, text, target):
 
 
 def failed_save_reported(tmp):
-    target = os.path.join(tmp, "gone", "data.json")
-    status, errors = run(tmp, "north,2030-02-01T08:00,11\n", target)
-    return status != 0 and errors.strip() != ""
+    damaged = os.path.join(tmp, "damaged.json")
+    with open(damaged, "w") as handle:
+        handle.write("[[")
+    for target in (os.path.join(tmp, "gone", "data.json"), damaged):
+        status, errors = run(tmp, "north,2030-02-01T08:00,11\n", target)
+        if status == 0 or not errors.strip():
+            return False
+    with open(damaged) as handle:
+        return handle.read() == "[["
 
 
 def works(tmp):
     target = os.path.join(tmp, "data.json")
     good, _ = run(tmp, "north,2030-02-01T08:00,11\n\n", target)
     bad, errors = run(tmp, "north,2030-02-01T09:00,200\nsouth,2030-02-01T09:00,9\n", target)
-    garbled, garbled_errors = run(tmp, "e\xfcst,2030-02-01T10:00,8\nwest,2030-02-01T10:00,7\n", target)
+    garbled, garbled_errors = run(tmp, "e\xfcst,2030-02-01T10:00,8\rwest,2030-02-01T10:00,7\r\n", target)
     with open(target) as handle:
         rows = json.load(handle)
     return (

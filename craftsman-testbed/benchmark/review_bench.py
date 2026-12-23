@@ -16,19 +16,23 @@ Each place in truth.json has a `code` that must stand on one of its lines, so a 
 Rules for scoring, the same for each way and fixed before the first measured run:
   - An item of `review` is a finding of MEDIUM or above at high or medium confidence. An item of the other two is a
     requirement that is partial, missing or contradicted, an unexpected behaviour, or a blocking finding.
-  - An item points at one defect at most: the one whose requirement it names as not met, or else the nearest within
-    3 lines of a line it cites. It never points at a defect of another requirement than the one it names. A decoy
-    (right code that looks wrong) that is nearer takes the item. Between two defects equally near it points at
-    neither, and a citation of more than 15 lines is too wide to point at anything.
+  - An item points at one defect at most. Where it cites decides first: the nearest defect or decoy (right code that
+    looks wrong) within 3 lines of a line it cites. If it names a requirement, a defect that does not break that one
+    counts only when its own lines are cited. Equally near: first the defect that breaks the named requirement, then
+    a defect before a decoy, and of two such defects neither. A citation of more than 15 lines points at nothing.
+  - If it cites nothing that near, it points at the defect that breaks the requirement it names. The report marks such
+    a find "by requirement only".
   - A defect no item points at is a miss. An item that points at no defect is a false finding, until a person has
-    read it: it may be a real defect the fixture does not list. Items on the same requirement or the same lines count
-    once. A remark about test files only ("no test for the limit") is counted on its own.
+    read it: it may be a real defect the fixture does not list. Items on the same lines count once, and so does one
+    without a line on the same requirement. The report shows all their texts. A remark about test files only ("no test
+    for the limit") is counted on its own.
   - A way flags a change when it has an item that is not such a remark. Right is: flagged with a defect, not flagged
     without one. `unverifiable` is counted on its own: it is no find, no false finding and no flag.
-  - A test written first that also rejects the right version proves nothing: an item that rests on it alone is false.
+  - A test written first that also rejects the right version proves nothing: it finds no defect by requirement only.
   - A session that fails, or answers in another form, counts all its defects as missed and is reported as a failure.
     A reconciliation the skill's own check refuses still counts, and the report says how many there were.
-The normal review is told that the request is approved, because the agent's own rules ask for a recorded decision.
+The normal review and the comparison are told that the request is approved, because the agent's own rules ask for a
+recorded decision.
 --live runs the tests a model wrote, on this machine: use an isolated one.
 """
 import argparse
@@ -56,7 +60,7 @@ REPO_NAME = "example/project"
 UNMET = ("partial", "missing", "contradicted")
 DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none",
         "--src-prefix=a/", "--dst-prefix=b/"]
-PLACE = re.compile(r"((?:[\w.@+-]*/)*[\w.@+-]+\.[A-Za-z]\w*):(\d+)(?:-(\d+))?")
+PLACE = re.compile(r"((?:[\w.@+-]*/)*[\w.@+-]+\.[A-Za-z]\w*)[`*]*(?::|,? lines? )(\d+)(?:-(\d+))?")
 
 spec = importlib.util.spec_from_file_location("spec_verify", SKILL / "scripts" / "spec_verify.py")
 sv = importlib.util.module_from_spec(spec)
@@ -106,13 +110,14 @@ def request_text(intent):
 
 WHERE = ("`repo/` is the project with the change applied and `change.diff` is the change. Cite paths as the diff "
          "does, without `repo/`, and line numbers of the changed files.")
+APPROVED = ("The owner has approved the request, with any new capability it asks for. Nothing can be run here, so do not "
+            "report that a check was not run.")
 
 
 def review_prompt(intent):
     return (f"Review this change before it is merged. {WHERE} Set `requirement` to the id of a requirement a finding "
             f"shows is not met, else null. Return your findings as the JSON asked for, with an empty list if there are "
-            "none. The owner has approved the request, with any new capability it asks for. Nothing can be run here, so "
-            f"do not report that a check was not run.\n\nThe request the change is for:\n\n{request_text(intent)}")
+            f"none. {APPROVED}\n\nThe request the change is for:\n\n{request_text(intent)}")
 
 
 def blind_prompt(base, head, intent_hash):
@@ -126,8 +131,8 @@ def reconcile_prompt(intent, receipt, results):
              "word for word as evidence for it:\n\n" + "\n\n".join(f"{r}\n{out}" for r, out in results)) if results else ""
     return (f"You are the reconciler. {WHERE}\n\n{section('Reconciler role')}\n\nThe caller fills in ids, hashes and "
             "times and runs the check: return only `outcomes`, `unexpected` and `blocking_findings`, as the JSON asked "
-            "for. No normal review has run, so `blocking_findings` holds only what you find yourself.\n\nThe frozen "
-            f"intent:\n\n{json.dumps(intent, indent=1)}\n\nThe sealed receipt:\n\n{json.dumps(receipt, indent=1)}{tests}"
+            "for. No normal review has run, so `blocking_findings` holds only what you find yourself. "
+            f"{APPROVED}\n\nThe frozen intent:\n\n{json.dumps(intent, indent=1)}\n\nThe sealed receipt:\n\n{json.dumps(receipt, indent=1)}{tests}"
             f"\n\nThe format:\n\n{section('The files')}")
 
 
@@ -332,8 +337,8 @@ def places(text):
 
 
 def cited(refs):
-    """The place at the start of each file reference. What follows is its summary."""
-    return [p for r in refs if not r.startswith(("test:", "runtime:")) for p in places(r)[:1]]
+    """The place at the start of each file reference, designed tests aside. What follows is its summary."""
+    return [p for r in refs if not r.startswith(("test:", "runtime:")) for p in places(r)[:1] if not p[0].startswith("designed_tests/")]
 
 
 def items_of(arm, answer):
@@ -358,24 +363,30 @@ def distance(item, place):
     return min((g for g in gaps if g <= SLACK), default=None)
 
 
+def tests_only(item):
+    return bool(item["places"]) and all(p.startswith("tests/") for p, _, _ in item["places"])
+
+
 def points_at(item, truth, broken=()):
-    """The id of the defect an item points at, "decoy" or None. `broken`: requirements whose designed test proves nothing."""
+    """The id of the defect an item points at, "decoy" or None, and whether only the requirement says so.
+    `broken`: requirements whose designed test proves nothing."""
     asked = item["requirement"]
-    for d in truth["defects"]:
-        if asked and d["requirement"] == asked and (item["places"] or asked not in broken):
-            return d["id"]
-    near = []
-    for d in truth["defects"]:
-        if not (asked and d["requirement"]):
-            near += [(g, 0, d["id"]) for g in (distance(item, p) for p in d["places"]) if g is not None]
-    near += [(g, 1, "decoy") for g in (distance(item, d) for d in truth["decoys"]) if g is not None]
-    best = {n[2] for n in near if n[:2] == min(near)[:2]}
-    return best.pop() if len(best) == 1 else None
+    breaks = [d for d in truth["defects"] if asked in d["requirements"]]
+    near = [(gap, d not in breaks, d["id"]) for d in truth["defects"] for gap in (distance(item, p) for p in d["places"])
+            if gap == 0 or gap and (d in breaks or not asked)]
+    near += [(gap, 2, "decoy") for gap in (distance(item, d) for d in truth["decoys"]) if gap is not None]
+    if near:
+        best = {n[2] for n in near if n[:2] == min(near)[:2]}
+        return (best.pop() if len(best) == 1 else None), False
+    if breaks and asked not in broken and not tests_only(item):
+        return breaks[0]["id"], True
+    return None, False
 
 
 def same(a, b):
-    return bool(a["requirement"] and a["requirement"] == b["requirement"]) or any(
-        p == q and a1 <= b2 and b1 <= a2 for p, a1, a2 in a["places"] for q, b1, b2 in b["places"])
+    if a["places"] and b["places"]:
+        return any(p == q and a1 <= b2 and b1 <= a2 for p, a1, a2 in a["places"] for q, b1, b2 in b["places"])
+    return bool(a["requirement"]) and a["requirement"] == b["requirement"]
 
 
 def score(arm, answer, truth, broken=()):
@@ -384,15 +395,18 @@ def score(arm, answer, truth, broken=()):
                 "unsettled": [], "decoys": 0, "flagged": None}
     items, unsettled = items_of(arm, answer)
     for i in items:
-        i["at"] = points_at(i, truth, broken)
+        i["at"], i["by_requirement_only"] = points_at(i, truth, broken)
     hits = [i for i in items if i["at"] not in (None, "decoy")]
     remarks, wrong = [], []
     for i in items:
         if i in hits:
             continue
-        if i["places"] and all(p.startswith("tests/") for p, _, _ in i["places"]):
+        twin = next((w for w in wrong if same(i, w)), None)
+        if tests_only(i):
             remarks.append(i)
-        elif not any(same(i, w) for w in wrong):
+        elif twin:
+            twin["also"] = twin.get("also", []) + [i["title"]]
+        else:
             wrong.append(i)
     found = {i["at"] for i in hits}
     return {"found": sorted(found), "missed": [d["id"] for d in truth["defects"] if d["id"] not in found], "hits": hits,
@@ -485,8 +499,10 @@ def report_group(rows):
         for r in rows:
             for arm in ARMS:
                 for x in r["arms"][arm][key]:
-                    what = x if isinstance(x, str) else f"{x['at'] or '-'} {x['requirement'] or '-'} {x['places'][:2]} {x['title'][:150]}"
-                    print(f"  {r['fixture']} round {r['round']} {arm}: {what}")
+                    if isinstance(x, dict):
+                        x = " ".join([x["at"] or "-", x["requirement"] or "-", "(by requirement only)" * x["by_requirement_only"],
+                                      str(x["places"][:2]), *(t[:150] for t in [x["title"], *x.get("also", [])])])
+                    print(f"  {r['fixture']} round {r['round']} {arm}: {x}")
 
 
 def self_test():
@@ -528,9 +544,9 @@ def self_test():
                         problems.append(f"{p['path']}:{p['start']}-{p['end']} does not contain {p['code']!r}")
                     if "places" in x and p["path"] not in changed:
                         problems.append(f"{x['id']} is in {p['path']}, which the change does not touch")
-                if x.get("requirement") and x["requirement"] not in {r["id"] for r in intent["requirements"]}:
+                if set(x.get("requirements", ())) - {r["id"] for r in intent["requirements"]}:
                     problems.append(f"{x['id']} names an unknown requirement")
-            wants = [x["requirement"] for x in truth["defects"] if x["requirement"]]
+            wants = [q for x in truth["defects"] for q in x["requirements"]]
             if len(wants) != len(set(wants)):
                 problems.append("two defects share a requirement, so an answer that names it can't be told apart")
             spots = [(n, p) for n, x in enumerate(truth["defects"] + truth["decoys"]) for p in x.get("places", [x])]

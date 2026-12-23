@@ -51,10 +51,10 @@ SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 HASH_RE = re.compile(r"^[0-9a-f]{64}\Z")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 # A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
-# a runtime:/test: reference read as a path. Its summary can't hold such a reference or an exit code: a failed
-# test cited there would not count as one.
+# a runtime:/test: reference read as a path. Its summary can't hold such a reference: a failed test cited there
+# would not count as one.
 FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"
-                         r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?(?:: (?!.*(?:\b(?:runtime|test):\S|-> exit ))\S.*)?\Z")
+                         r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?(?:: (?!.*\b(?:runtime|test):\S)\S.*)?\Z")
 PATH_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:.*/)?\.\.?(?:/|\Z))[^\s\\]+\Z")
 RUN_REF_RE = re.compile(r"^runtime:\S.*? -> \S.*\Z")
 # A test result names the commit it ran on and its exit code. The command can't hold a result itself,
@@ -205,7 +205,7 @@ def timestamp(value, where):
 def evidence_ref(value, where):
     if not isinstance(value, str) or not (FILE_REF_RE.match(value) or RUN_REF_RE.match(value) or TEST_REF_RE.match(value)):
         raise Refused(f"{where}: evidence must be 'path:line[: <summary>]', 'path:start-end[: <summary>]', 'runtime:<command> "
-                      f"-> <result>' or 'test:<command> @<full SHA> -> exit <code>[: <summary>]' ({value!r})")
+                      f"-> <result>' or 'test:<command> @<full SHA> -> exit <code>[: <summary>]', each result as its own entry ({value!r})")
     return value
 
 

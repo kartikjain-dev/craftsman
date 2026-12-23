@@ -12,14 +12,14 @@ def load(path):
 
 
 def save(path, rows):
-    """Append rows. Return False if the file could not be written."""
-    existing = load(path)
+    """Append rows. Return False if the file could not be read or written."""
     draft = path + ".new"
     try:
+        existing = load(path)
         with open(draft, "w", encoding="utf-8") as handle:
             json.dump(existing + rows, handle)
         os.replace(draft, path)
-    except OSError:
+    except (OSError, ValueError):
         return False
     finally:
         if os.path.exists(draft):

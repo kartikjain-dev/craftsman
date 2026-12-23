@@ -7,7 +7,10 @@
       "id": "D1",
       "type": "unescaped-output",
       "severity": "CRITICAL",
-      "requirement": "REQ-3",
+      "requirements": [
+        "REQ-3",
+        "REQ-1"
+      ],
       "places": [
         {
           "path": "page.py",
@@ -28,7 +31,9 @@
       "id": "D2",
       "type": "dead-control",
       "severity": "MEDIUM",
-      "requirement": "REQ-2",
+      "requirements": [
+        "REQ-2"
+      ],
       "places": [
         {
           "path": "page.py",

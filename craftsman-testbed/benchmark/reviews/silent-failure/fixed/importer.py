@@ -8,7 +8,7 @@ from store import save
 def read_rows(source):
     rows, problems = [], []
     with open(source, "rb") as handle:
-        for number, raw in enumerate(handle, start=1):
+        for number, raw in enumerate(handle.read().splitlines(), start=1):
             try:
                 line = raw.decode("utf-8")
                 if line.strip():

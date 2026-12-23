@@ -7,7 +7,9 @@
       "id": "D1",
       "type": "boundary",
       "severity": "MEDIUM",
-      "requirement": "REQ-1",
+      "requirements": [
+        "REQ-1"
+      ],
       "places": [
         {
           "path": "returns.py",
