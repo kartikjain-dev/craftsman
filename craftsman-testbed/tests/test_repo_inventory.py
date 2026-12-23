@@ -635,9 +635,10 @@ class RepoInventoryTest(unittest.TestCase):
 
     def test_a_character_the_console_cannot_encode_is_printed_escaped(self):
         root = self.repo("cp1252", {".claude/settings.json": '{"permissions": {"allow": ["Bash(echo \\u2192)"]}}'})
-        # Not -I, which would ignore PYTHONIOENCODING: this is a Windows console's encoding on any system.
+        # Not -I, which would ignore PYTHONIOENCODING. A Windows console's encoding, with each system's own handler.
+        handler = "surrogateescape" if os.name == "nt" else "strict"
         out = subprocess.run([sys.executable, "-B", SCRIPT, "scan", root], cwd=root, capture_output=True, text=True,
-                             encoding="cp1252", timeout=60, env=dict(self.env, PYTHONIOENCODING="cp1252"))
+                             encoding="cp1252", timeout=60, env=dict(self.env, PYTHONIOENCODING="cp1252:" + handler))
         self.assertEqual(out.stderr, "", out.stderr)
         self.assertIn("\\u2192", out.stdout)
 

@@ -912,7 +912,8 @@ def _fmt(sign, it, was=None):
 
 def main(argv):
     # A Windows console can't encode every character a repository may hold: show those escaped, don't crash.
-    if getattr(sys.stdout, "errors", None) == "strict" and hasattr(sys.stdout, "reconfigure"):
+    # Windows' own handler is surrogateescape, which raises too; elsewhere that one is left, as it prints a path's raw bytes.
+    if (os.name == "nt" or getattr(sys.stdout, "errors", None) == "strict") and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     as_json = "--json" in argv
     args = [a for a in argv if a != "--json"]
