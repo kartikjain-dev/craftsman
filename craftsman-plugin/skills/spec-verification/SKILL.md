@@ -1,6 +1,6 @@
 ---
 name: spec-verification
-description: Use only when a caller opts in to bidirectional specification verification (`/craftsman:review --blind`, `/craftsman:orchestrate --risk medium|high`, or an autopilot brief with a risk tier) — freeze the intent, have a reviewer reconstruct what the change actually does without seeing the ticket, seal that observed spec, then reveal the requirements and reconcile the two with `scripts/spec_verify.py`. Adds to the normal review and CI; never replaces them.
+description: "Use only when a caller opts in to specification verification (`/craftsman:review --blind`, `/craftsman:orchestrate --risk medium|high`, or an autopilot brief with a risk tier): a blind reviewer's account of the change is reconciled with the requirements. Adds to review and CI."
 ---
 
 # Spec verification

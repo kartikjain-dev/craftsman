@@ -1,6 +1,6 @@
 ---
 name: implicit-state-machines
-description: Use when asked to find, list or audit the state machines in a codebase ("what are the states of X", "find implicit state machines", "map the lifecycles"), and when a review or bug touches a status/state/stage column, a lifecycle enum, or a busy/in-flight flag. Finds lifecycles encoded as strings, enums, nullable timestamps and booleans, traces every writer to recover the real transitions, and flags stuck, dead, unguarded and stale states. Read-only analysis with an optional audit outcome write.
+description: "Use to find, list or audit state machines in a codebase ('what are the states of X', 'map the lifecycles'), and when a review or bug touches a status/state/stage column, lifecycle enum or busy/in-flight flag. Flags stuck, dead, unguarded and stale states. Read-only, optional audit write."
 ---
 
 # Implicit State Machines

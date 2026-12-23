@@ -1,5 +1,5 @@
 ---
-description: Find and audit the implicit state machines in this project — status columns, lifecycle enums, busy flags — with their real transitions and stuck, dead, unguarded, stale or racy states.
+description: "Find and audit the implicit state machines in this project."
 argument-hint: "[optional area, feature or table to focus on]"
 ---
 

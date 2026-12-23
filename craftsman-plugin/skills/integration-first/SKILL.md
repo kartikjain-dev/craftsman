@@ -1,6 +1,6 @@
 ---
 name: integration-first
-description: "Use at the start of every build or change request, before designing or writing code — records a short internal reuse check (L1), and for a genuinely new capability (even one the standard library alone could build, such as a CSV export), dependency, service, infrastructure or duplicated subsystem runs a read-only discovery gate (L2) that compares reuse / integrate / buy / build / defer with dated evidence and stops at AWAITING_OWNER_DECISION. Also use when asked 'build or buy', 'is there a tool for this', 'should we integrate X', or to review an existing integration decision."
+description: "Use at the start of every build or change request, before designing or writing code: a short reuse check (L1), and for a new capability (even a CSV export), dependency, service, infrastructure or duplicated subsystem, a read-only discovery gate (L2) that stops at AWAITING_OWNER_DECISION. Also for 'build or buy', 'is there a tool for this', 'should we integrate X', or reviewing an integration decision."
 ---
 
 # Integration First

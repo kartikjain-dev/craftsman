@@ -1,6 +1,6 @@
 ---
 name: open-source-launch
-description: Use when asked to launch, promote or grow an open-source repository, attract genuine GitHub stars or contributors, prepare a project website or GitHub Pages deployment, improve repository discoverability, submit to a plugin directory, or plan a public release campaign. Audit first, reuse existing tooling, verify claims, and separate internal changes from public posting and settings changes.
+description: "Use to launch, promote or grow an open-source repository: stars or contributors, a project website or GitHub Pages, discoverability, a plugin directory submission or a release campaign. Public posting and settings changes are approved separately."
 ---
 
 # Open-source launch and discovery

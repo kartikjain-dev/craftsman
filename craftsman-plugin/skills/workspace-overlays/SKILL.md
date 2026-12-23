@@ -1,6 +1,6 @@
 ---
 name: workspace-overlays
-description: Use at the start of work in any repository, and whenever setting up or changing personal, team or per-repository agent instructions — resolves Craftsman's layered private configuration (framework defaults → personal → workspace/group → repository), lists which overlay files apply, and keeps personal or organization details out of the generic framework. Also use to wire the same layers into Codex, which does not read instruction files above a repository's root.
+description: "Use at the start of work in any repository, and to set up or change personal, team or per-repository agent instructions: lists the private overlay files that apply and wires the same layers into Codex."
 ---
 
 # Workspace overlays
