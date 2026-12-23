@@ -20,8 +20,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   capital before a commit or an arrow to failed or passed. It now accepts `test:ci` or `runtime:lint` when script, task,
   target or job follows it; other mentions are still refused. An arrow to an exit code is refused even when it
   describes what code does; write "exits 2" instead. Other prose about a run is accepted and never counted.
-  A receipt sealed with 0.18.0 that holds one of the refused forms, or an entry longer than now allowed, is refused
-  too; it needs a new review.
+  A receipt sealed with 0.18.0 that holds one of the refused forms, or an entry or test command longer than now
+  allowed, is refused too; it needs a new review.
 - The descriptions of `/craftsman:doctor`, `/craftsman:models` and `workspace-overlays` name again what 0.18.0 dropped
   from them: the doctor's checks, the other model providers and Fable, and keeping private details out.
 - Session start says when the saved model profile can't be used; check it with `/craftsman:models`. Before, it skipped
@@ -32,12 +32,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   file. Before, it reported the rewrite as done.
 
 ### Security
-- `craftsman-models` refuses a profile folder that isn't an absolute path, so a relative `CLAUDE_CONFIG_DIR` or
-  `CRAFTSMAN_CONFIG_DIR` can't pick up a profile from the folder a session starts in.
-- Session start puts none of the script's error text, which can name a folder, into the session, and ignores
-  `CRAFTSMAN_PLUGIN_ROOT`.
-- A model name must start with a letter or digit and not end with a colon, so it can't break an agent file.
-- `spec_verify.py` refuses an evidence entry longer than 2000 characters, which could stall the check.
+- `craftsman-models` refuses a profile folder that isn't an absolute path, such as a relative `CRAFTSMAN_CONFIG_DIR`,
+  so a profile can't be picked up from the folder a session starts in. A relative `CLAUDE_CONFIG_DIR` is still ignored.
+- Session start doesn't pass `CRAFTSMAN_PLUGIN_ROOT` to `craftsman-models`, so it only rewrites its own agent files.
+- A model name can't start with `@`, be `-` alone or end with a colon; each of these broke the agent file.
+- `spec_verify.py` refuses an evidence entry longer than 2000 characters, which could stall the check, and a test
+  command too long to be cited within that.
 
 ## [0.18.0] - 2026-12-23
 

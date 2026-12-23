@@ -112,9 +112,10 @@ class Models(PluginCopy):
         planted = Path(self.tmp.name) / "rel/craftsman/models.conf"
         planted.parent.mkdir(parents=True)
         planted.write_text("preset=claude\ndeep=haiku\nbalanced=haiku\nfast=haiku\n")
-        cases = [{"CRAFTSMAN_CONFIG_DIR": "rel/craftsman"}, {"CRAFTSMAN_CONFIG_DIR": "", "CLAUDE_CONFIG_DIR": "rel"}]
-        if os.name != "nt":  # Git Bash rewrites HOME
-            cases.append({"CRAFTSMAN_CONFIG_DIR": "", "HOME": "rel"})
+        cases = [{"CRAFTSMAN_CONFIG_DIR": "rel/craftsman"}]
+        if os.name != "nt":  # Git Bash rewrites HOME; drive and share paths are folder names anywhere else
+            cases += [{"CRAFTSMAN_CONFIG_DIR": "", "HOME": "rel"}, {"CRAFTSMAN_CONFIG_DIR": "C:/x"},
+                      {"CRAFTSMAN_CONFIG_DIR": "\\\\host\\x"}]
         for env in cases:
             for args in (("show",), ("set", "inherit"), ("apply", "--quiet"), ("reset",), ("env",)):
                 with self.subTest(env=env, args=args):
@@ -124,10 +125,10 @@ class Models(PluginCopy):
         self.assertIn("claude", self.run_script("list", CRAFTSMAN_CONFIG_DIR="rel"))
 
     def test_a_model_name_that_would_break_the_frontmatter_is_refused(self):
-        for name in ("foo:", "@foo", "-x", ".hidden", "foo:[1m]:"):
+        for name in ("foo:", "@foo", "-", "foo:[1m]:"):
             with self.subTest(name):
                 self.assertIn("invalid model name", self.run_script("set", "custom", "--deep", name, code=1))
-        for name in ("qwen3:32b", "claude-opus-5-6[1m]", "openrouter/anthropic/x@2", "7b"):
+        for name in ("qwen3:32b", "claude-opus-5-6[1m]", "openrouter/anthropic/x@2", "7b", "/models/x", "-x", ".x"):
             with self.subTest(name):
                 self.run_script("set", "custom", "--deep", name)
         conf = Path(self.tmp.name) / "conf/models.conf"
@@ -190,6 +191,16 @@ class AccountFolder(PluginCopy):
         self.assertEqual(self.run_account("apply", "--quiet"), "")
         self.assertEqual(agent_files(self.root), shipped)
         self.assertEqual(self.home_pin.read_bytes(), before)
+
+    def test_a_relative_account_folder_is_ignored_and_never_read(self):
+        planted = Path(self.tmp.name) / "rel/craftsman/models.conf"
+        planted.parent.mkdir(parents=True)
+        planted.write_text("preset=claude\ndeep=haiku\nbalanced=haiku\nfast=haiku\n")
+        self.assertEqual(self.run_account("apply", "--quiet", CLAUDE_CONFIG_DIR="rel"), "")
+        self.pin_home()
+        out = self.run_account("apply", "--quiet", root=self.copy("update"), CLAUDE_CONFIG_DIR="rel")
+        self.assertIn("claude-fable", out)
+        self.assertIn("deep=haiku", planted.read_text())
 
     def test_an_account_pin_that_cannot_be_read_is_reported_not_skipped(self):
         self.pin_home()

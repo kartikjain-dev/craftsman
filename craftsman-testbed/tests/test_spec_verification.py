@@ -318,6 +318,14 @@ class HighRisk(Case):
         self.assertEqual(code, 2, out)
         self.assertIn("matched without the result of the sealed test 'pytest -k req_1_negative'", out)
 
+    def test_a_sealed_command_leaves_room_for_the_longest_result(self):
+        room = 2000 - len(f"test: @{'0' * 64} -> exit 255")
+        for length, want in ((room, 0), (room + 1, 2)):
+            design = self.files()[3]
+            design["tests"][0]["command"] = "x" * length
+            code, out = self.cli("validate-tests", self.write("t.json", design))
+            self.assertEqual(code, want, out[-200:])
+
     def test_validate_tests_refuses(self):
         for name, change in {"absolute path": {"files": [{"path": "/etc/x", "digest": "4" * 64}]},
                              "escaping path": {"files": [{"path": "tests/../../x", "digest": "4" * 64}]},

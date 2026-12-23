@@ -457,7 +457,9 @@ def validate_tests(design, where="tests", require_seal=False):
             if field == "tests":
                 ident(item["id"], f"{w}.id")
                 text(item["requirement_id"], f"{w}.requirement_id")
-                match = TEST_REF_RE.match(f"test:{text(item['command'], w + '.command')} @{'0' * 40} -> exit 0")
+                # The longest result this command can be cited with.
+                ref = f"test:{text(item['command'], w + '.command')} @{'0' * 64} -> exit 255"
+                match = TEST_REF_RE.match(ref) if len(ref) <= EVIDENCE_MAX_CHARS else None
                 if not match or match.group(1) != item["command"]:
                     raise Refused(f"{w}.command: cannot be cited as test evidence ({item['command']!r})")
             else:
