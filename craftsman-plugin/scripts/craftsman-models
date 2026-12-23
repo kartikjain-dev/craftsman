@@ -16,10 +16,24 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="${CRAFTSMAN_PLUGIN_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 AGENTS_DIR="${PLUGIN_ROOT}/agents"
-CONFIG_DIR="${CRAFTSMAN_CONFIG_DIR:-${CLAUDE_CONFIG_DIR:-${HOME:?or CLAUDE_CONFIG_DIR must be set}/.claude}/craftsman}"
+# A relative folder would be read from wherever the session starts, such as an opened repository.
+# Outside Windows a drive or share path is a relative name.
+absolute_path() {
+    case "$1" in
+        /*) return 0 ;;
+        [A-Za-z]:[/\\]*|\\\\*) case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac ;;
+    esac
+    return 1
+}
+# A relative CLAUDE_CONFIG_DIR is ignored, as before 0.18.1.
+ACCOUNT_DIR="${CLAUDE_CONFIG_DIR:-}"
+absolute_path "$ACCOUNT_DIR" || ACCOUNT_DIR=""
+CONFIG_DIR="${CRAFTSMAN_CONFIG_DIR:-${ACCOUNT_DIR:-${HOME:?or CLAUDE_CONFIG_DIR must be set}/.claude}/craftsman}"
 CONFIG_FILE="${CONFIG_DIR}/models.conf"
 HOME_CONFIG_FILE=""
-[ -n "${CRAFTSMAN_CONFIG_DIR:-}" ] || [ -z "${HOME:-}" ] || HOME_CONFIG_FILE="${HOME}/.claude/craftsman/models.conf"
+if [ -z "${CRAFTSMAN_CONFIG_DIR:-}" ] && absolute_path "${HOME:-}"; then
+    HOME_CONFIG_FILE="${HOME}/.claude/craftsman/models.conf"
+fi
 
 usage() {
     cat <<'EOF'
@@ -75,8 +89,9 @@ EOF
 
 die() { echo "craftsman-models: $*" >&2; exit 1; }
 
+# The name goes unquoted into YAML, where a leading "@", a lone "-" or a trailing ":" breaks the agent file.
 valid_model() {
-    [[ "$1" =~ ^[A-Za-z0-9._:/@-]+(\[[A-Za-z0-9]+\])?$ ]]
+    [[ "$1" =~ ^[A-Za-z0-9._:/@-]+(\[[A-Za-z0-9]+\])?$ ]] && [[ "$1" != @* && "$1" != - && "$1" != *: ]]
 }
 
 in_git_checkout() {
@@ -110,11 +125,12 @@ save_config() {
     printf 'preset=%s\ndeep=%s\nbalanced=%s\nfast=%s\n' "$1" "$DEEP" "$BALANCED" "$FAST" > "$CONFIG_FILE"
 }
 
+# printf, because echo takes a name such as "-n" as an option and prints nothing.
 tier_model() {
     case "$1" in
-        deep)     echo "$DEEP" ;;
-        balanced) echo "$BALANCED" ;;
-        fast)     echo "$FAST" ;;
+        deep)     printf '%s\n' "$DEEP" ;;
+        balanced) printf '%s\n' "$BALANCED" ;;
+        fast)     printf '%s\n' "$FAST" ;;
         *)        return 1 ;;
     esac
 }
@@ -273,6 +289,10 @@ EOF
 main() {
     local cmd="${1:-}"
     [ $# -gt 0 ] && shift
+    case "$cmd" in
+        show|set|apply|reset|env)
+            absolute_path "$CONFIG_DIR" || die "the profile folder is not an absolute path: ${CONFIG_DIR}" ;;
+    esac
     case "$cmd" in
         list)            cmd_list ;;
         show)            cmd_show ;;

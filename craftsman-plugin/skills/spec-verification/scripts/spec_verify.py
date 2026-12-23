@@ -58,7 +58,7 @@ _EXIT_IN_SUMMARY = _ARROW + r"\s*(?i:exit)(?:\s+(?i:code|status))?\s*[=:]?\s*[0-
 # "test:x" or "runtime:x", unless script, task, target or job follows it.
 _REF_IN_SUMMARY = r"\b(?:runtime|test):(?![\w.:-]*\w[`'\"]? (?:script|task|target|job)s?\b)\S"
 # "test:" or "runtime:", however spaced or capitalised, before a commit or an arrow to failed or passed.
-_RESULT_IN_SUMMARY = r"(?i:\b(?:runtime|test)\s*:).*(?:@[0-9a-f]{40}|" + _ARROW + r"\s*(?i:fail(?:s|ed|ing|ure)?|pass(?:es|ed|ing)?)\b)"
+_RESULT_IN_SUMMARY = r"(?i:\b(?:runtime|test)\s*:).*(?:@[0-9a-f]{40}|" + _ARROW + r"\s*(?i:failure|fail(?:s|ed|ing)?|pass(?:es|ed|ing)?)\b)"
 # A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
 # a runtime:/test: reference read as a path.
 FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"
@@ -97,6 +97,7 @@ TEST_FILE_KEYS = ({"path", "digest"}, set())
 OUTCOME_KEYS = ({"requirement_id", "outcome", "evidence", "observed_findings"}, {"note"})
 UNEXPECTED_KEYS = ({"finding_id", "outcome", "note"}, set())
 
+EVIDENCE_MAX_CHARS = 2000
 LEAK_MIN_WORDS = 4  # shorter intent strings are too generic to call a match a leak
 
 
@@ -213,6 +214,9 @@ def timestamp(value, where):
 
 
 def evidence_ref(value, where):
+    # The patterns above slow down with length; a long enough entry stalls the check.
+    if isinstance(value, str) and len(value) > EVIDENCE_MAX_CHARS:
+        raise Refused(f"{where}: evidence is longer than {EVIDENCE_MAX_CHARS} characters")
     if not isinstance(value, str) or not (FILE_REF_RE.match(value) or RUN_REF_RE.match(value) or TEST_REF_RE.match(value)):
         raise Refused(f"{where}: evidence must be 'path:line[: <summary>]', 'path:start-end[: <summary>]', 'runtime:<command> "
                       f"-> <result>' or 'test:<command> @<full SHA> -> exit <code>[: <summary>]', each result as its own entry, never in the "
@@ -453,7 +457,9 @@ def validate_tests(design, where="tests", require_seal=False):
             if field == "tests":
                 ident(item["id"], f"{w}.id")
                 text(item["requirement_id"], f"{w}.requirement_id")
-                match = TEST_REF_RE.match(f"test:{text(item['command'], w + '.command')} @{'0' * 40} -> exit 0")
+                # The longest result this command can be cited with.
+                ref = f"test:{text(item['command'], w + '.command')} @{'0' * 64} -> exit 255"
+                match = TEST_REF_RE.match(ref) if len(ref) <= EVIDENCE_MAX_CHARS else None
                 if not match or match.group(1) != item["command"]:
                     raise Refused(f"{w}.command: cannot be cited as test evidence ({item['command']!r})")
             else:

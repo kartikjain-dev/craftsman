@@ -152,6 +152,13 @@ class HappyPath(Case):
             with self.subTest(summary):
                 self.assertTrue(spec_verify.evidence_ref(f"src/a.py:12: {summary}", "x"))
 
+    def test_a_very_long_evidence_entry_is_refused_before_it_is_matched(self):
+        longest = "src/a.py:12: " + "x" * (2000 - len("src/a.py:12: "))
+        self.assertTrue(spec_verify.evidence_ref(longest, "x"))
+        for value in (longest + "x", "src/a.py:12: " + "test : " * 20000):
+            with self.assertRaisesRegex(spec_verify.Refused, "longer than 2000"):
+                spec_verify.evidence_ref(value, "x")
+
     def test_separate_sessions_are_labelled_as_claimed(self):
         rec = fixture("reconciliation.json")
         rec["provenance"].update(session="session-2", separation="separate-session")
@@ -310,6 +317,14 @@ class HighRisk(Case):
         code, out = self.check(mutate=add)
         self.assertEqual(code, 2, out)
         self.assertIn("matched without the result of the sealed test 'pytest -k req_1_negative'", out)
+
+    def test_a_sealed_command_leaves_room_for_the_longest_result(self):
+        room = 2000 - len(f"test: @{'0' * 64} -> exit 255")
+        for length, want in ((room, 0), (room + 1, 2)):
+            design = self.files()[3]
+            design["tests"][0]["command"] = "x" * length
+            code, out = self.cli("validate-tests", self.write("t.json", design))
+            self.assertEqual(code, want, out[-200:])
 
     def test_validate_tests_refuses(self):
         for name, change in {"absolute path": {"files": [{"path": "/etc/x", "digest": "4" * 64}]},
