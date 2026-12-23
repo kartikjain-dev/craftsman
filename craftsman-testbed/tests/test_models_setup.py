@@ -135,7 +135,8 @@ class Models(PluginCopy):
                 self.assertIn(f"model: {name} ".encode(), agent_files(self.root)["coder.md"])
                 self.run_script("apply", "--quiet")
         conf = Path(self.tmp.name) / "conf/models.conf"
-        conf.write_text("preset=custom\ndeep=foo:\nbalanced=sonnet\nfast=haiku\n")
+        # Bytes, because text mode writes CRLF on Windows and the preset line is refused first.
+        conf.write_bytes(b"preset=custom\ndeep=foo:\nbalanced=sonnet\nfast=haiku\n")
         self.assertIn("invalid deep model", self.run_script("apply", "--quiet", code=1))
 
     @unittest.skipIf(NO_MODES, "needs file permissions")
