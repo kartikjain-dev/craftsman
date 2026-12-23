@@ -1526,7 +1526,7 @@ EOF
   ALT="$FORGED/alt"; command -v cygpath >/dev/null 2>&1 && ALT="$(cygpath -am "$ALT")"
   echo "$ALT" > "$PROJ/.git/objects/info/alternates"
   git -C "$PROJ" cat-file -p "$BLOB" 2>/dev/null | grep -q forged-pkg && ok "GIT-OBJECTS fixture: git itself serves the forged object" || fail "GIT-OBJECTS fixture: the alternate is not in use"
-  forged_out "an alternate with a forged object"
+  expect "GIT-OBJECTS an alternate with a forged object: a forged approval does not count" "$(json_bash 'npm i --ignore-scripts forged-pkg@1.2.3')" ask "can't be read"
   rm -f "$PROJ/.git/objects/info/alternates"; mv "$FORGED/real" "$LOOSE"; rm -rf "$FORGED"
 fi
 

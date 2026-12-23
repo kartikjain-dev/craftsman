@@ -9,6 +9,18 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Security
+- **The dependency guard no longer runs a repository's own code in two cases.** When its helper fails, its
+  check that Python works no longer loads a Python file from the project (this needed an empty or relative
+  `PYTHONPATH` entry). A Python that can't start with `-I` now counts as missing. In a partial clone, the
+  guard's git calls no longer fetch a missing object, which could start a program named in the repository's
+  `.git/config`. Most git versions before 2.45 ignore that setting, so update git if you open partial clones
+  you don't trust.
+- **A base branch the guard can't read no longer loosens its answer.** If the policy at the base commit can't be
+  read, for example after `git fetch` in a partial clone, it counts as `deny`. If a decision record there can't
+  be read, no approval counts and the guard asks. The message gives the command that downloads what is missing.
+- **The base policy and approvals now count in a repository that uses git's SHA-256 format.** Before, the guard
+  took it for a repository without a base branch.
 ### Changed
 - The negative controls take minutes instead of over an hour. The broken guards share runs of the hook checks,
   judged in one process, and only one that no shared run catches gets a run of its own.

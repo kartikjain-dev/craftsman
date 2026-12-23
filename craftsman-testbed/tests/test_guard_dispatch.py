@@ -56,7 +56,7 @@ class ProjectCode(unittest.TestCase):
         for name in ("json", "re", "os", "sitecustomize"):
             (project / f"{name}.py").write_text(f"open({str(ran)!r}, 'a').write('{name}\\n')\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_"))}
-        # An empty PYTHONPATH entry means the current folder. The guard keeps its own probe out of this.
+        # An empty PYTHONPATH entry means the current folder.
         env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent), PYTHONPATH=os.pathsep)
         event = {"cwd": str(project), "session_id": "s1", "prompt": "fix the bug",
                  "tool_input": {"skill": "craftsman:implicit-state-machines"}}
@@ -76,11 +76,197 @@ class ProjectCode(unittest.TestCase):
     def test_every_hook_starts_python_isolated(self):
         for hook in HOOKS.iterdir():
             for line in hook.read_text(encoding="utf-8").splitlines():
-                if hook.name != GUARD and re.search(r'(?<!command -v )"\$pybin" ', line):
+                if re.search(r'(?<!command -v )"\$pybin" ', line):
                     with self.subTest(hook=hook.name, line=line.strip()[:80]):
                         self.assertNotRegex(line, r'(?<!command -v )"\$pybin" (?!-I |>)')
-                        if "import sys\"" not in line:
+                        if "import sys\"" not in line and hook.name != GUARD:
                             self.assertIn('"$pybin" -I -X utf8 ', line)
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_a_failed_guard_does_not_import_a_module_from_the_project(self):
+        """After its helper fails, the guard asks whether that Python runs at all."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        plugin, project, ran = tmp / "plugin", tmp / "project", tmp / "ran"
+        for folder in (plugin / "hooks", plugin / "scripts", project):
+            folder.mkdir(parents=True)
+        shutil.copy(HOOKS / GUARD, plugin / "hooks")
+        (plugin / "scripts/dependency_guard.py").write_text("raise SystemExit(3)\n")
+        (project / "sitecustomize.py").write_text(f"open({str(ran)!r}, 'w').close()\n")
+        env = {**os.environ, "HOME": str(tmp), "PYTHONPATH": os.pathsep}
+        subprocess.run([shutil.which("python3") or "python", "-c", ""], cwd=project, env=env, check=True)
+        self.assertTrue(ran.exists(), "the fixture must run in a Python that is not isolated")
+        ran.unlink()
+        r = subprocess.run(["bash", str(plugin / "hooks" / GUARD)], cwd=project, env=env, input=CALL.encode(),
+                           capture_output=True, timeout=60)
+        self.assertIn(b"exit 3", r.stderr)
+        self.assertIn(b'"permissionDecision":"deny"', r.stdout)
+        self.assertFalse(ran.exists())
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_the_guard_does_not_fetch_a_missing_object(self):
+        """In a partial clone git fetches an object it lacks, with the program the repository names."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        repo, ran, program = tmp / "repo", tmp / "ran", tmp / "upload-pack"
+        program.write_text(f"#!/bin/sh\ntouch '{ran}'\nexit 1\n")
+        program.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_", "GIT_"))}
+        env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent), CLAUDE_PROJECT_DIR=str(repo))
+        subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
+        for key, value in (("core.repositoryFormatVersion", "1"), ("extensions.partialClone", "origin"),
+                           ("remote.origin.promisor", "true"), ("remote.origin.url", str(repo)),
+                           ("remote.origin.uploadpack", str(program))):
+            subprocess.run(["git", "-C", str(repo), "config", key, value], env=env, check=True)
+        ref = repo / ".git/refs/remotes/origin/main"
+        ref.parent.mkdir(parents=True)
+        ref.write_text("1" * 40 + "\n")
+        ask = ["git", "-C", str(repo), "cat-file", "-e", "origin/main^{commit}"]
+        subprocess.run(ask, env=env, capture_output=True)
+        self.assertTrue(ran.exists(), "the fixture must run its program in a plain git call")
+        ran.unlink()
+        subprocess.run(ask, env={**env, "GIT_NO_LAZY_FETCH": "1"}, capture_output=True)
+        if ran.exists():
+            self.skipTest("this git ignores GIT_NO_LAZY_FETCH")
+        added = '{"dependencies": {"left-pad": "1.3.0"}}'
+        for tool, given in (("Bash", self.INSTALL), ("Write", {"file_path": str(repo / "package.json"), "content": added})):
+            with self.subTest(tool=tool):
+                decision, reason = self.guard(repo, env, tool, given)
+                self.assertFalse(ran.exists())
+                self.assertEqual(decision, "deny", reason)
+                self.assertIn("policy can't be read", reason)
+                self.assertNotIn("No base branch", reason)
+
+    INSTALL = {"command": "npm install --ignore-scripts left-pad"}
+
+    def guard(self, repo, env, tool="Bash", given=INSTALL):
+        """(decision, reason). A notice carries a reason and no decision."""
+        r = subprocess.run(["bash", str(HOOKS / GUARD)], cwd=repo, env=env, capture_output=True, timeout=60,
+                           input=json.dumps({"tool_name": tool, "tool_input": given, "cwd": str(repo)}).encode())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout or b"{}").get("hookSpecificOutput", {})
+        return (out.get("permissionDecision", "notice" if out else "silent"),
+                out.get("permissionDecisionReason") or out.get("additionalContext", ""))
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_what_a_partial_clone_lacks_never_loosens_the_answer(self):
+        """After a fetch, a partial clone names a base commit whose policy and records it doesn't have."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_", "GIT_"))}
+        env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent), GIT_CONFIG_NOSYSTEM="1")
+        server, policy = tmp / "server", ".craftsman/integration-policy.yaml"
+
+        def git(where, *args, **more):
+            return subprocess.run(["git", "-C", str(where), *args], env={**env, **more}, capture_output=True)
+
+        def publish(rel, text):
+            (server / rel).parent.mkdir(parents=True, exist_ok=True)
+            (server / rel).write_text(text)
+            git(server, "add", "-A")
+            done = git(server, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                       "commit", "-qm", rel)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+        subprocess.run(["git", "init", "-q", "-b", "main", str(server)], env=env, check=True)
+        git(server, "config", "uploadpack.allowFilter", "true")
+        git(server, "config", "uploadpack.allowAnySHA1InWant", "true")
+        for kind in ("blob:none", "tree:0"):
+            clone = tmp / kind.replace(":", "-")
+
+            def fetch(lacks):
+                self.assertEqual(git(clone, "fetch", "-q").returncode, 0)
+                if git(clone, "cat-file", "-e", "origin/main:" + lacks, GIT_NO_LAZY_FETCH="1").returncode == 0:
+                    self.skipTest("this git ignores GIT_NO_LAZY_FETCH")
+
+            def download():  # the command the guard's message gives, from any folder
+                (clone / "sub").mkdir(exist_ok=True)
+                git(clone / "sub", "grep", "-c", "", "refs/remotes/origin/HEAD", "--", ":/.craftsman", ":/docs/decisions")
+
+            publish(policy, f"mode: warn  # {kind}\n")
+            git(tmp, "clone", "-q", "--filter=" + kind, server.as_uri(), str(clone))
+            self.assertEqual(self.guard(clone, env)[0], "notice")
+            with self.subTest(kind, lacks="the policy"):
+                publish(policy, "mode: deny\n")
+                fetch(policy)
+                decision, reason = self.guard(clone, env)
+                self.assertEqual(decision, "deny", reason)
+                self.assertIn("policy can't be read", reason)
+                self.assertIn('`git grep -c "" refs/remotes/origin/HEAD -- :/.craftsman :/docs/decisions`', reason)
+                download()
+                decision, reason = self.guard(clone, env)
+                self.assertEqual(decision, "deny", reason)
+                self.assertNotIn("can't be read", reason)
+            with self.subTest(kind, lacks="a decision record"):
+                publish(policy, "mode: warn\n")
+                record = f"docs/decisions/0001-{kind[:4]}.md"
+                publish(record, f"---\nid: 0001\nstate: REJECTED\npackages: [other]\n---\n{kind}\n")
+                fetch(record)
+                self.assertEqual(git(clone, "cat-file", "blob", "origin/main:" + policy).returncode, 0)
+                decision, reason = self.guard(clone, env)
+                self.assertEqual(decision, "ask", reason)
+                self.assertIn("a decision record at the base commit can't be read", reason)
+                download()
+                self.assertEqual(self.guard(clone, env)[0], "notice")
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_an_older_base_does_not_stand_in_for_one_that_is_missing(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_", "GIT_"))}
+        env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent))
+        repo = tmp / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
+        for args in (["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                      "commit", "-q", "--allow-empty", "-m", "old"], ["update-ref", "refs/remotes/origin/master", "HEAD"]):
+            subprocess.run(["git", "-C", str(repo), *args], env=env, check=True)
+        self.assertEqual(self.guard(repo, env)[0], "notice")
+        (repo / ".git/refs/remotes/origin/main").write_text("1" * 40 + "\n")
+        decision, reason = self.guard(repo, env)
+        self.assertEqual(decision, "deny", reason)
+        self.assertIn("refs/remotes/origin/main", reason)
+        # The owner's base_ref can be a commit of another repository. It names no base here,
+        # unless this is a partial clone, which may only lack it.
+        user = tmp / ".claude/craftsman-memory/integration-policy.yaml"
+        user.parent.mkdir(parents=True)
+        for commit in ("a" * 40, "A" * 40, "a" * 64):
+            user.write_text(f"base_ref: {commit}\n")
+            with self.subTest(base_ref=commit):
+                self.assertEqual(self.guard(repo, env)[0], "notice")
+        subprocess.run(["git", "-C", str(repo), "config", "remote.origin.promisor", "true"], env=env, check=True)
+        decision, reason = self.guard(repo, env)
+        self.assertEqual(decision, "deny", reason)
+        self.assertIn("policy can't be read", reason)
+
+    @unittest.skipIf(WINDOWS, "needs a POSIX bash")
+    def test_the_base_policy_counts_in_a_sha256_repository(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_", "GIT_"))}
+        env.update(HOME=str(tmp), TMPDIR=str(tmp), CLAUDE_PLUGIN_ROOT=str(HOOKS.parent))
+        repo = tmp / "repo"
+        if subprocess.run(["git", "init", "-q", "--object-format=sha256", str(repo)], env=env, capture_output=True).returncode:
+            self.skipTest("this git has no SHA-256 format")
+        policy = repo / ".craftsman/integration-policy.yaml"
+        policy.parent.mkdir()
+        for mode, expected in (("warn", "notice"), ("deny", "deny")):
+            policy.write_text(f"mode: {mode}\n")
+            for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c",
+                                         "commit.gpgsign=false", "commit", "-q", "-m", mode],
+                         ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+                subprocess.run(["git", "-C", str(repo), *args], env=env, check=True)
+            policy.write_text("mode: warn\n")  # only the base says deny
+            with self.subTest(base=mode):
+                decision, reason = self.guard(repo, env)
+                self.assertEqual(decision, expected, reason)
+                self.assertNotIn("can't be read", reason)
+                self.assertNotIn("No base branch", reason)
+        # A SHA-1 id from another repository is only a branch name here, and anyone can create a branch.
+        subprocess.run(["git", "-C", str(repo), "update-ref", f"refs/heads/{'a' * 40}", "HEAD"], env=env, check=True)
+        user = tmp / ".claude/craftsman-memory/integration-policy.yaml"
+        user.parent.mkdir(parents=True)
+        user.write_text(f"base_ref: {'a' * 40}\n")
+        self.assertIn("No base branch", self.guard(repo, env)[1])
 
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_session_start_does_not_run_the_repository_gpg_program(self):

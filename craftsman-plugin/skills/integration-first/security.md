@@ -180,8 +180,11 @@ PowerShell tools. In every mode, warn and off included:
   from); a hooks folder is matched in any letter case and with trailing dots or spaces (`.GIT/Hooks.`),
   and husky's own `.husky/_` counts as one;
 - policy and approvals are read from the base commit's own objects: replace refs, grafts and `GIT_*`
-  redirections are ignored, and each object must hash to its id, so an alternate can't swap it;
-- ask (deny under `deny`): other policy edits, an unreadable or malformed policy file, writing an
+  redirections are ignored, and each object must hash to its id, so an alternate can't swap it. A partial
+  clone may lack one. The guard doesn't download it, because the repository's configuration names the
+  program that would. A base policy that can't be read counts as `deny`; when a decision record can't be
+  read, no approval counts and the guard asks;
+- ask (deny under `deny`): other policy edits, a malformed policy file or an unreadable one that isn't the base's, writing an
   approved state into a decision record, Bash changes under `docs/decisions/`, changing `origin` with
   `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
   lookalike names, private names from a public index, non-default registries, direct URL installs,

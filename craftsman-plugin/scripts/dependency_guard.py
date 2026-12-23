@@ -96,6 +96,7 @@ GO_RUN_VALUE_FLAGS = {"-" + f for f in ("C", "tags", "ldflags", "gcflags", "asmf
                                         "coverpkg", "o", "pgo", "installsuffix")}
 MUTABLE_TAGS = {"latest", "next", "canary", "beta", "alpha", "nightly", "dev", "*", "x", ""}
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
+OBJECT_ID = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")  # 64 in a repository that uses git's SHA-256 format
 
 # --------------------------------------------------------------------------
 # Bash: shell syntax first, then installs, runners and writes
@@ -3534,7 +3535,11 @@ GIT_REDIRECTS = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
 
 
 def _git_env():
-    return {k: v for k, v in os.environ.items() if k.upper() not in GIT_REDIRECTS}
+    """In a partial clone git fetches an object it lacks, and the repository's own
+    config names the program that does it. A guard must not start that program."""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in GIT_REDIRECTS}
+    env["GIT_NO_LAZY_FETCH"] = "1"  # git before 2.45 ignores it
+    return env
 
 
 def git(root, *args, **kw):
@@ -3617,8 +3622,8 @@ def git_object(root, kind, oid, cache={}):
     if (root, oid) not in cache:
         got = _Batch.ask(root, oid)
         data = got[2] if got and got[1] == kind else None
-        ok = data is not None and hashlib.sha1(
-            ("%s %d\0" % (kind, len(data))).encode() + data).hexdigest() == oid
+        ok = data is not None and hashlib.new(
+            "sha256" if len(oid) == 64 else "sha1", ("%s %d\0" % (kind, len(data))).encode() + data).hexdigest() == oid
         cache[root, oid] = data if ok else None
     return cache[root, oid]
 
@@ -3630,7 +3635,7 @@ def tree_at(root, sha, rel):
     commit = git_object(root, "commit", sha)
     if commit is None:
         raise ValueError("commit")
-    oid = commit[5:45].decode("ascii")
+    oid, size = commit[5:5 + len(sha)].decode("ascii"), len(sha) // 2
     for part in [""] + [x for x in rel.split("/") if x]:
         if part:
             is_dir, oid = entries.get(part, (False, None))
@@ -3642,15 +3647,31 @@ def tree_at(root, sha, rel):
         while raw:
             head, raw = raw.split(b"\0", 1)
             mode, name = head.split(b" ", 1)
-            entries[name.decode("utf-8", "replace")] = (mode == b"40000", raw[:20].hex())
-            raw = raw[20:]
+            entries[name.decode("utf-8", "replace")] = (mode == b"40000", raw[:size].hex())
+            raw = raw[size:]
     return entries
+
+
+def _names_object(root, ref):
+    """Whether `ref` names an object, even one that isn't in this clone. rev-parse
+    doesn't open the object, so nothing is fetched. It also accepts any full id, so
+    a bare id counts only in a partial clone, where its commit may just be missing."""
+    try:
+        if OBJECT_ID.match(ref.lower()):
+            return git(root, "config", "--get-regexp",
+                       r"^(extensions\.partialclone|remote\..*\.promisor)$").returncode == 0
+        return git(root, "rev-parse", "--verify", "--quiet", ref).returncode == 0
+    except Exception:
+        return False
 
 
 def _rev(root, ref):
     try:
         got = _Batch.ask(root, ref + "^{commit}")
-        return got[0] if got and got[1] == "commit" and HEX40.match(got[0]) else None
+        if not got or got[1] != "commit" or not OBJECT_ID.match(got[0]):
+            return None
+        # Git reads an id of the other format's length as a branch name, which anyone can create.
+        return None if OBJECT_ID.match(ref.lower()) and len(ref) != len(got[0]) else got[0]
     except Exception:
         return None
 
@@ -3659,13 +3680,15 @@ def base_commit(root, user_texts):
     """(sha, ref, note). The base is resolved once, to a commit, and that one
     commit supplies both the policy floor and the approvals. Only trusted
     config picks the ref: `base_ref:` in the user-level policy file, else the
-    first of origin/HEAD, origin/main, origin/master that exists locally.
+    first of origin/HEAD, origin/main, origin/master that exists locally. When that
+    ref's commit isn't in this clone, sha is None and ref still names it: an older
+    base must not stand in for it.
     $CRAFTSMAN_APPROVAL_REF is honoured only when it names that same commit."""
     configured = next((v for t in user_texts for v in [policy_scalar(t, "base_ref")] if v), None)
     sha = ref = None
     for r in ([configured] if configured else list(BASE_REFS)):
         sha = _rev(root, r)
-        if sha:
+        if sha or _names_object(root, r):
             ref = r
             break
     note = None
@@ -3705,21 +3728,25 @@ def not_expired(value, today):
         return False  # an unreadable date fails closed
 
 
-def records_at(root, sha):
+def read_records(root, sha):
     """[(path, front matter)] for docs/decisions/*.md as they are at commit `sha`,
-    in file-name order; none at all when one can't be read, since that one may
-    be a revocation."""
-    try:
-        names = sorted(n for n in tree_at(root, sha, "docs/decisions") if n.endswith(".md"))
-    except Exception:
-        return []
+    in file-name order. Raises when one can't be read."""
     out = []
-    for n in names:
+    for n in sorted(n for n in tree_at(root, sha, "docs/decisions") if n.endswith(".md")):
         text, status = show_at_status(root, sha, "docs/decisions/" + n)
         if status != "ok":
-            return []
+            raise ValueError(n)
         out.append((os.path.normpath(os.path.join(root, "docs", "decisions", n)), front_matter_text(text)))
     return out
+
+
+def records_at(root, sha):
+    """read_records, or none at all when one can't be read, since that one may be
+    a revocation."""
+    try:
+        return read_records(root, sha)
+    except Exception:
+        return []
 
 
 def records_local(root):
@@ -3821,13 +3848,20 @@ def policy_list(text, key):
     return out
 
 
+def how_to_fetch(ref):
+    return ("If this is a partial clone, the guard does not download what is missing; the owner can, if they trust "
+            "this clone, with `git grep -c \"\" %s -- :/.craftsman :/docs/decisions`. Otherwise try again, since git may "
+            "have been too slow to answer" % ref)
+
+
 class Policy:
     """Everything the guard reads from policy, resolved once per call.
     mode: the strictest of $CRAFTSMAN_DEPENDENCY_GUARD, the user file(s), the
     project file in the working tree and the project file at the base commit
     (warn when none is set). errors: (decision, message) floors — an unknown
-    mode denies; an unreadable or malformed file asks (mandatory boundaries
-    still deny). trusted: texts an agent can't change (user file(s) and the
+    mode denies, and so does a base commit whose policy can't be read, since it
+    may say deny; another unreadable or malformed file asks (mandatory
+    boundaries still deny). trusted: texts an agent can't change (user file(s) and the
     base commit's project file), the only source of exceptions and settings
     that relax anything."""
 
@@ -3843,13 +3877,18 @@ class Policy:
             self.errors.append(("ask", note))
         candidates = [(u, t, s, True) for u, t, s in user]
         candidates.append((os.path.join(root, rel),) + _read_status(os.path.join(root, rel)) + (False,))
-        self.base_project_mode = None
-        if self.sha:
-            t, s = show_at_status(root, self.sha, rel)
-            candidates.append(("%s:%s" % (self.ref, rel), t, s, True))
+        self.base_project_mode, at_base = None, "%s:%s" % (self.ref, rel)
+        if self.ref:
+            t, s = show_at_status(root, self.sha, rel) if self.sha else ("", "unreadable")
+            candidates.append((at_base, t, s, True))
             self.base_project_mode = mode_in(t) if s == "ok" else None
         for src, text, status, trusted in candidates:
             if status == "unreadable":
+                if src == at_base:
+                    sources.append((src, "deny"))
+                    self.errors.append(("deny", "the base branch's policy can't be read (%s), so its mode counts as "
+                                                "deny. %s" % (src, how_to_fetch(self.ref))))
+                    continue
                 self.errors.append(("ask", "policy file %s is unreadable, so its mode can't be known; the guard "
                                            "asks for everything it judges until the owner fixes it" % src))
                 continue
@@ -4578,6 +4617,12 @@ def judge(scan, root, pol, today):
     is judged: the same package can come with other flags, version or target."""
     import fnmatch
     on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}
+    if pol.sha and not on_base:
+        try:
+            read_records(root, pol.sha)
+        except Exception:
+            scan.floor("ask", "a decision record at the base commit can't be read, so no approval counts. %s"
+                              % how_to_fetch(pol.ref))
     revoked = revoked_locally(records_local(root), today)
     allow = {norm(x) for x in pol.trusted_list("lookalike_allow")}
     known = declared(root) | {(str(fm.get("ecosystem", "*")).lower(), norm(k)) for k, fm in on_base.items()}
@@ -4802,7 +4847,7 @@ def main():
     if uncovered:
         parts.append("This %s adds or changes %s, which no fully bound approval at the base commit covers. "
                      "Adding a dependency, service or MCP tool is the owner's decision." % (what, ", ".join(uncovered[:8])))
-        if not pol.sha:
+        if not pol.ref:
             parts.append("No base branch (origin/HEAD, origin/main or origin/master) exists locally, so no "
                          "approval counts.")
     if decision == "warn":
