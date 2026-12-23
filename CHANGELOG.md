@@ -9,6 +9,16 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Changed
+- `spec_verify.py` moved from `scripts/` to `skills/spec-verification/scripts/`. If you call it by its path,
+  change the path.
+
+### Fixed
+- The `spec-verification` skill works after an export to Codex. Before, it named a script that wasn't exported.
+- `craftsman-export` handles a skills folder whose path contains `|`, `&` or a backslash. Before, a `|` could make
+  it write files to another folder. It refuses a path with `'''` or a control character before it writes anything.
+- With a relative `--skills-dir`, exported agents and skills name the full path, so they work from any folder.
+
 ## [0.16.0] - 2026-12-23
 
 ### Breaking
@@ -49,7 +59,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   and a scan that fails is reported as not done. Its token patterns cover more kinds of keys.
 - Seven agents were told to use skills they couldn't open. `tester` and `refactor-agent` now have the Skill tool.
   The read-only ones (`planner`, `reviewer`, `researcher`, `debugger` and `cicd-debugger`) don't get it, because a
-  skill can bring its own permissions. They read a skill's file instead.
+  skill can bring its own permissions. They read a skill's file instead, except `cicd-debugger`, whose prompt
+  already has the text it needs.
 - Agents exported to Codex point to the exported skills. Before, three of them named a Claude Code path that
   doesn't exist there.
 - Contradictions in agent instructions: `coder` may run the `git show` and `graphify` commands it is told to run,

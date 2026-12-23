@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline fixture tests for the opt-in spec-verification skill and scripts/spec_verify.py.
+"""Offline fixture tests for the opt-in spec-verification skill and its scripts/spec_verify.py.
 
     python3 craftsman-testbed/tests/test_spec_verification.py
 
@@ -21,7 +21,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "craftsman-plugin"
-SCRIPT = PLUGIN / "scripts" / "spec_verify.py"
+SCRIPT = PLUGIN / "skills" / "spec-verification" / "scripts" / "spec_verify.py"
 SKILL = PLUGIN / "skills" / "spec-verification" / "SKILL.md"
 FIXTURES = ROOT / "craftsman-testbed" / "spec-verification"
 HEAD = "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a07"

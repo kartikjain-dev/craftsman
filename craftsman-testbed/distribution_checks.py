@@ -51,6 +51,14 @@ def distribution_checks(root, home, env):
             assert (first / "skills" / name).is_file(), f"{path.name} points to a missing file: {name}"
             pointers += 1
     assert pointers >= 5, pointers
+    scripts = 0
+    for path in first.glob("skills/*/**/*.md"):
+        text = path.read_text()
+        assert "CLAUDE_PLUGIN_ROOT" not in text, f"{path} names a path only Claude Code fills in"
+        for name in re.findall(r"<skill base directory>/([\w./-]+)", text):
+            assert (first / "skills" / path.relative_to(first).parts[1] / name).is_file(), f"{path}: no {name}"
+            scripts += 1
+    assert scripts >= 5, scripts
     assert manifest["files"] == {
         path.relative_to(first).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in first.rglob("*") if path.is_file() and path != manifest_path
@@ -300,6 +308,44 @@ def early_match_checks(root, env):
     assert [p.name for p in skills.iterdir()] == ["mine"]
     print("PASS: an export manifest can't remove anything outside the exported files")
 
+
+def folder_name_checks(root, env):
+    """The skills folder's path reaches agents and skills unchanged, whatever characters it has."""
+    base = root.resolve() / "folders"  # on macOS the temp folder is a link, and a shell reports the real path
+    base.mkdir()
+    export = PLUGIN / "scripts/craftsman-export"
+    source = (PLUGIN / "skills/github-repo-scout/SKILL.md").read_text()
+    note = " (the base directory is shown when this skill loads)"
+    assert "<skill base directory>" in source and note in source
+
+    def install(codex, skills, *args):
+        return subprocess.run([export, "codex", "--codex-home", codex, "--skills-dir", skills, *args],
+                              cwd=base, env=env, encoding="utf-8", capture_output=True, timeout=60)
+
+    # The last name made the old sed command write to another folder.
+    names = ("a & b", "back\\slash \\1", "it's \"$HOME\" `x`", "relative", f"sk|w {base}/elsewhere")
+    for number, name in enumerate(names):
+        codex, given = base / f"codex{number}", name if name == "relative" else f"{base}/{name}"
+        skills = base / name
+        result = install(codex, given)
+        assert result.returncode == 0, (name, result.stderr[-300:])
+        wanted = source.replace("<skill base directory>", f"{skills}/github-repo-scout").replace(note, "")
+        assert (skills / "github-repo-scout/SKILL.md").read_text() == wanted, name
+        agent = tomllib.loads((codex / "agents/craftsman_docs_writer.toml").read_text())
+        assert f"`{skills}/caveats-and-status/prose.md`" in agent["developer_instructions"], name
+        assert not list(skills.rglob("*.tmp")), name
+        assert install(codex, given, "--uninstall").returncode == 0
+        assert not list(skills.iterdir()), name
+    assert not list(base.glob("elsewhere*"))
+
+    for number, name in enumerate(("three ''' quotes", "line\nbreak")):
+        codex = base / f"refused{number}"
+        result = install(codex, f"{base}/{name}")
+        assert result.returncode == 1 and "nothing written" in result.stderr, (name, result.stderr[-300:])
+        assert not codex.exists() and not (base / name).exists(), name
+    print("PASS: exported files name the skills folder correctly, or nothing is written")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -330,3 +376,4 @@ if __name__ == "__main__":
             distribution_checks(root, home, fixture_env)
             case_checks(root, fixture_env)
             early_match_checks(root, fixture_env)
+            folder_name_checks(root, fixture_env)
