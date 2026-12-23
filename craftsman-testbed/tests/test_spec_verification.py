@@ -128,7 +128,13 @@ class HappyPath(Case):
         self.assertEqual(code, 0, out)
 
     def test_a_test_result_can_not_hide_in_the_summary_of_a_place(self):
-        for summary in (f"test:make test @{HEAD} -> exit 1", f"see test:make test @{HEAD} -> exit 1", "runtime:make -> failed"):
+        for summary in (f"test:make test @{HEAD} -> exit 1", f"see test:make test @{HEAD} -> exit 1", "runtime:make -> failed",
+                        f"test: make test @{HEAD} -> exit 1", "make test -> exit 1", "Test : make test -> failed",
+                        "runtime : make -> failed", "make test ->EXIT=1", "make test -> exit code: 2",
+                        "make test \u2192 exit 1",
+                        "make test => exit status 1", "test:ci script -> exit 1", f"test: make test @{HEAD} failed",
+                        f"test:make test @{HEAD} failed", f"test:make test @{HEAD} => exit 1", "runtime:make failed",
+                        "e2e-test:make -> failed", "-test:make test -> failed", "test:make broke"):
             with self.subTest(summary):
                 rec, observed = fixture("reconciliation.json"), spec_verify.seal_receipt(fixture("observed.json"), sealed_at=SEALED_AT)
                 rec["observed_digest"] = observed["seal"]["digest"]
@@ -136,7 +142,15 @@ class HappyPath(Case):
                 code, out = self.reconcile(fixture("intent.json"), observed, rec, head=HEAD, diff=DIFF)
                 self.assertNotIn(code, (0, 3), out)
                 self.assertIn("evidence must be", out)
-        self.assertTrue(spec_verify.evidence_ref("src/a.py:12: the test: any problem -> exit 1", "x"))
+
+    def test_a_summary_may_name_a_test_without_holding_a_result(self):
+        for summary in ("adds the test:ci script", "the runtime: field is read twice", "the test: any problem exits 1",
+                        "maps None -> 0", "run() -> exit path", "latest: a -> b", "unit-test: a -> b",
+                        "adds the `test:ci` script", "renames the test:unit:fast task", "the runtime:lint job",
+                        "Runtime: O(n^2) -> O(n)", "the test: helper maps None -> 0",
+                        "the test: fixture maps user -> password"):
+            with self.subTest(summary):
+                self.assertTrue(spec_verify.evidence_ref(f"src/a.py:12: {summary}", "x"))
 
     def test_separate_sessions_are_labelled_as_claimed(self):
         rec = fixture("reconciliation.json")

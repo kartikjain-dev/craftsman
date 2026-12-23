@@ -107,14 +107,16 @@ SKILL_PHRASES = {
     "spec-verification": ["only when a caller opts in", "--blind", "--risk medium|high", "Adds to review and CI"],
     "ui-craft": ["writing or changing any UI", "styling, layout", "Compose, Flutter, React, SwiftUI, web",
         "modernize or speed up"],
-    "workspace-overlays": ["start of work in any repository", "per-repository agent instructions", "Codex"],
+    "workspace-overlays": ["start of work in any repository", "per-repository agent instructions", "Codex",
+        "out of the generic framework"],
     "youtube-research": ["YouTube link", "playlist"],
 }
 # Limits a command's description is the only short place to state.
 COMMAND_PHRASES = {
-    "doctor": ["--fix", "confirming each"],
+    "doctor": ["--fix", "confirming each", "Git Bash", "graphify", "python3 stub", "sandbox"],
     "init": ["asks for confirmation before writing anything"],
     "launch": ["readiness", "report"],
+    "models": ["Fable", "OpenAI", "Gemini", "local model", "Codex"],
     "quick": ["skipping the full plan/test/review pipeline"],
     "review": ["no full orchestrator pipeline"],
     "security": ["no full orchestrator pipeline"],

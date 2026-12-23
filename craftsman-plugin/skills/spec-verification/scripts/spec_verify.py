@@ -50,11 +50,21 @@ ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,63}\Z")
 SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 HASH_RE = re.compile(r"^[0-9a-f]{64}\Z")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+# A result has its own entry: one written in the summary of a path is never counted, so these forms of it are refused.
+# Other prose about a run ("make test failed") is accepted and counts for nothing.
+_ARROW = r"(?:->|=>|\u2192|\u21d2)"
+# An arrow to an exit code.
+_EXIT_IN_SUMMARY = _ARROW + r"\s*(?i:exit)(?:\s+(?i:code|status))?\s*[=:]?\s*[0-9]"
+# "test:x" or "runtime:x", unless script, task, target or job follows it.
+_REF_IN_SUMMARY = r"\b(?:runtime|test):(?![\w.:-]*\w[`'\"]? (?:script|task|target|job)s?\b)\S"
+# "test:" or "runtime:", however spaced or capitalised, before a commit or an arrow to failed or passed.
+_RESULT_IN_SUMMARY = r"(?i:\b(?:runtime|test)\s*:).*(?:@[0-9a-f]{40}|" + _ARROW + r"\s*(?i:fail(?:s|ed|ing|ure)?|pass(?:es|ed|ing)?)\b)"
 # A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
-# a runtime:/test: reference read as a path. Its summary can't hold such a reference: a failed test cited there
-# would not count as one.
+# a runtime:/test: reference read as a path.
 FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"
-                         r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?(?:: (?!.*\b(?:runtime|test):\S)\S.*)?\Z")
+                         r"[^\s:\\]+:[1-9][0-9]*(?:-[1-9][0-9]*)?"
+                         r"(?:: (?!.*" + _EXIT_IN_SUMMARY + r")(?!.*" + _REF_IN_SUMMARY + r")(?!.*" + _RESULT_IN_SUMMARY
+                         + r")\S.*)?\Z")
 PATH_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:.*/)?\.\.?(?:/|\Z))[^\s\\]+\Z")
 RUN_REF_RE = re.compile(r"^runtime:\S.*? -> \S.*\Z")
 # A test result names the commit it ran on and its exit code. The command can't hold a result itself,
@@ -205,7 +215,8 @@ def timestamp(value, where):
 def evidence_ref(value, where):
     if not isinstance(value, str) or not (FILE_REF_RE.match(value) or RUN_REF_RE.match(value) or TEST_REF_RE.match(value)):
         raise Refused(f"{where}: evidence must be 'path:line[: <summary>]', 'path:start-end[: <summary>]', 'runtime:<command> "
-                      f"-> <result>' or 'test:<command> @<full SHA> -> exit <code>[: <summary>]', each result as its own entry ({value!r})")
+                      f"-> <result>' or 'test:<command> @<full SHA> -> exit <code>[: <summary>]', each result as its own entry, never in the "
+                      f"summary of a path ({value!r})")
     return value
 
 

@@ -1,6 +1,6 @@
 ---
 name: workspace-overlays
-description: "Use at the start of work in any repository, and to set up or change personal, team or per-repository agent instructions: lists the private overlay files that apply and wires the same layers into Codex."
+description: "Use at the start of work in any repository, and to set up or change personal, team or per-repository agent instructions: lists the private overlay files that apply, keeps personal or organization details out of the generic framework, and wires the same layers into Codex."
 ---
 
 # Workspace overlays
