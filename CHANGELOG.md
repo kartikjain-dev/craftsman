@@ -13,10 +13,12 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - `craftsman-export codex --uninstall` keeps its list of files when one can't be removed, and then exits with an
   error. It also stops when it can't read the list. Before, it deleted the list in both cases and reported success.
 - `craftsman-export codex --check` no longer lists correct files as changed when the folder is written with a slash
-  at the end or is reached through a link.
+  at the end, or when you export to the real folder and check it through a link.
 - The `integration-first` skill says where to find `dependency_guard.py` after an export to Codex, which doesn't
   include it.
-- The script commands in seven skills work when the skill's folder has a space in its path.
+- The script commands in eight skills, and the one that `workspace-overlays` writes into Codex's `AGENTS.md`, work
+  when the skill's folder has a space in its path.
+- The `ui-craft` skill names the right folder for its test script after an export to Codex.
 
 ## [0.17.0] - 2026-12-23
 

@@ -224,6 +224,8 @@ class OverlayTest(unittest.TestCase):
         self.run_resolve("codex", "--agents-md", agents, "--script", "/new/resolve.py", "--check", status=1)
         self.run_resolve("codex", "--agents-md", agents, "--script", "/new/resolve.py")
         self.assertEqual(agents.read_text().count("BEGIN craftsman workspace-overlays"), 1)
+        self.run_resolve("codex", "--agents-md", agents, "--script", "/my skills/resolve.py")
+        self.assertIn("python3 '/my skills/resolve.py' index .", agents.read_text())
 
     # 5. Claude discovery: the SessionStart hook injects the index, and nothing when unconfigured.
     def test_session_start_hook_includes_index_only_when_configured(self):
