@@ -12,7 +12,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ### Added
 - Two multi-file benchmark tasks: `bug-report-last-day` (routine) and `bug-sync-deleted-notes` (hard).
 
+### Changed
+- The hosted Windows checks run the negative controls in 12 parts on separate runners (`CRAFTSMAN_MUTANT_SHARD=I/N`).
+  In one job they did not finish in three hours.
+
 ### Fixed
+- A hook check with a very long command failed on Windows: the test passed the command as an argument, past the limit
+  of a Windows command line.
 - `spec_verify.py` refuses two loosely written results in the summary of a file reference that 0.18.0 accepted without
   counting: an arrow to an exit code, such as `make test -> exit 1`, and `test:` or `runtime:` written with a space or a
   capital before a commit or an arrow to failed or passed. It now accepts `test:ci` or `runtime:lint` when script, task,

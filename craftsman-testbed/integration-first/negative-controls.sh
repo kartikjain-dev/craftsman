@@ -67,7 +67,17 @@ expect_caught "no-op guard (always silent)" "$d" "guard"
 # CRAFTSMAN_MUTANT_ONLY=RE  run only the mutants whose family matches RE. That is a
 #                           partial run: it prints a SKIP line, so run-checks.sh never
 #                           counts it as a pass. The full set runs at merge.
-MUTANTS=0; SELECTED=0; SERIAL=""
+# CRAFTSMAN_MUTANT_SHARD=I/N  run part I of N, for machines side by side (CI on Windows). Each part is a
+#                           partial run and prints a SKIP line; the N parts together are the full set.
+MUTANTS=0; SELECTED=0; SEEN=0; SERIAL=""
+SHARD="${CRAFTSMAN_MUTANT_SHARD:-}"; PART=1; PARTS=1
+if [ -n "$SHARD" ]; then
+  if [[ "$SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]; then
+    PART="${BASH_REMATCH[1]}" PARTS="${BASH_REMATCH[2]}"
+  else
+    echo "FAIL: CRAFTSMAN_MUTANT_SHARD must be I/N with I from 1 to N, got '$SHARD'"; exit 1
+  fi
+fi
 JOBS="${CRAFTSMAN_MUTANT_JOBS:-$(( $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4) / 4 ))}"
 case "$JOBS" in ""|*[!0-9]*) JOBS=1 ;; esac
 [ "$JOBS" -ge 1 ] || JOBS=1
@@ -103,8 +113,12 @@ shared_run() { # <n>: the broken guards listed in s<n>
 }
 run_mutant() {
   MUTANTS=$((MUTANTS+1))
-  if [ -n "$ONLY" ] && [ -z "$SERIAL" ] && ! [[ "$3" =~ $ONLY ]]; then return 0; fi
-  [ -n "$SERIAL" ] || SELECTED=$((SELECTED+1))
+  if [ -z "$SERIAL" ]; then
+    SEEN=$((SEEN+1))
+    if [ -n "$ONLY" ] && ! [[ "$3" =~ $ONLY ]]; then return 0; fi
+    [ $((SEEN % PARTS)) -eq $((PART % PARTS)) ] || return 0
+    SELECTED=$((SELECTED+1))
+  fi
   if [ -z "$SERIAL" ]; then
     while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.2; done
     # The subshell's PASS/FAIL counts are lost; they are counted from its file below.
@@ -136,7 +150,7 @@ self_check "a hook script that does not parse" hook '"looks_protected() {"' '"lo
 self_check "several snippets with too few replacements" guard '("def main():", "import json")' '("def main(x=None):",)'
 # below_steady's claim: with only the allow-list off, every FIND, LOOP and PROGRAM check still passes.
 d="$WORK/steady-off"
-if [ -z "$ONLY" ] || [[ "FIND LOOP PROGRAM" =~ $ONLY ]]; then
+if [ "$PART" -eq 1 ] && { [ -z "$ONLY" ] || [[ "FIND LOOP PROGRAM" =~ $ONLY ]]; }; then
   if mutant "$d" guard "$STEADY_USE" '"    if False:"' &&
      out="$(CRAFTSMAN_FAST_JUDGE="$SHARED" CRAFTSMAN_EXPECTED_FAILURE_PATTERN='FIND|LOOP|PROGRAM' CRAFTSMAN_GUARD_UNDER_TEST="$d/hooks/pretooluse-dependency-guard" CRAFTSMAN_GUARD_PY_UNDER_TEST="$d/scripts/dependency_guard.py" bash "$HERE/check-hooks.sh" 2>&1)"
   then echo "OK: the allow-list off by itself fails none of the FIND, LOOP and PROGRAM checks"
@@ -556,9 +570,12 @@ done
 
 # Every control written above must have run and been counted once.
 DECLARED="$(grep -cE '^(py_mutant|below_steady|hook_mutant|expect_caught) ' "$HERE/negative-controls.sh")"
-if [ -n "$ONLY" ]; then
+if [ -n "$ONLY$SHARD" ]; then
   [ $((PASS+FAIL)) -eq $((SELECTED+1)) ] || { echo "FAIL: $((PASS+FAIL)) controls ran, $((SELECTED+1)) were selected"; FAIL=$((FAIL+1)); }
-  echo "SKIP: negative controls — partial run of $((SELECTED+1)) of $DECLARED (CRAFTSMAN_MUTANT_ONLY=$ONLY); the full set runs at merge"
+  # The parts only add up to the full set when each of them saw every declared control (+1: the no-op guard).
+  [ $((SEEN+1)) -eq "$DECLARED" ] || { echo "FAIL: $((SEEN+1)) controls were reached, $DECLARED are declared"; FAIL=$((FAIL+1)); }
+  echo "SKIP: negative controls — partial run of $((SELECTED+1)) of $DECLARED (${ONLY:+CRAFTSMAN_MUTANT_ONLY=$ONLY }${SHARD:+CRAFTSMAN_MUTANT_SHARD=$SHARD}); the full set runs at merge"
+  echo "negative controls, partial: $PASS caught, $FAIL failed in ${SECONDS}s."
   [ "$FAIL" -eq 0 ]
   exit
 fi

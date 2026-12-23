@@ -160,7 +160,10 @@ rm -f "$IF_LOG"
 # (no-op, mandatory boundaries removed, self-approval, mode ignored, no version
 # binding, fail-open without python, empty preflight, permissive validator).
 NC_LOG="$(mktemp)"
-if bash "$TESTBED/integration-first/negative-controls.sh" >"$NC_LOG" 2>&1; then
+if [[ "${CRAFTSMAN_SKIP_NEGATIVE_CONTROLS:-}" == 1 ]]; then
+  # For CI on Windows, where the controls run in parts on machines of their own.
+  echo "SKIP: integration-first negative controls — CRAFTSMAN_SKIP_NEGATIVE_CONTROLS=1"
+elif bash "$TESTBED/integration-first/negative-controls.sh" >"$NC_LOG" 2>&1; then
   if grep -q '^SKIP' "$NC_LOG"; then
     echo "SKIP: integration-first negative controls — $(grep '^SKIP' "$NC_LOG" | head -1)"
   else

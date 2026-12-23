@@ -101,6 +101,11 @@ that no shared run catches, and every broken hook script, gets its own run throu
 part of the guard, `CRAFTSMAN_MUTANT_ONLY=<regex on the family>` runs just those mutants. That is a
 partial run and prints a `SKIP:` line, so it never counts as a pass; the full set runs at merge.
 
+Windows has no `fork`, so there every broken guard gets a run of its own. In the hosted workflow the negative
+controls therefore run in parts on separate runners (`CRAFTSMAN_MUTANT_SHARD=I/N`), and the Windows testbed
+job skips them (`CRAFTSMAN_SKIP_NEGATIVE_CONTROLS=1`). Each part prints a `SKIP:` line: only all parts
+passing together is a pass.
+
 A review of `dependency_guard.py` stops where `skills/integration-first/security.md` section 7(d)
 says: at most two rounds, and findings that are one more spelling of a class in 7(c) are closed with a
 pointer to it.
