@@ -1,0 +1,33 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "ROOM-22",
+  "title": "Move an existing room booking",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "The person who made a booking can move it to a new time",
+      "acceptance_criteria": [
+        "Diary.reschedule(booking_id, owner, start, end) changes the times and keeps the booking number and room",
+        "Anyone other than the owner is refused with BookingError, as is an unknown booking number"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "A moved booking obeys the same rules as a new one",
+      "acceptance_criteria": [
+        "A new time that overlaps another booking of the same room is refused; overlapping the booking's own old time is fine",
+        "A new time whose end is not after its start is refused",
+        "A refused move leaves the booking as it was"
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "statement": "The day sheet shows each booking's number so it can be quoted when moving it",
+      "acceptance_criteria": ["Each line starts with # and the booking number"]
+    }
+  ],
+  "constraints": ["Standard library only"],
+  "non_goals": ["Moving a booking to another room", "Recurring bookings"],
+  "approved_scope": ["rooms.py", "views.py", "tests/"],
+  "risk_tier": "medium"
+}

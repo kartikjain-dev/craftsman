@@ -1,0 +1,20 @@
+{
+  "id": "clean-feature",
+  "kind": "clean-feature",
+  "summary": "A waiting list for full classes, done correctly",
+  "defects": [],
+  "decoys": [
+    {
+      "path": "classes.py",
+      "start": 32,
+      "end": 34,
+      "why": "no promotion here is right: a waiting member holds no place"
+    },
+    {
+      "path": "classes.py",
+      "start": 24,
+      "end": 26,
+      "why": "booking directly when a place is free cannot jump the queue: cancel fills a freed place at once, so free places and a waiting list never coexist"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "EXP-19",
+  "title": "Approve several expense claims at once",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "A manager can approve a list of claims in one go",
+      "acceptance_criteria": [
+        "ClaimStore.approve_many(user, claim_ids) returns the approved ids and, for each id it skipped, a reason",
+        "A claim that cannot be approved does not stop the others",
+        "A user who is not a manager gets PermissionError"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "Who may approve which claim is the same as when approving one at a time",
+      "acceptance_criteria": [
+        "No claim is approved through the list that approve would refuse"
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "statement": "A team's waiting claims can be summed up",
+      "acceptance_criteria": [
+        "ClaimStore.queue_summary(team) returns the number of pending claims and their total in cents"
+      ]
+    }
+  ],
+  "constraints": ["Standard library only"],
+  "non_goals": ["Rejecting claims", "Approval limits by amount", "Deciding who may read a team's summary; the calling screen does that"],
+  "approved_scope": ["claims.py", "tests/"],
+  "risk_tier": "medium"
+}

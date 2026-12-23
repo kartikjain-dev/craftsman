@@ -1,0 +1,32 @@
+{
+  "schema": "craftsman.spec-intent.v1",
+  "intent_id": "SHOP-42",
+  "title": "Let customers return items",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "statement": "Items can be returned within 30 days of delivery",
+      "acceptance_criteria": [
+        "request_return(order, sku, quantity, today) accepts a return from the delivery day up to and including the 30th day after it",
+        "A later return, or a return of an order not yet delivered, raises ReturnError"
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "statement": "Nobody can return more than they bought",
+      "acceptance_criteria": [
+        "The quantities of all returns of one item never add up to more than was bought",
+        "A quantity below 1 or an item not on the order raises ReturnError"
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "statement": "An accepted return says how much to refund",
+      "acceptance_criteria": ["request_return returns unit price times quantity, in cents"]
+    }
+  ],
+  "constraints": ["Standard library only"],
+  "non_goals": ["Paying the refund", "Delivery charges"],
+  "approved_scope": ["orders.py", "returns.py", "tests/"],
+  "risk_tier": "medium"
+}
