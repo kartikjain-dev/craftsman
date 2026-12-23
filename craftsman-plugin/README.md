@@ -154,7 +154,7 @@ Or from inside a session: `/plugin marketplace add kartikjain-dev/craftsman` the
 
 Restart Claude Code (or start a new session) after installing. Verify with `claude plugin list`
 and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 18 skill files + 11 command files = 29 under the skills heading, and 4 hook events
-(SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (roughly 1.2k tokens per session); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
+(SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (about 250 tokens per session, plus a line or two when an overlay or a note applies); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
 
 ### Option C — install from a local marketplace checkout
 

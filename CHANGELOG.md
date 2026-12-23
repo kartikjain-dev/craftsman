@@ -38,9 +38,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ### Fixed
 - The security agent's scan of git history and its tracked-file check now run in bash and look in subfolders,
   and a scan that fails is reported as not done. Its token patterns cover more kinds of keys.
-- Seven agents were told to use skills they couldn't open. `debugger`, `cicd-debugger`, `tester` and
-  `refactor-agent` now have the Skill tool. `planner`, `reviewer` and `researcher` read the skill's file instead,
-  so they stay read-only.
+- Seven agents were told to use skills they couldn't open. `tester` and `refactor-agent` now have the Skill tool.
+  The read-only ones (`planner`, `reviewer`, `researcher`, `debugger` and `cicd-debugger`) don't get it, because a
+  skill can bring its own permissions. They read a skill's file instead.
+- Agents exported to Codex point to the exported skills. Before, three of them named a Claude Code path that
+  doesn't exist there.
 - Contradictions in agent instructions: `coder` may run the `git show` and `graphify` commands it is told to run,
   `ui-designer` may run `git show`, `refactor-agent` never leaves the build red, and the orchestrator no longer pairs two agents that both write,
   or release-prep with the security check that must come first.

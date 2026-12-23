@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -42,8 +43,14 @@ def distribution_checks(root, home, env):
     manifest_path = first / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     assert len(list((first / "agents").glob("*.toml"))) == len(list((PLUGIN / "agents").glob("*.md")))
+    pointers = 0
     for path in first.rglob("*.toml"):
-        tomllib.loads(path.read_text())
+        text = tomllib.loads(path.read_text())["developer_instructions"]
+        assert "CLAUDE_PLUGIN_ROOT" not in text, f"{path.name} names a path only Claude Code fills in"
+        for name in re.findall(r"~/\.agents/skills/([\w./-]+\.md)", text):
+            assert (first / "skills" / name).is_file(), f"{path.name} points to a missing file: {name}"
+            pointers += 1
+    assert pointers >= 5, pointers
     assert manifest["files"] == {
         path.relative_to(first).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in first.rglob("*") if path.is_file() and path != manifest_path
@@ -241,7 +248,8 @@ def early_match_checks(root, env):
     shutil.copy(PLUGIN / ".claude-plugin/plugin.json", plugin / ".claude-plugin")
     tools = "  - Edit\n" + "".join(f"  - Tool{n:05}\n" for n in range(20000))
     (plugin / "agents/writer.md").write_text(
-        f"---\nname: writer\ndescription: d\nmodel: opus # tier: deep\ntools:\n{tools}---\nbody\n")
+        f"---\nname: writer\ndescription: d\nmodel: opus # tier: deep\ntools:\n{tools}---\n"
+        "read `${CLAUDE_PLUGIN_ROOT}/skills/x/SKILL.md`\n")
     for n in range(130):
         skill = plugin / "skills" / f"{n:03}{'s' * 200}"
         skill.mkdir(parents=True)
@@ -262,6 +270,8 @@ def early_match_checks(root, env):
         problems.append(f"the first install failed: {failed}")
     elif 'sandbox_mode = "workspace-write"' not in agent.read_text():
         problems.append("an agent with Edit was exported read-only")
+    elif f"read `{skills}/x/SKILL.md`" not in agent.read_text():
+        problems.append("an exported agent doesn't point to the skills folder it was installed with")
     failed = install()
     if "was not written by craftsman-export" in failed:
         problems.append("a repeated install took its own file for somebody else's")

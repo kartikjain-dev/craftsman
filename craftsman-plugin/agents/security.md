@@ -27,7 +27,9 @@ Credential keywords:
 Provider token shapes:
   gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}
   AKIA[0-9A-Z]{16}
+  sk-[A-Za-z0-9]{48}
   \bsk-[A-Za-z0-9_\-]{20,}
+  (_|\\[nrt])sk-[A-Za-z0-9_\-]{20,}
   AIza[A-Za-z0-9_\-]{35}
 
 Android signing in Gradle:
@@ -40,7 +42,8 @@ File types to scan: `*.kt`, `*.java`, `*.xml`, `*.json`, `*.yml`, `*.yaml`, `*.p
 
 ## 2. Git history scan
 
-Use Bash to check for secrets that were committed then deleted — the history still contains them:
+Use Bash from the repository root to check for secrets that were committed then deleted — the history still
+contains them:
 
 ```bash
 git log --all --oneline --diff-filter=A -- "*.env" "*local.properties" "*.keystore" "*.jks" "*.pem" "*.p12" | head -20

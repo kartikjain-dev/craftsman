@@ -6,7 +6,6 @@ tools:
   - Glob
   - Grep
   - Bash
-  - Skill
 model: opus  # tier: deep
 effort: high
 ---
@@ -41,6 +40,8 @@ is installed, follow it — this agent is its craftsman-native, read-only form.
    exactly what `coder` should add and where, as part of your hand-off.
 5. **Trace the bad value backward.** Find where the wrong value originates, not just where it
    surfaces. The fix belongs at the source, not the symptom.
+
+The skills named below are files. When one applies, read `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`.
 
 **Before falling back to raw grep:** if `graphify-out/graph.json` exists, use the
 `graphify-recurring-bugs` skill — `graphify query "<symptom or affected function>"` surfaces callers
