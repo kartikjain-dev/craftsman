@@ -135,6 +135,7 @@ done
 full_path() {
     case "$1" in
         /*) FULL="$1" ;;
+        .)  FULL="$PWD" ;;
         *)  FULL="${PWD%/}/${1#./}" ;;
     esac
 }
@@ -193,12 +194,14 @@ exported_path() {
 
 if [ "$UNINSTALL" = yes ]; then
     [ -f "$MANIFEST" ] || die "nothing to uninstall (no ${MANIFEST})"
+    skipped=no
     while IFS= read -r path; do
         # Only ever remove inside the two export directories, whatever the manifest says.
-        exported_path "$path" || { echo "skipped ${path} (outside the export directories)"; continue; }
+        exported_path "$path" || { echo "skipped ${path} (outside the export directories)"; skipped=yes; continue; }
         if [ "$DRY_RUN" = yes ]; then echo "would remove ${path}"; else rm -rf "$path" && echo "removed ${path}"; fi
     done < <(manifest_paths)
-    [ "$DRY_RUN" = yes ] || rm -f "$MANIFEST"
+    # Keep the list while it names files in another folder, so they can still be uninstalled with that folder.
+    [ "$DRY_RUN:$skipped" != no:no ] || rm -f "$MANIFEST"
     exit 0
 fi
 

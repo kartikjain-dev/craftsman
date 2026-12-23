@@ -19,7 +19,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   it write files to another folder. It refuses a path with `'''` or a control character before it writes anything.
 - With a relative `--skills-dir`, exported agents, skills and the manifest hold the full path. Before, agents and
   skills only worked from one folder, and exporting or uninstalling from another folder could overwrite or delete
-  a skill there that has the same name.
+  a skill there that has the same name. Going back to a folder you exported to earlier now needs `--force`.
+- `craftsman-export codex --uninstall` keeps its list of files when it skipped some that are in another folder.
 
 ## [0.16.0] - 2026-12-23
 

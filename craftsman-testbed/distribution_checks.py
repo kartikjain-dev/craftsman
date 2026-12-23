@@ -361,15 +361,20 @@ def folder_name_checks(root, env):
         path.chmod(0o444)
     assert install(codex, "sk", cwd=one, plugin=readonly).returncode == 0, "read-only plugin files stopped the export"
     result = install(codex, "sk", cwd=two)
-    assert result.returncode == 1 and "nothing written" in result.stderr, result.stderr[-300:]
+    assert result.returncode == 1 and f"{theirs.parent} already exists" in result.stderr, result.stderr[-300:]
     assert install(codex, "sk", "--uninstall", cwd=two).returncode == 0
     assert theirs.read_text() == "theirs", "another project's skill was changed"
+    assert install(codex, "sk", "--uninstall", cwd=one).returncode == 0, "the list of files was lost"
+    assert not list((one / "sk").iterdir()) and not (codex / "craftsman-export.manifest").exists()
     # A manifest from 0.16.0 holds the relative path as it was given.
-    old = base / "old"
-    (old / "sk/ui-craft").mkdir(parents=True)
-    (codex / "craftsman-export.manifest").write_text("./sk/ui-craft\n")
-    assert install(codex, "./sk", "--uninstall", cwd=old).returncode == 0
-    assert not list((old / "sk").iterdir()), "an older relative export wasn't uninstalled"
+    for number, given in enumerate(("./sk", ".", "..")):
+        old = base / f"old{number}/project"
+        skill = old / given / "ui-craft"
+        old.mkdir(parents=True)
+        skill.mkdir(parents=True)
+        (codex / "craftsman-export.manifest").write_text(f"{given}/ui-craft\n")
+        assert install(codex, given, "--uninstall", cwd=old).returncode == 0
+        assert not skill.exists(), f"an older export to {given} wasn't uninstalled"
     print("PASS: a relative skills folder never touches another project's skills")
 
 
