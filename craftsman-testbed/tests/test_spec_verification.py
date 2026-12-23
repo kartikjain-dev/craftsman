@@ -131,7 +131,10 @@ class HappyPath(Case):
         for summary in (f"test:make test @{HEAD} -> exit 1", f"see test:make test @{HEAD} -> exit 1", "runtime:make -> failed",
                         f"test: make test @{HEAD} -> exit 1", "make test -> exit 1", "Test : make test -> failed",
                         "runtime : make -> failed", "make test ->EXIT=1", "make test -> exit code: 2",
-                        "make test \u2192 exit 1"):
+                        "make test \u2192 exit 1",
+                        "make test => exit status 1", "test:ci script -> exit 1", f"test: make test @{HEAD} failed",
+                        f"test:make test @{HEAD} failed", f"test:make test @{HEAD} => exit 1", "runtime:make failed",
+                        "e2e-test:make -> failed", "-test:make test -> failed", "test:make broke"):
             with self.subTest(summary):
                 rec, observed = fixture("reconciliation.json"), spec_verify.seal_receipt(fixture("observed.json"), sealed_at=SEALED_AT)
                 rec["observed_digest"] = observed["seal"]["digest"]
@@ -142,7 +145,9 @@ class HappyPath(Case):
 
     def test_a_summary_may_name_a_test_without_holding_a_result(self):
         for summary in ("adds the test:ci script", "the runtime: field is read twice", "the test: any problem exits 1",
-                        "maps None -> 0", "run() -> exit path", "latest: a -> b", "unit-test: a -> b"):
+                        "maps None -> 0", "run() -> exit path", "latest: a -> b", "unit-test: a -> b",
+                        "adds the `test:ci` script", "renames the test:unit:fast task", "the runtime:lint job",
+                        "Runtime: O(n^2) -> O(n)", "the test: helper maps None -> 0"):
             with self.subTest(summary):
                 self.assertTrue(spec_verify.evidence_ref(f"src/a.py:12: {summary}", "x"))
 

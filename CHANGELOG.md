@@ -10,10 +10,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Fixed
-- `spec_verify.py` again refuses a test or runtime result written loosely in the summary of a file reference, such as
-  `make test -> exit 1`, which 0.18.0 accepted without counting it. It now accepts a summary that only names a test, such
-  as the `test:ci` script. A summary with `-> exit <code>` is refused even when it describes what code does; write
-  "exits 2" instead.
+- `spec_verify.py` refuses two loosely written results in the summary of a file reference that 0.18.0 accepted without
+  counting: an arrow to an exit code, such as `make test -> exit 1`, and `test:` or `runtime:` written with a space or a
+  capital before a commit or an arrow to failed or passed. It now accepts `test:ci` or `runtime:lint` when the words name
+  it as a script, task, target or job; other mentions are still refused. An arrow to an exit code is refused even when it
+  describes what code does; write "exits 2" instead. Other prose about a run is accepted and never counted.
 - The descriptions of `/craftsman:doctor`, `/craftsman:models` and `workspace-overlays` name again what 0.18.0 dropped
   from them: the doctor's checks, the other model providers and Fable, and keeping private details out.
 
