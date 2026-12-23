@@ -156,8 +156,7 @@ if [ -n "$DIST_MODE" ]; then
         die "distribution modes cannot be combined with install options"
     export LC_ALL=C
     if [ "$DIST_MODE" = --check ]; then
-        full_path "$DIST_DIR" # as an export into this folder writes it
-        exec python3 -I -B "$SCRIPT_DIR/craftsman_distribution.py" check "$PLUGIN_ROOT" "$DIST_DIR" "$FULL"
+        exec python3 -I -B "$SCRIPT_DIR/craftsman_distribution.py" check "$PLUGIN_ROOT" "$DIST_DIR"
     fi
     for m in "$DEEP" "$BALANCED" "$FAST"; do
         valid_model "$m" || die "invalid model name"

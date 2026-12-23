@@ -411,7 +411,7 @@ def folder_name_checks(root, env):
     link = base / "link"
     link.symlink_to(real)
     for given, check, cwd in (("sk/", "sk/", link), (".", ".", real / "sk"), (f"{real}//./sk/", "sk", link),
-                              (real / "sk", link / "sk", base)):
+                              (real / "sk", link / "sk", base), (link / "sk", real / "sk", base)):
         named = {**env, "PWD": str(cwd)}  # as a shell in that folder sets it
         for args in (("--codex-home", codex, "--skills-dir", given), ("--check", check)):
             result = subprocess.run([export, "codex", *args], cwd=cwd, env=named, encoding="utf-8",
@@ -420,6 +420,12 @@ def folder_name_checks(root, env):
         report = json.loads(result.stdout)
         # Only the version is unknown, because an installed skills folder has no version file.
         assert (report["changed"], report["missing"], report["extra"], report["version"]) == ([], [], [], "unknown"), report
+        # In a copy, the commands still lead to the folder it was copied from.
+        shutil.copytree(real / "sk", base / "copy")
+        result = subprocess.run([export, "codex", "--check", base / "copy"], env=env, encoding="utf-8",
+                                capture_output=True, timeout=60)
+        assert "spec-verification/SKILL.md" in json.loads(result.stdout)["changed"], "a copied skill passed the check"
+        shutil.rmtree(base / "copy")
         listing.unlink()
         shutil.rmtree(real / "sk" / "ui-craft")
         for path in (real / "sk").iterdir():

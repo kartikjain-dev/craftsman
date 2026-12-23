@@ -72,19 +72,33 @@ def digest(contents):
     return hashlib.sha256(contents).hexdigest()
 
 
-def drift(expected, actual, installed_version, canonical_version, *legacy_roots):
+def exported(content, actual, skill):
+    """True when `actual` is `content` as an export writes it, with a path that leads to the folder `skill`."""
+    marker = b"<skill base directory>"
+    text = content.replace(b" (the base directory is shown when this skill loads)", b"")
+    count = text.count(marker)
+    if not count:
+        return False
+    # Every marker became the same path, so the difference in length gives the path's length.
+    start = text.index(marker)
+    base = actual[start:start + len(marker) + (len(actual) - len(text)) // count]
+    if not base.startswith(b"/") or text.replace(marker, base) != actual:
+        return False
+    try:
+        return os.path.samefile(base, skill)
+    except (OSError, ValueError):
+        return False
+
+
+def drift(expected, actual, installed_version, canonical_version, legacy_root=None):
     changed = []
     for path in sorted(expected.keys() & actual.keys()):
-        content = expected[path]
-        accepted = {digest(content)}
-        if path.endswith(".md") and b"<skill base directory>" in content:
-            for root in filter(None, legacy_roots):
-                base = os.fsencode(root / path.split("/")[0])
-                accepted.add(digest(content.replace(b"<skill base directory>", base).replace(
-                    b" (the base directory is shown when this skill loads)", b""
-                )))
-        if digest(actual[path]) not in accepted:
-            changed.append(path)
+        if actual[path] == expected[path]:
+            continue
+        if (legacy_root is not None and path.endswith(".md")
+                and exported(expected[path], actual[path], legacy_root / path.split("/")[0])):
+            continue
+        changed.append(path)
     return {
         "missing": sorted(expected.keys() - actual.keys()),
         "extra": sorted(actual.keys() - expected.keys()),
@@ -96,8 +110,7 @@ def drift(expected, actual, installed_version, canonical_version, *legacy_roots)
     }
 
 
-def report_check(root, target, written):
-    """`written` is the target's path as an export writes it into the skills."""
+def report_check(root, target):
     if target.is_symlink():
         raise ValueError("check target is a symlink")
     direct_manifest = target / MANIFEST
@@ -111,7 +124,7 @@ def report_check(root, target, written):
     installed = read_distribution_version(manifest)
     actual = skill_files(skills)
     result = drift(skill_files(root / "skills"), actual, installed, plugin_version(root),
-                   *(() if bundled else (written, skills.absolute(), skills.resolve())))
+                   legacy_root=None if bundled else skills)
     print(json.dumps(result, indent=2))
     return int(any(result[key] for key in ("missing", "extra", "changed"))
                or result["version"] != "match")
@@ -238,10 +251,10 @@ def build(root, output):
 if __name__ == "__main__":
     try:
         require_safe_filesystem()
-        mode, root, target, *written = sys.argv[1:]
+        mode, root, target = sys.argv[1:]
         root, target = Path(root), Path(target)
         if mode == "check":
-            sys.exit(report_check(root, target, Path(*written)))
+            sys.exit(report_check(root, target))
         if mode != "build":
             raise ValueError("unknown distribution mode")
         build(root, target)
