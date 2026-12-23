@@ -7,13 +7,14 @@ the numbers are starting points, not measured results.
 | Profile | Use it for | MCP tools kept | Escalates to |
 |---|---|---|---|
 | `economy` | Small, clearly scoped changes with a deterministic check | Only those the task names | `balanced` |
-| `balanced` | Features, ordinary bugs, reviews | Only those the task names | `deep` |
+| `balanced` | Features, ordinary bugs, reviews | Only those the task names | `deep`, after asking |
 | `deep` | Architecture, security-sensitive or repeatedly failing work | All the host allows | Asks the owner |
 | `local-first` | Work that must stay on local models and data | None | Asks the owner |
 
 ```bash
 python3 craftsman-plugin/scripts/profiles.py list
 python3 craftsman-plugin/scripts/profiles.py validate
+python3 craftsman-plugin/scripts/profiles.py run --repo-default economy
 python3 craftsman-plugin/scripts/profiles.py resolve economy --host host.json --task-mcp mcp__tracker__get
 ```
 
@@ -22,6 +23,31 @@ python3 craftsman-plugin/scripts/profiles.py resolve economy --host host.json --
 ```json
 {"tools": ["Read", "Edit", "Bash"], "mcp_tools": ["mcp__tracker__get"], "deny": ["Bash(git push *)"], "approval_gates": ["merge", "deploy"]}
 ```
+
+## Run policy
+
+`run-policy.json` (`cw.run-policy.v1`, draft) says which model, effort, review and verification go with each
+profile version. It is separate from the profiles, which stay independent of the model.
+
+| Profile | Model | Effort | Review | Verification |
+|---|---|---|---|---|
+| `economy` | Sonnet | medium | one independent | focused |
+| `balanced` | Sonnet; Opus when the task is unclear | medium | one independent | focused |
+| `deep` | Opus | high | blind, then reconciled | focused, with stage receipts |
+| `local-first` | a local model | none | one independent | cited lines |
+
+`profiles.py run` takes the pinned profile (`--pin`), else the repository's default (`--repo-default`), else
+`balanced`, and prints the choice as JSON. A pinned model (`--model`) beats the map, except on a local run, which
+it could move to a cloud. The `record` field is one line to put in the run's log, so that what was asked for can be
+read beside what ran:
+
+```text
+profile balanced@0.2.0 (default); requested model sonnet, effort medium
+```
+
+Keep the `ref` for the whole run; a change of profile starts a new attempt. The map only adds to a review: what
+the change's risk asks for still applies. It has no key for an approval gate, a permission or a spending limit,
+so a profile cannot loosen one. Nothing here starts a run or switches a model.
 
 ### Reading ids and versions from another program
 
