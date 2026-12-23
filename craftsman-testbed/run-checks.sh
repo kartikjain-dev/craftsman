@@ -7,6 +7,9 @@ set -uo pipefail
 
 TESTBED="$(cd "$(dirname "$0")" && pwd)"
 . "$TESTBED/check-slot.sh"; craftsman_take_check_slot  # at most two runs at once per machine
+# This run gates a merge: a row filter or another guard path left over in a shell may not narrow or redirect it.
+unset CRAFTSMAN_EXPECTED_FAILURE_PATTERN CRAFTSMAN_KEEP_GOING CRAFTSMAN_VARIANTS CRAFTSMAN_MUTANT_ONLY \
+  CRAFTSMAN_GUARD_UNDER_TEST CRAFTSMAN_GUARD_PY_UNDER_TEST
 PASS=0; FAIL=0
 
 # Seconds since the last result, so a slow check is visible in the log.

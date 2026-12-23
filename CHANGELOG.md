@@ -18,6 +18,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   prints that character escaped.
 - A hook check with a very long command failed on Windows: the test passed the command as an argument, past the limit
   of a Windows command line.
+- A row filter or a guard path exported in a shell made the local run of `run-checks.sh` pass after testing only part of
+  the guard, or another guard. The run now clears those overrides first.
 
 ## [0.18.1] - 2026-12-23
 
