@@ -9,6 +9,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-23
+
 ### Fixed
 - `craftsman-export codex --uninstall` keeps its list of files when one can't be removed, and then exits with an
   error. It also stops when it can't read the list. Before, it deleted the list in both cases and reported success.
