@@ -397,13 +397,23 @@ def folder_name_checks(root, env):
     assert install(codex, locked, "--uninstall").returncode == 0
     assert not list(locked.iterdir()) and not listing.exists(), "a file that is gone kept the list"
 
+    # A relative line can still exist where it was exported from. A line that names nothing is ignored.
+    listing.write_text("sk/ui-craft\n")
+    assert install(codex, locked, "--uninstall").returncode == 0 and listing.exists(), "a relative entry was lost"
+    (locked / "mine").mkdir()
+    listing.write_text(".\n./\n\n")
+    assert install(codex, locked, "--uninstall", cwd=locked / "mine").returncode == 0
+    assert (locked / "mine").is_dir() and not listing.exists(), "the current folder was removed"
+
     # However the folder is written, --check sees what an export wrote.
     real = base / "real folder"
     real.mkdir()
-    (base / "link").symlink_to(real)
-    for given, cwd in (("sk/", base / "link"), (".", real / "sk"), (f"{real}//./sk/", base)):
+    link = base / "link"
+    link.symlink_to(real)
+    for given, check, cwd in (("sk/", "sk/", link), (".", ".", real / "sk"), (f"{real}//./sk/", "sk", link),
+                              (real / "sk", link / "sk", base)):
         named = {**env, "PWD": str(cwd)}  # as a shell in that folder sets it
-        for args in (("--codex-home", codex, "--skills-dir", given), ("--check", given)):
+        for args in (("--codex-home", codex, "--skills-dir", given), ("--check", check)):
             result = subprocess.run([export, "codex", *args], cwd=cwd, env=named, encoding="utf-8",
                                     capture_output=True, timeout=60)
             assert result.returncode == (args[0] == "--check"), (given, result.stderr[-300:])
@@ -422,7 +432,7 @@ def folder_name_checks(root, env):
     command = re.search(r"`(python3 [^`]*spec_verify\.py[^`]*)`", text).group(1)
     result = subprocess.run(["/bin/sh", "-c", f"{command} --help"], env=env, encoding="utf-8", capture_output=True, timeout=20)
     assert result.returncode == 0, (command, result.stderr[-300:])
-    print("PASS: uninstall keeps its list while files are left, and --check accepts a folder with extra slashes or as .")
+    print("PASS: uninstall keeps its list while files are left, and --check accepts a folder with extra slashes or through a link")
 
 
 if __name__ == "__main__":

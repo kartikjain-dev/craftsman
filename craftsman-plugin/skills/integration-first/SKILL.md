@@ -62,7 +62,7 @@ change adds no new package, extra (e.g. `pydantic[email]`), major version or ser
 `Adopted deps: <name> (manifest)` and `Result: REUSE <name>`. A package approved through
 `docs/decisions/` can likewise be reused **within that record's scope and versions**; anything
 outside them escalates. Validate the block with
-`python3 <plugin>/scripts/dependency_guard.py validate-l1 <file|->` when unsure of its shape.
+`python3 "<plugin>/scripts/dependency_guard.py" validate-l1 <file|->` when unsure of its shape.
 `<plugin>` is the plugin's folder, two levels above this skill's. A Codex export doesn't include that
 script; there, use the `craftsman-plugin` folder of a Craftsman checkout.
 

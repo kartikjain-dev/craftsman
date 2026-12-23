@@ -72,18 +72,18 @@ def digest(contents):
     return hashlib.sha256(contents).hexdigest()
 
 
-def drift(expected, actual, installed_version, canonical_version, legacy_root=None):
+def drift(expected, actual, installed_version, canonical_version, *legacy_roots):
     changed = []
     for path in sorted(expected.keys() & actual.keys()):
         content = expected[path]
-        if legacy_root is not None and path.endswith(".md") and b"<skill base directory>" in content:
-            base = os.fsencode(legacy_root / path.split("/")[0])
-            legacy = content.replace(b"<skill base directory>", base).replace(
-                b" (the base directory is shown when this skill loads)", b""
-            )
-            if digest(legacy) == digest(actual[path]):
-                continue
-        if digest(content) != digest(actual[path]):
+        accepted = {digest(content)}
+        if path.endswith(".md") and b"<skill base directory>" in content:
+            for root in filter(None, legacy_roots):
+                base = os.fsencode(root / path.split("/")[0])
+                accepted.add(digest(content.replace(b"<skill base directory>", base).replace(
+                    b" (the base directory is shown when this skill loads)", b""
+                )))
+        if digest(actual[path]) not in accepted:
             changed.append(path)
     return {
         "missing": sorted(expected.keys() - actual.keys()),
@@ -111,7 +111,7 @@ def report_check(root, target, written):
     installed = read_distribution_version(manifest)
     actual = skill_files(skills)
     result = drift(skill_files(root / "skills"), actual, installed, plugin_version(root),
-                   legacy_root=None if bundled else written)
+                   *(() if bundled else (written, skills.absolute(), skills.resolve())))
     print(json.dumps(result, indent=2))
     return int(any(result[key] for key in ("missing", "extra", "changed"))
                or result["version"] != "match")

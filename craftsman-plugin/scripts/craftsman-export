@@ -179,13 +179,19 @@ fi
 
 MANIFEST="${CODEX_DIR}/craftsman-export.manifest"
 
-# Prints the paths in the manifest. Up to 0.16.0 it held a relative path as it was given.
+# Sets FULL to the full path of a line in the manifest. Up to 0.16.0 that was a relative path as it was given.
+# False for a line that names nothing, such as an empty one or `.`.
+manifest_entry() {
+    case "$1" in
+        /*|*[!./]*) full_path "$1" ;;
+        *) return 1 ;;
+    esac
+}
+
 manifest_paths() {
-    local path
-    while IFS= read -r path; do
-        [ -n "$path" ] || continue
-        full_path "$path"
-        printf '%s\n' "$FULL"
+    local line
+    while IFS= read -r line; do
+        if manifest_entry "$line"; then printf '%s\n' "$FULL"; fi
     done < "$MANIFEST"
 }
 
@@ -204,11 +210,14 @@ if [ "$UNINSTALL" = yes ]; then
     [ -f "$MANIFEST" ] || die "nothing to uninstall (no ${MANIFEST})"
     [ -r "$MANIFEST" ] || die "nothing removed; can't read ${MANIFEST}"
     keep=no failed=no
-    while IFS= read -r path; do
+    while IFS= read -r line; do
+        manifest_entry "$line" || continue
+        path="$FULL"
         # Only ever remove inside the two export directories, whatever the manifest says.
         if ! exported_path "$path"; then
             echo "skipped ${path} (outside the export directories)"
-            [ ! -e "$path" ] || keep=yes
+            # A relative path can still exist, seen from the folder it was exported from.
+            case "$line" in /*) [ ! -e "$path" ] || keep=yes ;; *) keep=yes ;; esac
         elif [ "$DRY_RUN" = yes ]; then
             echo "would remove ${path}"
         elif rm -rf "$path"; then
@@ -216,7 +225,7 @@ if [ "$UNINSTALL" = yes ]; then
         else
             keep=yes failed=yes
         fi
-    done < <(manifest_paths)
+    done < "$MANIFEST"
     # Keep the list while files on it exist: in another folder, or because they couldn't be removed.
     [ "$DRY_RUN:$keep" != no:no ] || rm -f "$MANIFEST"
     [ "$failed" = no ] || die "some files could not be removed; run this again after fixing that"
