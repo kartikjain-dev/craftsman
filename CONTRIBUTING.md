@@ -95,7 +95,9 @@ a run waits before it goes ahead anyway.
 
 Each result line shows the seconds since the previous one, so a slow check is visible.
 
-The negative controls run `CRAFTSMAN_MUTANT_JOBS` at a time (default: a quarter of the CPUs). While working on one
+The negative controls run `CRAFTSMAN_MUTANT_JOBS` at a time (default: a quarter of the CPUs). Broken copies of
+`dependency_guard.py` share runs of `check-hooks.sh`, in which one process judges them (`fast_judge.py`). One
+that no shared run catches, and every broken hook script, gets its own run through the real hook. While working on one
 part of the guard, `CRAFTSMAN_MUTANT_ONLY=<regex on the family>` runs just those mutants. That is a
 partial run and prints a `SKIP:` line, so it never counts as a pass; the full set runs at merge.
 

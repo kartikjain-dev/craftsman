@@ -21,6 +21,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   be read, no approval counts and the guard asks. The message gives the command that downloads what is missing.
 - **The base policy and approvals now count in a repository that uses git's SHA-256 format.** Before, the guard
   took it for a repository without a base branch.
+### Changed
+- The negative controls take minutes instead of over an hour. The broken guards share runs of the hook checks,
+  judged in one process, and only one that no shared run catches gets a run of its own.
+  `check-hooks.sh` still sends each of its checks through the real hook.
 
 ### Changed
 - **Fewer reminders.** The prompt router only names the `integration-first` check, on requests for new

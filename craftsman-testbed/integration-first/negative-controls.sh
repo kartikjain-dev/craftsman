@@ -31,7 +31,12 @@ mutant() {
 import ast, sys
 path, kind, old, new = sys.argv[1], sys.argv[2], ast.literal_eval(sys.argv[3]), ast.literal_eval(sys.argv[4])
 s = open(path, encoding="utf-8", newline="").read()
-for old, new in zip(old, new) if isinstance(old, tuple) else [(old, new)]:  # a tuple breaks several snippets at once
+pairs = [(old, new)]
+if isinstance(old, tuple):  # breaks several snippets at once
+    if len(old) != len(new):
+        sys.exit("the snippets and their replacements differ in number")
+    pairs = zip(old, new)
+for old, new in pairs:
     if old not in s or old == new:
         sys.exit("the snippet to break is not in the %s" % kind)
     s = s.replace(old, new)
@@ -44,7 +49,7 @@ EOF
 # expect_caught <name> <dir> <family substring> — the family's checks must fail
 expect_caught() {
   local out fails t0=$SECONDS
-  out="$(CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$3" CRAFTSMAN_GUARD_UNDER_TEST="$2/hooks/pretooluse-dependency-guard" CRAFTSMAN_GUARD_PY_UNDER_TEST="$2/scripts/dependency_guard.py" bash "$HERE/check-hooks.sh" 2>&1)"
+  out="$(CRAFTSMAN_FAST_JUDGE="" CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$3" CRAFTSMAN_GUARD_UNDER_TEST="$2/hooks/pretooluse-dependency-guard" CRAFTSMAN_GUARD_PY_UNDER_TEST="$2/scripts/dependency_guard.py" bash "$HERE/check-hooks.sh" 2>&1)"
   fails="$(printf '%s\n' "$out" | grep -cE '^FAIL:.*('"$3"')')"
   if [ "$fails" -gt 0 ]; then ok "$1 is caught by a '$3' check ($((SECONDS - t0))s)"; else fail "$1 is NOT caught by any '$3' check ($((SECONDS - t0))s)"; fi
 }
@@ -56,9 +61,9 @@ expect_caught "no-op guard (always silent)" "$d" "guard"
 # py_mutant / hook_mutant <name> <family> <old> <new> — break one snippet of the
 # Python guard / the hook script and require the checks tagged <family> to fail.
 #
-# CRAFTSMAN_MUTANT_JOBS=N   mutants run at once (default: a quarter of the CPUs, at least 1;
-#                           1 = one at a time). Each writes its own result file; the
-#                           results are printed in order at the end.
+# CRAFTSMAN_MUTANT_JOBS=N   runs at once (default: a quarter of the CPUs, at least 1;
+#                           1 = one at a time). Each mutant has its own result file;
+#                           the results are printed in order at the end.
 # CRAFTSMAN_MUTANT_ONLY=RE  run only the mutants whose family matches RE. That is a
 #                           partial run: it prints a SKIP line, so run-checks.sh never
 #                           counts it as a pass. The full set runs at merge.
@@ -72,14 +77,39 @@ mutant_one() {
   if err="$(mutant "$d" "$1" "$4" "$5" 2>&1)"; then expect_caught "$2" "$d" "$3"; else fail "$2: the mutant was not built — $(printf '%s' "$err" | tail -1)"; fi
   rm -rf "$d"
 }
+# The broken guards share runs of check-hooks.sh: each check asks the whole guard, then every broken guard whose
+# family it is in (CRAFTSMAN_VARIANTS there). One that no shared run catches gets a run of its own, through the
+# real hook, like the broken hook scripts. Without fork (Windows) every one does.
+SHARED=""; "$PY" -c 'import os; os.fork' 2>/dev/null && mkfifo "$WORK/fifo" 2>/dev/null && SHARED=1
+build_shared() { # <guard> <name> <family> <old> <new>
+  local d err; d="$WORK/m$MUTANTS"
+  if err="$(mutant "$d" "$1" "$4" "$5" 2>&1)"; then printf '%s\t%s\t%s\n' "$MUTANTS" "$d/scripts" "$3" > "$d/variant"; printf '%s\n' "$2" > "$d/name"
+  else fail "$2: the mutant was not built — $(printf '%s' "$err" | tail -1)" > "$WORK/r$MUTANTS"; fi
+}
+shared_run() { # <n>: the broken guards listed in s<n>
+  local v="$WORK/s$1" id scripts family check all
+  all="$(cut -f3 "$v" | sort -u | paste -sd'|' -)"
+  # Last in the list, a whole copy of the guard: it must never be caught, or one broken guard's run touched the next.
+  { cat "$v"; printf 'whole\t%s\t%s\n' "$PLUGIN/scripts" "$all"; } > "$v.asked"; : > "$v.asked.caught"
+  CRAFTSMAN_FAST_JUDGE=1 CRAFTSMAN_VARIANTS="$v.asked" CRAFTSMAN_EXPECTED_FAILURE_PATTERN="$all" \
+    bash "$HERE/check-hooks.sh" > "$v.log" 2>&1 ||
+    { : > "$v.asked.caught"; echo "NOTE: the unbroken guard failed a shared run, so its broken guards run one by one: $(grep '^FAIL' "$v.log" | head -1)"; }
+  if grep "^whole"$'\t' "$v.asked.caught" > "$v.leak"; then : > "$v.asked.caught"; else rm "$v.leak"; fi
+  while IFS=$'\t' read -r id scripts family; do
+    check="$(grep "^$id"$'\t' "$v.asked.caught" | cut -f2- | head -1)"
+    if [ -n "$check" ]; then ok "$(cat "$WORK/m$id/name") is caught by a '$family' check (shared run) — ${check:6:110}"
+    else expect_caught "$(cat "$WORK/m$id/name")" "$WORK/m$id" "$family"; fi > "$WORK/r$id"
+  done < "$v"
+}
 run_mutant() {
   MUTANTS=$((MUTANTS+1))
   if [ -n "$ONLY" ] && [ -z "$SERIAL" ] && ! [[ "$3" =~ $ONLY ]]; then return 0; fi
   [ -n "$SERIAL" ] || SELECTED=$((SELECTED+1))
-  if [ "$JOBS" -gt 1 ] && [ -z "$SERIAL" ]; then
+  if [ -z "$SERIAL" ]; then
     while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.2; done
     # The subshell's PASS/FAIL counts are lost; they are counted from its file below.
-    ( mutant_one "$@" ) > "$WORK/r$MUTANTS" 2>&1 &
+    if [ "$1" = guard ] && [ -n "$SHARED" ]; then ( build_shared "$@" ) &
+    else ( mutant_one "$@" ) > "$WORK/r$MUTANTS" 2>&1 & fi
   else
     mutant_one "$@"
   fi
@@ -87,8 +117,8 @@ run_mutant() {
 py_mutant() { run_mutant guard "$@"; }
 hook_mutant() { run_mutant hook "$@"; }
 # Since US-286 a policy read is judged twice: by the older per-command checks and by the allow-list for the whole
-# line (Scan.steady). Breaking one of the checks below alone changes no answer, so these controls switch the
-# allow-list off as well. Off by itself, it fails none of the FIND, LOOP and PROGRAM checks.
+# line (Scan.steady). Breaking one of the checks below alone changes no answer in these checks, so these controls switch the
+# allow-list off as well. The check after them shows that the allow-list alone fails none of those families.
 STEADY_USE='"    if refs_policy and read_only and not scan.steady:"'
 below_steady() { run_mutant guard "$1" "$2" "($STEADY_USE, $3)" "(\"    if False:\", $4)"; }
 
@@ -103,6 +133,15 @@ self_check() { # <name> <guard|hook> <old> <new>
 self_check "a snippet that is gone" guard '"no such line in the guard"' '""'
 self_check "a guard that does not compile" guard '"def main():"' '"def main(:"'
 self_check "a hook script that does not parse" hook '"looks_protected() {"' '"looks_protected() { ("'
+self_check "several snippets with too few replacements" guard '("def main():", "import json")' '("def main(x=None):",)'
+# below_steady's claim: with only the allow-list off, every FIND, LOOP and PROGRAM check still passes.
+d="$WORK/steady-off"
+if [ -z "$ONLY" ] || [[ "FIND LOOP PROGRAM" =~ $ONLY ]]; then
+  if mutant "$d" guard "$STEADY_USE" '"    if False:"' &&
+     out="$(CRAFTSMAN_FAST_JUDGE="$SHARED" CRAFTSMAN_EXPECTED_FAILURE_PATTERN='FIND|LOOP|PROGRAM' CRAFTSMAN_GUARD_UNDER_TEST="$d/hooks/pretooluse-dependency-guard" CRAFTSMAN_GUARD_PY_UNDER_TEST="$d/scripts/dependency_guard.py" bash "$HERE/check-hooks.sh" 2>&1)"
+  then echo "OK: the allow-list off by itself fails none of the FIND, LOOP and PROGRAM checks"
+  else echo "FAIL: the allow-list off by itself: $(printf '%s\n' "${out:-not built}" | grep -E '^FAIL' | head -1)"; FAIL=$((FAIL+1)); fi
+fi
 
 py_mutant "mandatory boundaries removed" "MANDATORY|ADV" \
   '"    def floor(self, decision, msg):\n"' '"    def floor(self, decision, msg):\n        return\n"'
@@ -498,8 +537,17 @@ py_mutant "git log -C takes any value (US-286)" "POLICY-STATE review 2: git log 
 py_mutant "every heredoc body belongs to the first command (US-286)" "POLICY-STATE review 2: heredoc after the read" '"calm[opens[k] if len(opens) == len(docs) else 0]"' '"calm[0]"'
 # The climb refusal's negative controls are the NESTED-CLIMB mutants after the BATCH-READ ones: a nested
 # repository is where reading a `..` one level too high changes the verdict.
-# Mutants started in the background: wait, then print and count their results in order.
+# Mutants started in the background: wait, start the shared runs, then print and count the results in order.
 wait
+if cat "$WORK"/m*/variant 2>/dev/null | sort -t "$(printf '\t')" -k3 > "$WORK/variants" && [ -s "$WORK/variants" ]; then
+  # Every family is dealt out over the runs, so none of them gets all of a slow one.
+  awk -v jobs="$JOBS" -v out="$WORK/s" '{ print > (out (NR - 1) % jobs) }' "$WORK/variants"
+  for v in "$WORK"/s[0-9]*; do shared_run "${v#"$WORK/s"}" & done
+  wait
+  for v in "$WORK"/s[0-9]*.leak; do
+    [ ! -f "$v" ] || { echo "FAIL: a shared run caught the whole guard — $(cut -f2- "$v" | head -1)"; FAIL=$((FAIL+1)); }
+  done
+fi
 for ((n = 1; n <= MUTANTS; n++)); do
   [ -f "$WORK/r$n" ] || continue
   cat "$WORK/r$n"
