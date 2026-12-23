@@ -9,6 +9,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Changed
+- Shorter skill and command descriptions, which every session loads: 4,262 characters for skills, from 6,710, and 1,182 for
+  commands, from 2,055. Agent descriptions are unchanged. A test keeps each skill's trigger phrases and a size limit.
+
 ### Fixed
 - `spec_verify.py` accepts a short summary after a file reference, as the `spec-verification` skill says it may. Before,
   it refused the whole report for one.

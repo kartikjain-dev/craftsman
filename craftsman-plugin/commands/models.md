@@ -1,5 +1,5 @@
 ---
-description: Choose which models the craftsman agents run on — the shipped Claude tiers, opt-in Fable, another provider behind a gateway (OpenAI, Gemini, a local model), or an export of the agents and skills to Codex CLI.
+description: "Choose the models the agents run on: Claude tiers, another provider behind a gateway, or a Codex CLI export."
 argument-hint: "[list | show | set <preset> [--deep M --balanced M --fast M] | reset | env | export codex]"
 ---
 

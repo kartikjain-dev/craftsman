@@ -1,6 +1,6 @@
 ---
 name: environment-memory
-description: Use before retrying any command, tool, or approach that failed once, and immediately after discovering any OS/shell/tool-specific quirk — checks and updates a stable cross-project quirks file so failed approaches are never silently repeated.
+description: "Use before retrying a command, tool or approach that failed once, and right after discovering an OS, shell or tool quirk: check and update the cross-project quirks file."
 ---
 
 # Environment Memory

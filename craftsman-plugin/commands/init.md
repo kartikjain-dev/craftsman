@@ -1,5 +1,5 @@
 ---
-description: Detect this project's tech stack (or ask, if none is detected) and propose a CLAUDE.md/KNOWN_ISSUES.md scaffold — shows the exact content and asks for confirmation before writing anything.
+description: "Propose a CLAUDE.md/KNOWN_ISSUES.md scaffold for this stack; asks for confirmation before writing anything."
 argument-hint: (no arguments — runs against the current project)
 ---
 

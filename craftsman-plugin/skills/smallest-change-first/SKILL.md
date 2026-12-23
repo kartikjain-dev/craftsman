@@ -1,6 +1,6 @@
 ---
 name: smallest-change-first
-description: Use before writing any new code, function, file, or dependency — walks a decision ladder that prefers reuse over new code, and requires asking before adding anything beyond the literal request.
+description: "Use before writing new code, a file or a dependency: prefer reuse, and ask before adding anything beyond the request."
 ---
 
 # Smallest Change First

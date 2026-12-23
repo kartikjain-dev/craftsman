@@ -1,6 +1,6 @@
 ---
 name: caveats-and-status
-description: Use when about to report any nontrivial task as complete — requires closing with separate Status and Caveats sections stating what was verified, what's unresolved, and what was assumed.
+description: "Use before reporting a nontrivial task complete: close with separate Status and Caveats sections."
 ---
 
 # Caveats & Status

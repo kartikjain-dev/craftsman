@@ -1,6 +1,6 @@
 ---
 name: autopilot-rules
-description: Use during a /craftsman:autopilot run, and when resuming one from its checkpoint — one approved run brief instead of routine questions, recorded decisions for small reversible choices, a review cap, park-and-continue for blocked pieces, a checkpoint after every step, hard limits no brief can lift, and a closing Status and Caveats report.
+description: Use during a /craftsman:autopilot run, and when resuming one from its checkpoint — one approved run brief, recorded decisions, park-and-continue, checkpoints, hard limits and a closing report.
 ---
 
 # Autopilot rules
