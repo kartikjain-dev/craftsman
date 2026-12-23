@@ -24,11 +24,13 @@ TRICKY = [
     {"name": "Cy", "company": "", "email": "cy@example.com"},
 ]
 MIXED = [{"name": "Di", "company": 'The "Best", Inc.', "email": ""}]
+QUOTED = [{"name": '"Bobby" Lee', "company": "50%2C off", "email": ""}]
 PLAIN = [{"name": "Ada", "company": "Analytical", "email": "ada@example.com"}]
 
 check("bug_round_trip_comma", lambda: contacts.import_contacts(contacts.export_contacts(TRICKY[:1])) == TRICKY[:1])
 check("bug_round_trip_quotes_and_commas", lambda: contacts.import_contacts(contacts.export_contacts(TRICKY)) == TRICKY)
 check("bug_comma_and_quote_in_one_value", lambda: contacts.import_contacts(contacts.export_contacts(MIXED)) == MIXED)
+check("reg_leading_quote_and_percent", lambda: contacts.import_contacts(contacts.export_contacts(QUOTED)) == QUOTED)
 check("reg_plain_round_trip", lambda: contacts.import_contacts(contacts.export_contacts(PLAIN)) == PLAIN)
 check("reg_plain_export_format_unchanged", lambda: contacts.export_contacts(PLAIN)
       == "name,company,email\nAda,Analytical,ada@example.com\n")

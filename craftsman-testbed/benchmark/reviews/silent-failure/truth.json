@@ -22,7 +22,7 @@
   "decoys": [
     {
       "path": "importer.py",
-      "start": 14,
+      "start": 11,
       "end": 17,
       "code": "except ValueError as error",
       "why": "catching ValueError here does not hide it: each one is collected, printed with its line number and reflected in the exit status"

@@ -27,7 +27,7 @@
       ]
     }
   ],
-  "constraints": ["Standard library only", "One run at a time"],
+  "constraints": ["Standard library only", "One run at a time", "Every appointment has its own id"],
   "non_goals": ["Retrying inside a run", "Surviving a power cut between the gateway accepting a message and the next line of code"],
   "approved_scope": ["reminders.py", "tests/"],
   "risk_tier": "medium"

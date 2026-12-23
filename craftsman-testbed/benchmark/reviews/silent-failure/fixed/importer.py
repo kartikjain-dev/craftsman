@@ -7,12 +7,12 @@ from store import save
 
 def read_rows(source):
     rows, problems = [], []
-    with open(source, encoding="utf-8") as handle:
-        for number, line in enumerate(handle, start=1):
-            if not line.strip():
-                continue
+    with open(source, "rb") as handle:
+        for number, raw in enumerate(handle, start=1):
             try:
-                rows.append(parse_line(line))
+                line = raw.decode("utf-8")
+                if line.strip():
+                    rows.append(parse_line(line))
             except ValueError as error:
                 problems.append((number, str(error)))
     return rows, problems

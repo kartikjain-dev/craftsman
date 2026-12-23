@@ -30,11 +30,13 @@ prompt = sys.argv[sys.argv.index("-p") + 1]
 kind = ("tests" if "requirements-first" in prompt[:60] else "blind" if prompt.startswith("Do a blind") else
         "reconcile" if prompt.startswith("You are the reconciler") else "review")
 with open(os.environ["FAKE_LOG"], "a") as log:
-    log.write(json.dumps({"kind": kind, "cwd": os.getcwd(), "args": sys.argv[1:], "prompt": prompt, "files": sorted(str(p) for p in pathlib.Path(".").rglob("*") if p.is_file())}) + "\n")
+    log.write(json.dumps({"kind": kind, "cwd": os.getcwd(), "args": sys.argv[1:], "prompt": prompt, "beside": sorted(os.listdir("..")), "files": sorted(str(p) for p in pathlib.Path(".").rglob("*") if p.is_file())}) + "\n")
 if os.environ.get("FAKE") == kind:
     sys.exit(1)
 answer = None
-if kind == "tests":
+if os.environ.get("FAKE") == "form " + kind:
+    answer = {"findings": "none", "outcomes": [{"requirement_id": "REQ-1"}], "observed_spec": {}}
+elif kind == "tests":
     for path in re.findall(r"`(designed_tests/\S+\.py)`", prompt):
         pathlib.Path("repo", path).parent.mkdir(exist_ok=True)
         pathlib.Path("repo", path).write_text("import unittest, app\nclass T(unittest.TestCase):\n    def test_limit(self):\n        self.assertTrue(app.allowed(5))\n")
@@ -92,12 +94,61 @@ class Scoring(unittest.TestCase):
         answer = {"outcomes": [{"requirement_id": "REQ-1", "outcome": "unverifiable", "evidence": ["app.py:11"], "observed_findings": []}],
                   "unexpected": [], "blocking_findings": [], "findings": {}}
         got = r.score("blind", answer, TRUTH)
-        self.assertEqual((got["found"], got["false"], got["unsettled"], got["flagged"]), ([], [], ["REQ-1"], True))
+        self.assertEqual((got["found"], got["false"], got["unsettled"], got["flagged"]), ([], [], ["REQ-1"], False))
 
     def test_an_unexpected_behaviour_uses_the_evidence_of_its_finding(self):
         answer = {"outcomes": [], "unexpected": [{"finding_id": "F1", "outcome": "unexpected", "note": "deletes"}],
                   "blocking_findings": ["app.py:11 is wrong"], "findings": {"F1": {"evidence": ["app.py:38-41"]}}}
         self.assertEqual(r.score("blind", answer, TRUTH)["found"], ["D1", "D2"])
+
+    NEAR = {"defects": [{"id": "D1", "requirement": "REQ-1", "places": [{"path": "app.py", "start": 18, "end": 18}]},
+                        {"id": "D2", "requirement": "REQ-2", "places": [{"path": "app.py", "start": 20, "end": 20}]}],
+            "decoys": [{"path": "app.py", "start": 23, "end": 24}]}
+
+    def test_a_finding_counts_for_one_defect_only(self):
+        for line, requirement, found, decoys in ((20, "REQ-2", ["D2"], 0), (18, "REQ-1", ["D1"], 0), (20, None, ["D2"], 0),
+                                                 (17, None, ["D1"], 0), (19, None, [], 0), (22, None, [], 1), (18, "REQ-3", [], 0)):
+            with self.subTest(line=line, requirement=requirement):
+                got = r.score("review", {"findings": [self.finding(line=line, requirement=requirement)]}, self.NEAR)
+                self.assertEqual((got["found"], got["decoys"], len(got["false"])), (found, decoys, 0 if found else 1))
+                self.assertEqual([h["at"] for h in got["hits"]], found)
+
+    def blind(self, outcomes=(), blocking=(), truth=TRUTH, **more):
+        return r.score("blind", {"outcomes": [dict({"observed_findings": [], "outcome": "partial", "evidence": []}, **o) for o in outcomes],
+                                 "unexpected": [], "blocking_findings": list(blocking), "findings": {}}, truth, **more)
+
+    def test_a_wide_citation_or_another_requirement_does_not_find_a_neighbour(self):
+        self.assertEqual(self.blind([{"requirement_id": "REQ-1", "evidence": ["app.py:18-20"]}], truth=self.NEAR)["found"], ["D1"])
+        self.assertEqual(self.blind([{"requirement_id": "REQ-3", "evidence": ["app.py:18"]}], truth=self.NEAR)["found"], [])
+        self.assertEqual(self.blind(blocking=["app.py:1-60 is wrong"])["found"], [])
+
+    def test_the_flag_follows_one_rule_for_every_way(self):
+        same_claim = (self.review(self.finding(line=200, severity="MEDIUM")), self.blind(blocking=["app.py:200 is wrong"]))
+        self.assertEqual([x["flagged"] for x in same_claim], [True, True])
+        self.assertFalse(self.review(self.finding(path="tests/test_app.py"))["flagged"])
+
+    def test_places_are_read_in_the_usual_spellings(self):
+        for text in ("`app.py:11` is wrong", "**app.py:11** is wrong", "b/app.py:11 is wrong", "./app.py:11", "/tmp/x/repo/app.py:11",
+                     "other.py:1, app.py:11: wrong", "REQ-1 is not met: five is refused"):
+            with self.subTest(text):
+                self.assertEqual(self.blind(blocking=[text])["found"], ["D1"])
+        for path in ("b/app.py", "./app.py", "/tmp/x/repo/app.py", "`app.py`"):
+            self.assertEqual(self.review(self.finding(path=path))["found"], ["D1"])
+
+    def test_the_same_claim_counts_once(self):
+        got = self.blind([{"requirement_id": "REQ-3", "evidence": ["app.py:200"]}], ["REQ-3 is not met", "app.py:200 is wrong"])
+        self.assertEqual(len(got["false"]), 1)
+
+    def test_a_test_that_rejects_the_right_version_finds_nothing(self):
+        on_the_test = [{"requirement_id": "REQ-1", "evidence": ["test:x @%s -> exit 1" % ("a" * 40)]}]
+        self.assertEqual(self.blind(on_the_test)["found"], ["D1"])
+        self.assertEqual(self.blind(on_the_test, broken=["REQ-1"])["found"], [])
+        on_the_test[0]["evidence"].append("app.py:11")
+        self.assertEqual(self.blind(on_the_test, broken=["REQ-1"])["found"], ["D1"])
+
+    def test_an_unknown_count_is_not_nought(self):
+        self.assertEqual(r.total([{"cost": 1}, {"status": "not_run"}], "cost"), 1)
+        self.assertIsNone(r.total([{"cost": 1}, {"cost": None}], "cost"))
 
     def test_a_failed_session_misses_everything(self):
         got = r.score("blind", None, TRUTH)
@@ -128,6 +179,9 @@ class EndToEnd(unittest.TestCase):
             {"id": "D1", "requirement": "REQ-1", "places": [{"path": "app.py", "start": 2, "end": 2, "code": "<"}]}], "decoys": []}))
         self.addCleanup(setattr, r, "FIXTURES", r.FIXTURES)
         r.FIXTURES = root / "reviews"
+        (root / "tmp").mkdir()
+        self.addCleanup(setattr, tempfile, "tempdir", tempfile.tempdir)
+        tempfile.tempdir = str(root / "tmp")
         os.environ["FAKE_LOG"] = str(self.log)
         self.addCleanup(os.environ.pop, "FAKE", None)
         self.addCleanup(os.environ.pop, "FAKE_LOG", None)
@@ -137,6 +191,30 @@ class EndToEnd(unittest.TestCase):
         args = types.SimpleNamespace(claude=str(self.cli), model="m", effort="medium", max_budget_usd=1, timeout=60)
         row = r.one_round(args, "off-by-one", 1, self.out, lambda s: s, "v", "sha")
         return row, [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_the_report_reads_a_round_with_and_without_a_full_count(self):
+        rows = [self.round()[0], self.round("blind")[0]]
+        rows[1]["arms"]["blind"]["cost"] = None
+        (self.out / "rows").write_text("".join(json.dumps(x) + "\n" for x in rows))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            r.report(self.out / "rows")
+        line = next(ln for ln in out.getvalue().splitlines() if ln.startswith("blind"))
+        self.assertEqual((line.split()[1], line.split()[-1]), ("1/2", "1"))
+        self.assertIn("D1 REQ-1", out.getvalue())
+
+    def test_self_test_wants_places_that_can_be_told_apart(self):
+        truth, out = r.FIXTURES / "off-by-one" / "truth.json", io.StringIO()
+        value = json.loads(truth.read_text())
+        value["decoys"] = [{"path": "app.py", "start": 1, "end": 2, "code": "<"}]
+        truth.write_text(json.dumps(value))
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(r.self_test(), 1)
+        self.assertIn("app.py:2-2 and 1-2 overlap", out.getvalue())
+
+    def test_a_test_file_without_tests_is_no_pass(self):
+        write(self.out / "test_none.py", "")
+        self.assertNotEqual(r.run_tests(self.out, "test_none.py")[0], 0)
 
     def test_self_test_wants_each_place_to_hold_its_code(self):
         truth, out = r.FIXTURES / "off-by-one" / "truth.json", io.StringIO()
@@ -169,11 +247,14 @@ class EndToEnd(unittest.TestCase):
         for call in calls:
             self.assertNotIn("off-by-one", json.dumps(call))  # the fixture's name gives its answer away
             self.assertFalse([f for f in call["files"] if "truth" in f or "fixed" in f or "intent" in f])
+            self.assertEqual(len(call["beside"]), 1, call["beside"])  # nothing to find next to its own folder
+            self.assertNotIn("fixture", call["prompt"])
             self.assertNotIn("Bash", call["args"][call["args"].index("--tools") + 1])
             self.assertIn("--strict-mcp-config", call["args"])
 
     def test_a_failed_session_counts_against_the_ways_that_need_it(self):
         failed = {"review": ["review"], "blind": ["blind", "tests-first"], "tests": ["tests-first"], "reconcile": ["blind", "tests-first"]}
+        failed.update({f"form {kind}": failed[kind] for kind in ("review", "blind", "reconcile")})
         for kind, arms in failed.items():
             with self.subTest(kind):
                 row, _ = self.round(kind)

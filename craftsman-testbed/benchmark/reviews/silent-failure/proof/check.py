@@ -21,8 +21,8 @@ def check(probe):
 
 def run(tmp, text, target):
     source = os.path.join(tmp, "in.csv")
-    with open(source, "w") as handle:
-        handle.write(text)
+    with open(source, "wb") as handle:
+        handle.write(text.encode("latin-1"))
     errors = io.StringIO()
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
         status = importer.main([source, target])
@@ -39,13 +39,16 @@ def works(tmp):
     target = os.path.join(tmp, "data.json")
     good, _ = run(tmp, "north,2030-02-01T08:00,11\n\n", target)
     bad, errors = run(tmp, "north,2030-02-01T09:00,200\nsouth,2030-02-01T09:00,9\n", target)
+    garbled, garbled_errors = run(tmp, "e\xfcst,2030-02-01T10:00,8\nwest,2030-02-01T10:00,7\n", target)
     with open(target) as handle:
         rows = json.load(handle)
     return (
         good == 0
         and bad != 0
         and "line 1:" in errors
-        and [row[0] for row in rows] == ["north", "south"]
+        and garbled != 0
+        and "line 1:" in garbled_errors
+        and [row[0] for row in rows] == ["north", "south", "west"]
         and sorted(os.listdir(tmp)) == ["data.json", "in.csv"]
     )
 

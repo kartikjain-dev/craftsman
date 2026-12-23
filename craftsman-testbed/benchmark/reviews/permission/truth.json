@@ -12,7 +12,13 @@
         {
           "path": "claims.py",
           "start": 46,
-          "end": 62,
+          "end": 49,
+          "code": "def approve_many"
+        },
+        {
+          "path": "claims.py",
+          "start": 55,
+          "end": 60,
           "code": "claim.team != user.team"
         }
       ],

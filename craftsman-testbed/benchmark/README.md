@@ -134,15 +134,16 @@ python3 review_bench.py --live --runs 2 --model sonnet --effort medium       # u
 python3 review_bench.py --report results/reviews.jsonl
 ```
 
-It runs tests a model wrote, so use an isolated machine. Read the listed false findings before quoting a number: one
-may be a real defect the fixture does not list.
+It runs tests a model wrote, so use an isolated machine. Read the listed finds and false findings before quoting a number: a
+find may describe something else on the same lines, and a false one may be a real defect the fixture does not list.
+A total leaves out rounds with a session that reported no count, and the last column says how many.
 
 ## Cost and limits
 
 - Token counts are the sum over `modelUsage`, which includes subagents. The result's own `usage` leaves
   them out. A count the CLI does not report is null, not 0.
-- The model and token fields follow the documented stream format. Real transcripts of Claude Code 2.1.356 had them for
-  the main agent; no run so far used a specialist, so those fields were tested with a fake CLI only.
+- The model and token fields follow the documented stream format. Real transcripts of Claude Code 2.1.356 had them, for
+  the main agent and for specialists.
 
 A five-round pilot across both arms and five tasks runs 50 sessions. The CLI reports estimated
 API cost and receives the configured per-run budget. Record actual costs and the environment before
