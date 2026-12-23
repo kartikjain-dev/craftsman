@@ -10,7 +10,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Changed
-- Shorter skill and command descriptions, which every session loads: 4,237 characters for skills, from 6,710, and 1,182 for
+- Shorter skill and command descriptions, which every session loads: 4,262 characters for skills, from 6,710, and 1,182 for
   commands, from 2,055. Agent descriptions are unchanged. A test keeps each skill's trigger phrases and a size limit.
 
 ### Fixed

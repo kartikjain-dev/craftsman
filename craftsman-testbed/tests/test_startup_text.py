@@ -81,31 +81,43 @@ HOOK_RULES = [
 ]
 
 
-# Requests and limits that decide when a skill is picked.
+# Requests and limits that decide when a skill or command is picked.
 SKILL_PHRASES = {
     "autopilot-rules": ["Use during a /craftsman:autopilot run", "resuming one from its checkpoint"],
     "caveats-and-status": ["before reporting a nontrivial task complete", "Status and Caveats"],
     "commit-craft": ["git commit, branch or pull request"],
     "environment-memory": ["failed once", "quirk"],
     "github-repo-scout": ["trending repos", "most-starred repos", "is there a repo/library/tool for X",
-        "open-source alternative", "legit or maintained"],
+        "open-source alternative", "legit or maintained", "popular", "repo of the day/week/month",
+        "even if GitHub isn't named"],
     "graphify-recurring-bugs": ["root-causing a bug", "graphify-out/graph.json", "No-op without a graph"],
-    "ideation-first": ["before planning a new feature or greenfield refactor", "aren't pinned down"],
+    "ideation-first": ["before planning a new feature or greenfield refactor", "aren't pinned down", "quick (default) or deep"],
     "implicit-state-machines": ["what are the states of X", "map the lifecycles", "status/state/stage column",
-        "busy/in-flight flag"],
+        "busy/in-flight flag", "Read-only"],
     "instagram-research": ["Instagram Reel link", "Saved collection", "playlist"],
     "integration-first": ["every build or change request", "dependency, service, infrastructure",
-        "build or buy", "is there a tool for this", "should we integrate X", "AWAITING_OWNER_DECISION"],
+        "build or buy", "is there a tool for this", "should we integrate X", "AWAITING_OWNER_DECISION",
+        "before designing or writing code", "even a CSV export"],
     "logging-tradeoffs": ["deliberate shortcut", "already be logged"],
-    "open-source-launch": ["launch, promote or grow", "GitHub Pages", "plugin directory", "release campaign"],
+    "open-source-launch": ["launch, promote or grow", "GitHub Pages", "plugin directory", "release campaign",
+        "approved separately"],
     "reverse-engineer": ["reverse engineer", "undocumented API", "without source", "file or wire format",
-        "ported or rewritten", "decompile"],
-    "smallest-change-first": ["before writing new code", "dependency"],
-    "spec-verification": ["only when a caller opts in", "--blind", "--risk medium|high"],
+        "ported or rewritten", "decompile", "nobody understands", "Read-only until findings are agreed"],
+    "smallest-change-first": ["before writing new code", "dependency", "ask before adding anything beyond the request"],
+    "spec-verification": ["only when a caller opts in", "--blind", "--risk medium|high", "Adds to review and CI"],
     "ui-craft": ["writing or changing any UI", "styling, layout", "Compose, Flutter, React, SwiftUI, web",
         "modernize or speed up"],
     "workspace-overlays": ["start of work in any repository", "per-repository agent instructions", "Codex"],
     "youtube-research": ["YouTube link", "playlist"],
+}
+# Limits a command's description is the only short place to state.
+COMMAND_PHRASES = {
+    "doctor": ["--fix", "confirming each"],
+    "init": ["asks for confirmation before writing anything"],
+    "launch": ["readiness", "report"],
+    "quick": ["skipping the full plan/test/review pipeline"],
+    "review": ["no full orchestrator pipeline"],
+    "security": ["no full orchestrator pipeline"],
 }
 
 
@@ -182,6 +194,10 @@ class StartupText(unittest.TestCase):
         found = skill_descriptions()
         self.assertEqual(set(found), set(SKILL_PHRASES))
         for name, phrases in SKILL_PHRASES.items():
+            for phrase in phrases:
+                self.assertIn(phrase, found[name], name)
+        found = descriptions("commands/*.md")
+        for name, phrases in COMMAND_PHRASES.items():
             for phrase in phrases:
                 self.assertIn(phrase, found[name], name)
 

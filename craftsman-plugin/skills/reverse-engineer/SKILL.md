@@ -1,6 +1,6 @@
 ---
 name: reverse-engineer
-description: "Use to work out how something works from the outside: an undocumented API, an app or binary without source, a file or wire format, a legacy module, or a system about to be ported or rewritten ('reverse engineer', 'how does this app talk to its backend', 'what does this binary do', 'decompile', 'figure out this format', 'rebuild this feature like X does it'). Read-only until findings are agreed."
+description: "Use to work out how something works from the outside: an undocumented API, an app or binary without source, a file or wire format, a legacy module nobody understands, or a system about to be ported or rewritten ('reverse engineer', 'how does this app talk to its backend', 'what does this binary do', 'decompile', 'figure out this format', 'rebuild this feature like X does it'). Read-only until findings are agreed."
 ---
 
 # Reverse Engineer

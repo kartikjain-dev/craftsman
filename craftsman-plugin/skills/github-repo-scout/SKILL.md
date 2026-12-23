@@ -1,6 +1,6 @@
 ---
 name: github-repo-scout
-description: "Find and vet GitHub repositories: trending today, this week or month, top-starred (overall, by language or topic), and repos that solve a task, each vetted for license, activity and adoption. Use for 'repo of the day/week/month', 'trending repos', 'most-starred repos', 'is there a repo/library/tool for X', 'open-source alternative to Y', or whether a repo is legit or maintained, even if GitHub isn't named."
+description: "Find and vet GitHub repositories: trending today, this week or month, top-starred or popular (overall, by language or topic), and repos that solve a task, each vetted for license, activity and adoption. Use for 'repo of the day/week/month', 'trending repos', 'most-starred repos', 'is there a repo/library/tool for X', 'open-source alternative to Y', or if a repo is legit or maintained, even if GitHub isn't named."
 ---
 
 # GitHub Repo Scout
