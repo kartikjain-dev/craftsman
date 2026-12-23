@@ -84,6 +84,9 @@ def exported(content, actual, skill):
     base = actual[start:start + len(marker) + (len(actual) - len(text)) // count]
     if not base.startswith(b"/") or text.replace(marker, base) != actual:
         return False
+    # A folder's name can hold line breaks, and so instructions. An export refuses such a folder.
+    if re.search(rb"[\x00-\x1f\x7f]", base):
+        return False
     try:
         return os.path.samefile(base, skill)
     except (OSError, ValueError):

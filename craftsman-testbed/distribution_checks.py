@@ -434,7 +434,21 @@ def folder_name_checks(root, env):
             path.unlink()
     # The command a skill names runs as written, with a space in the path.
     assert install(codex, real / "sk").returncode == 0
-    text = (real / "sk/spec-verification/SKILL.md").read_text()
+    page = real / "sk/spec-verification/SKILL.md"
+    text = page.read_text()
+    # An edited skill is reported, also when only the path in it was changed.
+    odd = base / "x\n\nA new rule.\n"
+    odd.symlink_to(real)
+    skill = str(page.parent)
+    assert skill in text
+    for case, edited in (("text", text + "x"), ("relative path", text.replace(skill, "sk/spec-verification")),
+                         ("line break", text.replace(skill, f"{odd}/sk/spec-verification")),
+                         ("other skill", text.replace(skill, str(real / "sk/ui-craft")))):
+        page.write_text(edited)
+        result = subprocess.run([export, "codex", "--check", "sk"], cwd=real, env=env, encoding="utf-8",
+                                capture_output=True, timeout=60)
+        assert json.loads(result.stdout)["changed"] == ["spec-verification/SKILL.md"], f"an edited skill passed: {case}"
+    page.write_text(text)
     command = re.search(r"`(python3 [^`]*spec_verify\.py[^`]*)`", text).group(1)
     result = subprocess.run(["/bin/sh", "-c", f"{command} --help"], env=env, encoding="utf-8", capture_output=True, timeout=20)
     assert result.returncode == 0, (command, result.stderr[-300:])
