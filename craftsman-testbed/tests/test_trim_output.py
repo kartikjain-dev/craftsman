@@ -100,13 +100,20 @@ class Trim(unittest.TestCase):
         half = numbered(700)
         for line in ("FAILED tests/test_x.py::test_y", "TypeError: boom", "error: no", "NullPointerException at A",
                      "3 warnings", "rm: x: Permission denied", "bash: foo: command not found", "not ok 4",
-                     "\u2717 renders", "request timed out", "BLOCKED by a guard"):
+                     "\u2717 renders", "request timed out", "BLOCKED by a guard",
+                     "\x1b[31mFAILED\x1b[0m tests/a.py", "\x1b[33mWARNING\x1b[0m x", "\u2715 renders",
+                     "  \u00d7 renders", "thread 'main' panicked at src/main.rs:2:5:", "Segmentation fault (core dumped)",
+                     "npm ERR! code E404", "cp: /x: No space left on device", "rm: /x: Operation not permitted"):
             with self.subTest(line=line):
                 text = f"{half}{line}\n{half}"
                 self.assertIsNone(self.hook(stdout=text))
                 self.assertIsNone(self.hook(stdout="ok\n", stderr=text))
         self.assertIsNone(self.hook(stdout=LONG, stderr=f"{half}error\n{half}"))  # one stream is enough
         self.assertEqual(self.copies(), [])
+
+    def test_a_word_the_cut_splits_is_still_seen(self):
+        self.assertIsNone(self.hook(stdout="x" * 3_997 + "error: boom" + "y" * 8_000))
+        self.assertIsNone(self.hook(stdout="x" * 8_000 + "error: boom" + "y" * 3_995))
 
     def test_trouble_in_a_kept_part_does_not_stop_the_trim(self):
         new = self.hook(stdout="error: at the start\n" + LONG + "1 failed\n")

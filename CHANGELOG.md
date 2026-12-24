@@ -11,8 +11,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ### Added
 - Opt-in trimming of long output from a successful Bash command (`CRAFTSMAN_TRIM_OUTPUT=on`): Claude gets the
-  start and the end and the path of a full copy. A result is left whole when the part to be cut shows a sign of an
-  error.
+  start and the end and the path of a full copy. A result is left whole when the part to be cut holds one of a list of
+  error words.
 
 ### Changed
 - `instagram-research` uses only tools that are already installed, transcribes with timestamps through

@@ -24,8 +24,12 @@ FOLDER = "craftsman-trim-"
 # stream is not cut when the part to go holds one of these. A list of words, not
 # a proof: the copy is the whole record.
 TROUBLE = re.compile(
-    r"(?i)(?:error|exception)s?\b|\b(?:fail|fails|failed|failing|failure|failures|fatal|panic|traceback|warn|warning|warnings"
-    r"|denied|refused|rejected|blocked|cannot|unable|killed|timed out|not found|no such file|not ok)\b|[\u2716-\u2718\u274c]")
+    r"(?im)(?:error|exception)s?\b|\bERR!|^[ \t]*\u00d7|[\u2715-\u2718\u274c]"
+    r"|\b(?:fail|fails|failed|failing|failure|failures|fatal|critical|panic|panicked|traceback|warn|warning|warnings"
+    r"|denied|refused|rejected|blocked|aborted|conflict|cannot|could not|unable|killed|timed out|segmentation fault"
+    r"|not found|not permitted|no such file|no space left|not ok)\b")
+COLOUR = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")  # "\x1b[31mFAILED" has no word boundary before FAILED
+MARGIN = 20  # search this far into the kept parts, so a word the cut splits is still seen
 
 
 def private_folder():
@@ -66,8 +70,9 @@ def shorten(text):
     cut = tail.find("\n")
     if 0 <= cut < TAIL // 2:
         tail = tail[cut + 1:]
-    middle = text[len(head):len(text) - len(tail)]
-    return None if TROUBLE.search(middle) else (head, tail, len(middle))
+    left_out = len(text) - len(head) - len(tail)
+    around = text[len(head) - MARGIN:len(text) - len(tail) + MARGIN]
+    return None if TROUBLE.search(COLOUR.sub("", around)) else (head, tail, left_out)
 
 
 def count(folder, removed):
