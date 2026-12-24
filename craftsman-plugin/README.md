@@ -74,9 +74,10 @@ craftsman-plugin/
 │   ├── profiles.py               Validates profiles and shows what a host keeps under one
 │   ├── state_audit.py            State-write scan + audit dates for the state-machine hooks
 │   ├── repo_inventory.py         Doctor check 5: a repo's hooks, MCP servers and permissions, and what changed since accepted
-│   └── dependency_guard.py       Install/manifest scan + decision-record check for the dependency guard
+│   ├── dependency_guard.py       Install/manifest scan + decision-record check for the dependency guard
+│   └── trim_output.py            The opt-in trim of long Bash output
 └── hooks/
-    ├── hooks.json                    Hook wiring (SessionStart, UserPromptSubmit, PreToolUse, Stop)
+    ├── hooks.json                    Hook wiring (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop)
     ├── run-hook.cmd                  Polyglot dispatcher (Windows CMD + Unix bash)
     ├── session-start                 Injects the plugin reminder into new sessions
     ├── userpromptsubmit-task-router  Names the integration-first check when a prompt asks for new functionality
@@ -84,6 +85,7 @@ craftsman-plugin/
     ├── pretooluse-edit-guard         File-pattern skill hints, state-write nudge, close-out markers
     ├── pretooluse-skill-state-audit  Records the date whenever implicit-state-machines runs
     ├── pretooluse-dependency-guard   Flags installs and manifest edits with no approved integration-first decision
+    ├── posttooluse-trim-output       Off unless switched on: shortens long Bash output and keeps a full copy
     └── stop-closeout                 Asks for caveats-and-status once per session (plus a state check), after real edits, unless the reply already has both
 ```
 
@@ -154,7 +156,7 @@ Or from inside a session: `/plugin marketplace add kartikjain-dev/craftsman` the
 
 Restart Claude Code (or start a new session) after installing. Verify with `claude plugin list`
 and inspect the loaded components with `claude plugin details craftsman` — it should report 15 agents. Claude Code counts commands as skills in the plugin details output: 18 skill files + 11 command files = 29 under the skills heading, and 4 hook events
-(SessionStart, UserPromptSubmit, PreToolUse, Stop). Only SessionStart has an always-on cost (about 250 tokens per session, plus a line or two when an overlay or a note applies); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
+(SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop). Only SessionStart has an always-on cost (about 250 tokens per session, plus a line or two when an overlay or a note applies); the other three are event-driven and inject a short nudge only when a real signal matches — no idle cost.
 
 ### Option C — install from a local marketplace checkout
 
@@ -523,6 +525,7 @@ a fixed moment. They reference only `craftsman:*` skills and this plugin's own a
 | `pretooluse-destructive-guard` (PreToolUse: Bash) | A destructive command is about to run: `rm -rf` outside build/cache dirs, `git reset --hard` / `clean -f` / `push --force` / `branch -D` / `checkout -- .` / `stash drop`, SQL `DROP`/`TRUNCATE`/`DELETE` without `WHERE`, `dd of=/dev/…`, `mkfs`, `chmod -R 777`, `kubectl delete`, `terraform destroy` | Returns `permissionDecision: "ask"` so you confirm first (never blocks). Opt out with `CRAFTSMAN_DESTRUCTIVE_GUARD=off`; limits in [docs/safety.md](../docs/safety.md) |
 | `pretooluse-edit-guard` (PreToolUse: Edit/Write/MultiEdit) | Editing `KNOWN_ISSUES.md` or a CI workflow; or an edit that writes a status value, status constraint, lifecycle enum or busy flag (first one per session) | Points to `logging-tradeoffs`, cicd-debugger or `implicit-state-machines`. Also drops the session markers the Stop hook reads |
 | `pretooluse-skill-state-audit` (PreToolUse: Skill) | `implicit-state-machines` is requested | Records a start event silently |
+| `posttooluse-trim-output` (PostToolUse: Bash) | Only with `CRAFTSMAN_TRIM_OUTPUT=on`: a successful command wrote between 10,000 and 30,000 characters | Gives Claude the first and last 4,000 characters and the path of a full copy; details in [docs/safety.md](../docs/safety.md) |
 | `stop-closeout` (Stop) | The session changed code and the reply has no Status and Caveats sections, or state was written | Asks for the `caveats-and-status` close-out once per session, and for a check of the machines whenever state was written |
 | `session-start` (SessionStart) | New/cleared/compacted session | The few rules that hold for every task; offering `/craftsman:state-machines` when the project's last audit is overdue |
 
