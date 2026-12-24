@@ -26,9 +26,11 @@ FOLDER = "craftsman-trim-"
 TROUBLE = re.compile(
     r"(?im)(?:error|exception)s?\b|\bERR!|^[ \t]*\u00d7|[\u2715-\u2718\u274c]"
     r"|\b(?:fail|fails|failed|failing|failure|failures|fatal|critical|panic|panicked|traceback|warn|warning|warnings"
-    r"|denied|refused|rejected|blocked|aborted|conflict|cannot|could not|unable|killed|timed out|segmentation fault"
+    r"|denied|refused|rejected|blocked|aborted|conflicts?|cannot|could not|unable|killed|timed out|segmentation fault"
     r"|not found|not permitted|no such file|no space left|not ok)\b")
-COLOUR = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")  # "\x1b[31mFAILED" has no word boundary before FAILED
+# Terminal codes: "\x1b[31mFAILED" has no word boundary before FAILED. Searched once with them
+# removed (a word coloured in part) and once with a space in their place (two words they separate).
+CODES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\([A-Za-z0-9])")
 MARGIN = 20  # search this far into the kept parts, so a word the cut splits is still seen
 
 
@@ -72,7 +74,8 @@ def shorten(text):
         tail = tail[cut + 1:]
     left_out = len(text) - len(head) - len(tail)
     around = text[len(head) - MARGIN:len(text) - len(tail) + MARGIN]
-    return None if TROUBLE.search(COLOUR.sub("", around)) else (head, tail, left_out)
+    trouble = any(TROUBLE.search(CODES.sub(gap, around)) for gap in ("", " "))
+    return None if trouble else (head, tail, left_out)
 
 
 def count(folder, removed):

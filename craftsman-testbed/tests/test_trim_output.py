@@ -103,7 +103,10 @@ class Trim(unittest.TestCase):
                      "\u2717 renders", "request timed out", "BLOCKED by a guard",
                      "\x1b[31mFAILED\x1b[0m tests/a.py", "\x1b[33mWARNING\x1b[0m x", "\u2715 renders",
                      "  \u00d7 renders", "thread 'main' panicked at src/main.rs:2:5:", "Segmentation fault (core dumped)",
-                     "npm ERR! code E404", "cp: /x: No space left on device", "rm: /x: Operation not permitted"):
+                     "npm ERR! code E404", "cp: /x: No space left on device", "rm: /x: Operation not permitted",
+                     "building\x1b[2K\x1b[1GFAILED step", "PASS\x1b[0m\x1b[31mFAIL\x1b[0m x",
+                     "a.ts\x1b[31merror\x1b[0mTS1", "\x1b[31mfail\x1b[0med", "\x1b(B\x1b[mfailed",
+                     "Merge conflicts in a"):
             with self.subTest(line=line):
                 text = f"{half}{line}\n{half}"
                 self.assertIsNone(self.hook(stdout=text))
