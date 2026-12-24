@@ -9,6 +9,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Changed
+- `instagram-research` uses only tools that are already installed, transcribes with timestamps through
+  `faster-whisper` when it is there, reads scene-change frames, and lists a Reel's claims with what each
+  one was checked against.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added
