@@ -221,14 +221,18 @@ class DownloaderCalls(unittest.TestCase):
         for name, call in calls:
             self.assertIn("--ignore-config", call, name)
 
-    def test_no_yt_dlp_call_runs_from_the_project_folder(self):
+    def test_no_download_or_transcription_runs_from_the_project_folder(self):
         # On Windows a program can be started from the current folder, where a project can plant one.
-        for name in ("instagram-research", "youtube-research"):
-            text = (PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-            calls = re.findall(r"(.{0,16})yt-dlp --", text)
-            self.assertTrue(calls, name)
-            for before in calls:
-                self.assertRegex(before, r"cd (?:/|'WORKDIR') && $", name)
+        command = re.compile(r"(?:^[ \t]*|`|[;&|(][ \t]*)((?:yt-dlp|whisper) [^`\n]+)|(yt-dlp -[^`\n]*)", re.M)
+        found = set()
+        for path in sorted(PLUGIN.rglob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            for call in command.finditer(text):
+                at = call.start(1) if call.group(1) else call.start(2)
+                found.add((path.parent.name, text[at:].split()[0]))
+                self.assertRegex(text[:at], r"cd (?:/|'WORKDIR') && \Z", f"{path.parent.name}: {text[at:at + 60]}")
+        self.assertGreaterEqual(found, {("instagram-research", "yt-dlp"), ("youtube-research", "yt-dlp"),
+                                        ("youtube-research", "whisper")})
 
 
 class SharedHandoff(unittest.TestCase):
