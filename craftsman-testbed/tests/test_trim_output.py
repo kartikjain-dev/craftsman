@@ -145,7 +145,11 @@ class Trim(unittest.TestCase):
                      "401 Unauthorized", "403 Forbidden", "invalid option", "connect timeout", "2 suites errored",
                      '"errorCount": 2', "ERROR_ACCESS_DENIED", "test_failed", "exited with code 1", "exit status 2",
                      "exit code: 137", '"exitCode": 1,', "ERR_PNPM_OUTDATED_LOCKFILE", "worker_killed",
-                     "\x1b[31mkilled\x1b[0m", "Process exited with status 127"):
+                     "\x1b[31mkilled\x1b[0m", "Process exited with status 127",
+                     "Illegal instruction (core dumped)", "Out of memory", "OOMKilled", "Terminated: 15",
+                     "app crashed", "signal: SIGSEGV", "leaks found: 3", "CVE-2026-0001 HIGH xz",
+                     "3 high severity issues", "Secret detected in a.txt", "returned non-zero", "rc=2",
+                     "fai\x1b]8;;http://x\x07led", "fai\x1b]0;x\x1b\\led"):
             with self.subTest(line=line):
                 text = f"{half}{line}\n{half}"
                 self.assertIsNone(self.hook(stdout=text))
@@ -155,13 +159,14 @@ class Trim(unittest.TestCase):
 
     def test_harmless_lines_do_not_stop_the_trim(self):
         harmless = ("exit code 0", "exited with code 0", "a skilled team", "a tunable limit", "unblocked 3 tasks",
-                    "runtime output", "stderr_path=x", "the exits are here", "severity: low")
+                    "runtime output", "stderr_path=x", "the exits are here", "severity: low", "v1.0.0-rc.1",
+                    "rc=0", ":app:uploadCrashlyticsMappingFile", "leakcanary-android", "\x1b]0;a title\x07")
         text = LONG + "\n".join(harmless) + "\n" + numbered(700)
         self.assertIn("characters left out", self.hook(stdout=text)["stdout"])
 
     def test_a_word_the_cut_splits_is_still_seen(self):
         self.assertIsNone(self.hook(stdout="x" * 3_997 + "error: boom" + "y" * 8_000))
-        self.assertIsNone(self.hook(stdout="x" * 8_000 + "error: boom" + "y" * 3_995))
+        self.assertIsNone(self.hook(stdout="x" * 8_000 + "error: boom" + "y" * 3_992))  # the tail is 4,000
 
     def test_trouble_in_a_kept_part_does_not_stop_the_trim(self):
         new = self.hook(stdout="error: at the start\n" + LONG + "1 failed\n")
@@ -252,11 +257,27 @@ class Trim(unittest.TestCase):
         shutil.rmtree(inside / self.folder().name)
         (self.project / ".git").write_text("gitdir: elsewhere\n")  # a file in a worktree
         self.assertEqual(self.run_hook(event, cwd=deeper), "")  # in its repository
+        nested = self.project / "vendor" / "sub"  # a submodule or a worktree in the project
+        nested.mkdir(parents=True)
+        (nested / ".git").write_text("gitdir: elsewhere\n")
+        for cwd in (nested, self.tmp):  # in another repository, and in none
+            self.assertEqual(self.run_hook(event, cwd=cwd), "")
         self.assertEqual(list(inside.iterdir()), [])
         beside = self.tmp / "project-tmp"  # a name that starts the same
         beside.mkdir()
         self.env.update(TMPDIR=str(beside), TEMP=str(beside), TMP=str(beside))
         self.assertNotEqual(self.run_hook(event), "")
+
+    def test_the_project_is_found_in_any_letter_case(self):
+        inside = self.project / "tmp"
+        inside.mkdir()
+        other = self.tmp / "PROJECT" / "TMP"
+        if not other.exists():
+            self.skipTest("file names are case-sensitive here")
+        self.env.update(TMPDIR=str(other), TEMP=str(other), TMP=str(other))
+        event = json.dumps({"tool_name": "Bash", "tool_response": {"stdout": LONG, "stderr": ""}}).encode()
+        self.assertEqual(self.run_hook(event), "")
+        self.assertEqual(list(inside.iterdir()), [])
 
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_a_module_in_the_project_is_not_imported(self):

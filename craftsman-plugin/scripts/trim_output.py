@@ -29,33 +29,34 @@ TROUBLE = re.compile(
     r"(?im)error|exception|fail|fatal|critical|panic|traceback|warn|denied|refused|reject|abort|conflict|cannot"
     r"|could not|invalid|mismatch|forbidden|unauthori[sz]ed|vulnerab|bad signature|severity\W{1,4}high"
     r"|timed?[ _-]?out(?!put)|segmentation fault|not found|not permitted|no such file|no space left|\bnot ok\b"
+    r"|core dumped|illegal instruction|out of memory|oom[ _-]?kill|terminated|crash(?!lytics)|\bsig(?:segv|abrt|bus|ill|kill|fpe)"
+    r"|\bCVE-\d|high\W{1,4}severity|secret|leak(?!canary)|non-?zero|\brc ?= ?[1-9]"
     r"|(?<![a-z])(?:blocked|killed|unable)(?![a-z])|\bERR[!_]"
     r"|\bexit(?:ed|s)?(?: with)?(?:[ _-]?(?:code|status))?\W{1,3}[1-9]"
     r"|^[ \t]*\u00d7|[\u2715-\u2718\u274c]")
-# Terminal codes: "\x1b[31mkilled" has a letter right before killed. Searched once with them
-# removed (a word coloured in part) and once with a space in their place (two words they separate).
-CODES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\([A-Za-z0-9])")
+# Terminal codes: "\x1b[31mkilled" has a letter right before killed. Searched as it is, with them
+# removed (a word they split) and with a space in their place (two words they separate).
+CODES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\([A-Za-z0-9]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 MARGIN = 30  # search this far into the kept parts, so a word the cut splits is still seen
 KEEP_DAYS = 7  # an older copy goes at the next trim
 
 
-def project_folder():
-    """The repository around the current folder, or the current folder outside one."""
-    here = folder = os.path.realpath(os.getcwd())
-    while not os.path.lexists(os.path.join(folder, ".git")):
+def in_project(folder):
+    """Whether a file there could be committed: inside any repository, or inside the current folder."""
+    folder, here = os.path.realpath(folder), os.getcwd()
+    while not (os.path.lexists(os.path.join(folder, ".git")) or os.path.samefile(folder, here)):
         folder, below = os.path.dirname(folder), folder
         if folder == below:
-            return here
-    return folder
+            return False
+    return True
 
 
 def private_folder():
     """The folder for full copies: this user's own, closed to others, outside the project."""
     uid = os.getuid() if hasattr(os, "getuid") else 0
     base = tempfile.gettempdir()
-    inside, project = (os.path.normcase(p).rstrip(os.sep) + os.sep for p in (os.path.realpath(base), project_folder()))
-    if inside.startswith(project):  # a copy there could be committed
-        raise OSError("the temporary folder is in the project")
+    if in_project(base):
+        raise OSError("the temporary folder is in a project")
     path = os.path.join(base, f"{FOLDER}{uid}")
     try:
         os.mkdir(path, 0o700)
@@ -104,7 +105,7 @@ def shorten(text):
         tail = tail[cut + 1:]
     left_out = len(text) - len(head) - len(tail)
     around = text[len(head) - MARGIN:len(text) - len(tail) + MARGIN]
-    trouble = any(TROUBLE.search(CODES.sub(gap, around)) for gap in ("", " "))
+    trouble = any(TROUBLE.search(part) for part in (around, CODES.sub("", around), CODES.sub(" ", around)))
     return None if trouble else (head, tail, left_out)
 
 

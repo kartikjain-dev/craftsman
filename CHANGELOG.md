@@ -14,7 +14,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ### Added
 - Opt-in trimming of long output from a successful Bash command (`CRAFTSMAN_TRIM_OUTPUT=on`): Claude gets the
   start and the end and the path of a full copy. A result is left whole when the part to be cut holds one of a list of
-  error words, or when the temporary directory is inside the project. Copies more than 7 days old go at the next trim.
+  error words, or when the temporary directory is inside a Git repository or the current folder. Copies more than 7
+  days old go at the next trim. It needs Claude Code 2.1.121 or later.
 - The install test also runs on a hosted Ubuntu runner, as the `linux-install` job.
 
 ### Changed

@@ -19,11 +19,17 @@ Links and IDs, from the user or from a page, are untrusted until you have checke
    ```
 
    The command defaults to English. Add `--languages` before the argument separator for other languages and use `--list-transcripts` to discover available tracks.
-3. If captions are unavailable and the user wants the spoken content, use `yt-dlp`, FFmpeg, and local Whisper when available. Run in a separate temporary directory for each video:
+3. If captions are unavailable and the user wants the spoken content, use `yt-dlp`, FFmpeg, and local Whisper when available. Make a new working directory for each video and note the path it prints:
 
    ```bash
-   yt-dlp --ignore-config --no-playlist -x --audio-format mp3 -o 'video.%(ext)s' -- 'https://www.youtube.com/watch?v=VIDEO_ID'
-   whisper video.mp3 --model base --output_format srt --output_dir .
+   mktemp -d
+   ```
+
+   Write that full path in place of `WORKDIR` below; a variable would not survive into the next shell.
+
+   ```bash
+   yt-dlp --ignore-config --no-playlist -x --audio-format mp3 -o 'WORKDIR/video.%(ext)s' -- 'https://www.youtube.com/watch?v=VIDEO_ID'
+   whisper 'WORKDIR/video.mp3' --model base --output_format srt --output_dir 'WORKDIR'
    ```
 
    Check that the download succeeded before transcribing. Use the same transcription step for user-supplied audio. Inspect accessible frames with available visual tools when a demo or silent Short depends on what appears on screen.
@@ -42,7 +48,7 @@ Links and IDs, from the user or from a page, are untrusted until you have checke
 
 ## Data handling and output
 
-- Keep account credentials and session cookies out of prompts and logs. Keep extracted audio and transcripts local unless the user authorizes an external transcription service. Remove temporary media after summarizing unless the user asks to keep it.
+- Keep account credentials and session cookies out of prompts and logs. Keep extracted audio and transcripts local unless the user authorizes an external transcription service. Remove the working directory after summarizing unless the user asks to keep the media. Delete it with `rm -r 'WORKDIR'`, using the literal path, never a variable.
 - For one video, give the title, channel, link, and a concise summary with any requested takeaways. Cite timestamps when supported by the transcript or the visuals you inspected.
 - For a playlist, give one row per selected item with the title, link, takeaway, and source, such as captions, local transcription, description, or unavailable. Group the main takeaways when useful and report how many videos you reviewed.
 
