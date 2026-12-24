@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# PostToolUse hook (Bash): shorten the long output of a successful command and
+# keep a full copy in a folder only this user can open. Off unless
+# CRAFTSMAN_TRIM_OUTPUT=on; scripts/trim_output.py does the work. A failed
+# command never reaches a PostToolUse hook. Fails open: the result stays as it was.
+
+case "${CRAFTSMAN_TRIM_OUTPUT:-}" in
+  on|On|ON) ;;
+  *) cat >/dev/null 2>&1; exit 0 ;;
+esac
+
+# Output long enough to trim makes a longer event than this: skip Python below it.
+input="$(cat)"
+[ "${#input}" -gt 10000 ] || exit 0
+
+helper="$(cd "$(dirname "$0")/../scripts" 2>/dev/null && pwd)/trim_output.py"
+for pybin in python3 python; do
+  if command -v "$pybin" >/dev/null 2>&1 && "$pybin" -I -c "import sys" >/dev/null 2>&1; then
+    printf '%s' "$input" | "$pybin" -I -X utf8 "$helper" 2>/dev/null
+    break
+  fi
+done
+exit 0

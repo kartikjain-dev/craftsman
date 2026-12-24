@@ -225,6 +225,26 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# hooks/posttooluse-trim-output + scripts/trim_output.py
+# Proves: the trim is off by default, keeps head, tail and a full copy, and
+# leaves the result alone when anything is wrong (temp dirs only)
+# ---------------------------------------------------------------------------
+if pybin=$(pick_python); then
+  trim_bash="$BASH"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) trim_bash="$(cygpath -aw "$BASH")" ;;
+  esac
+  if trim_out=$(CRAFTSMAN_TEST_BASH="$trim_bash" "$pybin" -B "$TESTBED/tests/test_trim_output.py" 2>&1); then
+    ok "trim output: opt-in, full copy and fail-open tests"
+  else
+    printf '%s\n' "$trim_out" | tail -60
+    fail "trim output: opt-in, full copy and fail-open tests"
+  fi
+else
+  fail "trim output: no working python3/python found"
+fi
+
+# ---------------------------------------------------------------------------
 # hooks/pretooluse-destructive-guard
 # Proves: destructive commands get permissionDecision "ask", the must-pass
 # table stays silent, the opt-out works and bad input fails open
