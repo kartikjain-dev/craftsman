@@ -11,7 +11,7 @@ Links and IDs, from the user or from a page, are untrusted until you have checke
 
 ## One video or Short
 
-1. Resolve the video ID from the watch, Shorts, or `youtu.be` link and keep the original link for citation. When a watch link also includes a playlist, use the video alone unless the user asks for the playlist. Read available title, channel, and description from the page or from `yt-dlp --ignore-config --no-playlist --skip-download --dump-single-json -- 'https://www.youtube.com/watch?v=VIDEO_ID'`. Keep `--ignore-config` on every `yt-dlp` call: without it, `yt-dlp` reads a config file from the current folder, which can make it run commands.
+1. Resolve the video ID from the watch, Shorts, or `youtu.be` link and keep the original link for citation. When a watch link also includes a playlist, use the video alone unless the user asks for the playlist. Read available title, channel, and description from the page or from `cd / && yt-dlp --ignore-config --no-playlist --skip-download --dump-single-json -- 'https://www.youtube.com/watch?v=VIDEO_ID'`. Keep `--ignore-config` on every `yt-dlp` call: without it, `yt-dlp` reads a config file from the current folder, which can make it run commands. Keep the `cd` in front too: on Windows a program can be started from the current folder, and the project may hold one with a familiar name.
 2. Start with YouTube's available transcript. Prefer creator-provided captions and use auto-generated captions when needed. Use the user's requested language or the video's original language when available. Try the transcript in an available browser or use `youtube-transcript-api` with the video ID:
 
    ```bash
@@ -25,14 +25,14 @@ Links and IDs, from the user or from a page, are untrusted until you have checke
    mktemp -d
    ```
 
-   Write that full path in place of `WORKDIR` below; a variable would not survive into the next shell. Keep the `cd`: on Windows a program can be started from the current folder, and the project may hold one with a familiar name.
+   Write that full path in place of `WORKDIR` below; a variable would not survive into the next shell.
 
    ```bash
    cd 'WORKDIR' && yt-dlp --ignore-config --no-playlist -x --audio-format mp3 -o 'video.%(ext)s' -- 'https://www.youtube.com/watch?v=VIDEO_ID'
    cd 'WORKDIR' && whisper video.mp3 --model base --output_format srt --output_dir .
    ```
 
-   Check that the download succeeded before transcribing. Use the same transcription step for user-supplied audio: still make a new `WORKDIR` for the output, and give `whisper` the full path of the user's file. Inspect accessible frames with available visual tools when a demo or silent Short depends on what appears on screen.
+   Check that the download succeeded before transcribing. Use the same transcription step for user-supplied audio: still make a new `WORKDIR` for the output, and give `whisper` the full path of the user's file, in single quotes, with any `'` in it written as `'\''`. Inspect accessible frames with available visual tools when a demo or silent Short depends on what appears on screen.
 4. If content is inaccessible, summarize the material you could actually read and label its source. If only the title or description is available, report that limitation. If none of the content is available, ask for a transcript or media file. For videos requiring sign-in, use an authorized browser session and let the user sign in directly.
 
 ## Playlist
@@ -41,7 +41,7 @@ Links and IDs, from the user or from a page, are untrusted until you have checke
 2. List the selected entries without downloading media:
 
    ```bash
-   yt-dlp --ignore-config --flat-playlist --skip-download --playlist-items '1:10' --dump-single-json -- 'https://www.youtube.com/playlist?list=PLAYLIST_ID'
+   cd / && yt-dlp --ignore-config --flat-playlist --skip-download --playlist-items '1:10' --dump-single-json -- 'https://www.youtube.com/playlist?list=PLAYLIST_ID'
    ```
 
    Change the `10` to the user's limit. Use the returned video IDs, each checked as above. Read each accessible entry using the individual-video workflow when the user asks for a summary of the actual content. Continue past unavailable videos and report them separately. Apply the same item limit if browsing the playlist instead.

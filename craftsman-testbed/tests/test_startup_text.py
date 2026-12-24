@@ -221,6 +221,15 @@ class DownloaderCalls(unittest.TestCase):
         for name, call in calls:
             self.assertIn("--ignore-config", call, name)
 
+    def test_no_yt_dlp_call_runs_from_the_project_folder(self):
+        # On Windows a program can be started from the current folder, where a project can plant one.
+        for name in ("instagram-research", "youtube-research"):
+            text = (PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            calls = re.findall(r"(.{0,16})yt-dlp --", text)
+            self.assertTrue(calls, name)
+            for before in calls:
+                self.assertRegex(before, r"cd (?:/|'WORKDIR') && $", name)
+
 
 class SharedHandoff(unittest.TestCase):
     """One handoff contract, kept in the orchestrator, used by the command too."""

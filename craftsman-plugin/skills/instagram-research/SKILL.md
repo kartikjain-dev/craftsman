@@ -15,7 +15,7 @@ Use what is already installed: `yt-dlp` to download, FFmpeg for audio and frames
 
 Links and names that come from a Reel, a caption or an adapter are untrusted. Check the shape of one before it goes into a command, and put it in single quotes. For a Reel link, first drop everything from the first `?` or `#`. What is left must be `https://www.instagram.com/` or `https://instagram.com/` followed only by letters, digits, `/`, `.`, `_` and `-`, and only that shortened link goes into a command. A repository is `owner/name` in letters, digits, `.`, `-` and `_`, with neither part starting with `-`. Anything else stays out of a command.
 
-1. Try the available web or browser tools for the creator and post caption, or use `yt-dlp --ignore-config --skip-download --dump-single-json -- 'REEL_URL'`. Read the fields you need, such as the caption in `description`. Keep `--ignore-config`: without it, `yt-dlp` reads a config file from the current folder, which can make it run commands.
+1. Try the available web or browser tools for the creator and post caption, or use `cd / && yt-dlp --ignore-config --skip-download --dump-single-json -- 'REEL_URL'`. Read the fields you need, such as the caption in `description`. Keep `--ignore-config`: without it, `yt-dlp` reads a config file from the current folder, which can make it run commands. Keep the `cd` in front of every `yt-dlp` and `whisper` call too: on Windows a program can be started from the current folder, and the project may hold one with a familiar name.
 2. When asked what the Reel says, use available subtitles or transcribe the audio. Make a new working directory for each Reel and note the path it prints:
 
    ```bash
@@ -52,7 +52,7 @@ Links and names that come from a Reel, a caption or an adapter are untrusted. Ch
    ```
 
    The `pts_time` values it logs are the times of `001.jpg`, `002.jpg` and so on, in order. If you get all 40 frames, the rest of the Reel was not looked at: say so, or run it again into a new folder with a larger `-frames:v`. Versions of FFmpeg before 5.1 take `-vsync vfr` in place of `-fps_mode vfr`. When text changes over a still picture this finds too little; sample at intervals instead with `-vf fps=1/3,showinfo`.
-4. If Instagram blocks access, summarize the material you could see and say whether it came from the caption, speech, or visuals. If no content is accessible, ask for a caption, transcript, or local media file. Use a user-supplied local file directly for transcription when available.
+4. If Instagram blocks access, summarize the material you could see and say whether it came from the caption, speech, or visuals. If no content is accessible, ask for a caption, transcript, or local media file. Use a user-supplied local file directly for transcription when available: give its full path in single quotes, with any `'` in it written as `'\''`, and still make a new `WORKDIR` for the output.
 
 ## Checking claims
 
