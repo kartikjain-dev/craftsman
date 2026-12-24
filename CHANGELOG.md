@@ -9,6 +9,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
 ### Added
 - A run policy map (`profiles/run-policy.json`, draft) and `profiles.py run`: which model, effort, review and
   verification one run asks for under its profile, and the line to record with it. A pin leaves a `deep` or
