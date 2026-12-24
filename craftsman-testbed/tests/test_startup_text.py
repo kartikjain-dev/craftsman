@@ -212,8 +212,9 @@ class DownloaderCalls(unittest.TestCase):
     """yt-dlp reads a config file from the current folder, and that file can make it run commands."""
 
     def test_every_yt_dlp_call_ignores_config_files(self):
-        # A command starts a line, a code span or follows ; & |. Its first argument need not be a flag.
-        command = re.compile(r"(?:^[ \t]*|`|[;&|][ \t]*)(yt-dlp [^`\n]+)", re.M)
+        # A command starts a line or a code span, or follows ; & | (. Its first argument need not be a
+        # flag. Anywhere else, such as after `timeout 600` or a list dash, the flag after it marks a call.
+        command = re.compile(r"(?:^[ \t]*|`|[;&|(][ \t]*)yt-dlp [^`\n]+|yt-dlp -[^`\n]*", re.M)
         calls = [(path.parent.name, call) for path in sorted(PLUGIN.rglob("*.md"))
                  for call in command.findall(path.read_text(encoding="utf-8"))]
         self.assertGreaterEqual({name for name, _ in calls}, {"instagram-research", "youtube-research"})
