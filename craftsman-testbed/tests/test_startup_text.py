@@ -208,6 +208,17 @@ def flat(path):
     return " ".join((PLUGIN / path).read_text(encoding="utf-8").replace("\n>", "\n").split())
 
 
+class DownloaderCalls(unittest.TestCase):
+    """yt-dlp reads a config file from the current folder, and that file can make it run commands."""
+
+    def test_every_yt_dlp_call_ignores_config_files(self):
+        calls = [(path.parent.name, call) for path in sorted(PLUGIN.glob("skills/*/SKILL.md"))
+                 for call in re.findall(r"yt-dlp -[^`\n]*", path.read_text(encoding="utf-8"))]
+        self.assertGreaterEqual({name for name, _ in calls}, {"instagram-research", "youtube-research"})
+        for name, call in calls:
+            self.assertIn("--ignore-config", call, name)
+
+
 class SharedHandoff(unittest.TestCase):
     """One handoff contract, kept in the orchestrator, used by the command too."""
 
