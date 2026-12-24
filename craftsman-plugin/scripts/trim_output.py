@@ -24,19 +24,25 @@ FOLDER = "craftsman-trim-"
 # stream is not cut when the part to go holds one of these. A list of words, not
 # a proof: the copy is the whole record. Most match inside a longer word too
 # (errorCount, test_failed); the ones with a boundary have harmless neighbours
-# (skilled, tunable, unblocked).
+# (skilled, tunable, unblocked). A file named after a secret or a leak is no sign,
+# nor is a 20x status code or a count ("returned 15 rows").
 TROUBLE = re.compile(
     r"(?im)error|exception|fail|fatal|critical|panic|traceback|warn|denied|refused|reject|abort|conflict|cannot"
     r"|could not|invalid|mismatch|forbidden|unauthori[sz]ed|vulnerab|bad signature|severity\W{1,4}high"
     r"|timed?[ _-]?out(?!put)|segmentation fault|not found|not permitted|no such file|no space left|\bnot ok\b"
     r"|core dumped|illegal instruction|out of memory|oom[ _-]?kill|terminated|crash(?!lytics)|\bsig(?:segv|abrt|bus|ill|kill|fpe)"
-    r"|\bCVE-\d|high\W{1,4}severity|secret|leak(?!canary)|non-?zero|\brc ?= ?[1-9]"
+    r"|\bCVE-\d|high\W{1,4}severity|(?-i:(?<![A-Z])HIGH(?![A-Z]))(?!\W{1,3}0\b)|non-?zero"
+    r"|(?:secret(?!ar[iy])|leak(?!canary))(?![\w/\\-]{0,80}\.[a-z])"
+    r"|(?<![a-z0-9])rc[\"']?(?: ?[:=] ?| )-?[1-9]"
+    r"|(?<![a-z])(?:(?:return|exit|status)[ _-]?)?code[\"']? ?[:=] ?-?(?!20\d\b)[1-9]"
+    r"|\breturn code -?[1-9]|\breturn(?:ed|s) -?[1-9]\d{0,2}(?!\w|[.,]\d| \w)"
     r"|(?<![a-z])(?:blocked|killed|unable)(?![a-z])|\bERR[!_]"
     r"|\bexit(?:ed|s)?(?: with)?(?:[ _-]?(?:code|status))?\W{1,3}[1-9]"
     r"|^[ \t]*\u00d7|[\u2715-\u2718\u274c]")
 # Terminal codes: "\x1b[31mkilled" has a letter right before killed. Searched as it is, with them
 # removed (a word they split) and with a space in their place (two words they separate).
-CODES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\([A-Za-z0-9]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+# In order: colours and cursor moves, strings such as a title (OSC, DCS), character sets, single letters.
+CODES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]+[0-~]|[0-OQ-WYZ\\`-~])")
 MARGIN = 30  # search this far into the kept parts, so a word the cut splits is still seen
 KEEP_DAYS = 7  # an older copy goes at the next trim
 

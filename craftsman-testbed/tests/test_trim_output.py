@@ -149,7 +149,11 @@ class Trim(unittest.TestCase):
                      "Illegal instruction (core dumped)", "Out of memory", "OOMKilled", "Terminated: 15",
                      "app crashed", "signal: SIGSEGV", "leaks found: 3", "CVE-2026-0001 HIGH xz",
                      "3 high severity issues", "Secret detected in a.txt", "returned non-zero", "rc=2",
-                     "fai\x1b]8;;http://x\x07led", "fai\x1b]0;x\x1b\\led"):
+                     "fai\x1b]8;;http://x\x07led", "fai\x1b]0;x\x1b\\led",
+                     "fai\x1bP1$r0m\x1b\\led", "fai\x1b_x\x1b\\led", "fai\x1b7led", "fai\x1b#8led",
+                     "rc: 2", "rc 1", "code=1", "code: 137", "returncode=-9", "return code 1", "returned 1",
+                     "f returned 1, expected 0", "returns -1", "| HIGH | xz |", "HIGH: 2", "SEVERITY_HIGH",
+                     "hashed_secret", "Found 2 secret(s)", "Secret: x", "secrets.py: 1 secret", "memory leak"):
             with self.subTest(line=line):
                 text = f"{half}{line}\n{half}"
                 self.assertIsNone(self.hook(stdout=text))
@@ -160,7 +164,10 @@ class Trim(unittest.TestCase):
     def test_harmless_lines_do_not_stop_the_trim(self):
         harmless = ("exit code 0", "exited with code 0", "a skilled team", "a tunable limit", "unblocked 3 tasks",
                     "runtime output", "stderr_path=x", "the exits are here", "severity: low", "v1.0.0-rc.1",
-                    "rc=0", ":app:uploadCrashlyticsMappingFile", "leakcanary-android", "\x1b]0;a title\x07")
+                    "rc=0", ":app:uploadCrashlyticsMappingFile", "leakcanary-android", "\x1b]0;a title\x07",
+                    "rc: 0", "code=0", "status code: 200", "returned 0", "returned 15 rows", "returned 1,200 rows",
+                    "returned 1.5 MB", "return 1", "HIGH: 0", "a high number", "\x1bP1$r0m\x1b\\", "src/secrets.py",
+                    "secret_store.ts", "tests/leak_test.go", "secrets/app.yaml", "a secretary")
         text = LONG + "\n".join(harmless) + "\n" + numbered(700)
         self.assertIn("characters left out", self.hook(stdout=text)["stdout"])
 
