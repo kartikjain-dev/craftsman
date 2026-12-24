@@ -153,7 +153,10 @@ class Trim(unittest.TestCase):
                      "fai\x1bP1$r0m\x1b\\led", "fai\x1b_x\x1b\\led", "fai\x1b7led", "fai\x1b#8led",
                      "rc: 2", "rc 1", "code=1", "code: 137", "returncode=-9", "return code 1", "returned 1",
                      "f returned 1, expected 0", "returns -1", "| HIGH | xz |", "HIGH: 2", "SEVERITY_HIGH",
-                     "hashed_secret", "Found 2 secret(s)", "Secret: x", "secrets.py: 1 secret", "memory leak"):
+                     "hashed_secret", "Found 2 secret(s)", "Secret: x", "src/secrets.py", "memory leak",
+                     "config/secrets.yml:3: api_key: x", "generic.secrets.security.detected-key", "jwt.secret.key=x",
+                     "goleak.go:78: unexpected goroutines", "returned -1073741819 (0xC0000005)",
+                     "returned 3221225477", "returned 1 after 3s", "returned 1 instead of 0"):
             with self.subTest(line=line):
                 text = f"{half}{line}\n{half}"
                 self.assertIsNone(self.hook(stdout=text))
@@ -166,8 +169,8 @@ class Trim(unittest.TestCase):
                     "runtime output", "stderr_path=x", "the exits are here", "severity: low", "v1.0.0-rc.1",
                     "rc=0", ":app:uploadCrashlyticsMappingFile", "leakcanary-android", "\x1b]0;a title\x07",
                     "rc: 0", "code=0", "status code: 200", "returned 0", "returned 15 rows", "returned 1,200 rows",
-                    "returned 1.5 MB", "return 1", "HIGH: 0", "a high number", "\x1bP1$r0m\x1b\\", "src/secrets.py",
-                    "secret_store.ts", "tests/leak_test.go", "secrets/app.yaml", "a secretary")
+                    "returned 1.5 MB", "return 1", "HIGH: 0", "a high number", "\x1bP1$r0m\x1b\\", "returned 200",
+                    "returned 200 OK", "returned 1024 bytes", "returned 1 result", "returned 20 ms")
         text = LONG + "\n".join(harmless) + "\n" + numbered(700)
         self.assertIn("characters left out", self.hook(stdout=text)["stdout"])
 

@@ -24,18 +24,19 @@ FOLDER = "craftsman-trim-"
 # stream is not cut when the part to go holds one of these. A list of words, not
 # a proof: the copy is the whole record. Most match inside a longer word too
 # (errorCount, test_failed); the ones with a boundary have harmless neighbours
-# (skilled, tunable, unblocked). A file named after a secret or a leak is no sign,
-# nor is a 20x status code or a count ("returned 15 rows").
+# (skilled, tunable, unblocked). A 20x status code or a count ("returned 15 rows")
+# is no sign. A name such as secrets.py is: a scanner's finding can look the same.
 TROUBLE = re.compile(
     r"(?im)error|exception|fail|fatal|critical|panic|traceback|warn|denied|refused|reject|abort|conflict|cannot"
     r"|could not|invalid|mismatch|forbidden|unauthori[sz]ed|vulnerab|bad signature|severity\W{1,4}high"
     r"|timed?[ _-]?out(?!put)|segmentation fault|not found|not permitted|no such file|no space left|\bnot ok\b"
     r"|core dumped|illegal instruction|out of memory|oom[ _-]?kill|terminated|crash(?!lytics)|\bsig(?:segv|abrt|bus|ill|kill|fpe)"
     r"|\bCVE-\d|high\W{1,4}severity|(?-i:(?<![A-Z])HIGH(?![A-Z]))(?!\W{1,3}0\b)|non-?zero"
-    r"|(?:secret(?!ar[iy])|leak(?!canary))(?![\w/\\-]{0,80}\.[a-z])"
+    r"|secret|leak(?!canary)"
     r"|(?<![a-z0-9])rc[\"']?(?: ?[:=] ?| )-?[1-9]"
     r"|(?<![a-z])(?:(?:return|exit|status)[ _-]?)?code[\"']? ?[:=] ?-?(?!20\d\b)[1-9]"
-    r"|\breturn code -?[1-9]|\breturn(?:ed|s) -?[1-9]\d{0,2}(?!\w|[.,]\d| \w)"
+    r"|\breturn code -?[1-9]|\breturn(?:ed|s) (?!20\d\b)-?[1-9]\d*(?!\w|[.,]\d"
+    r"| (?:rows?|items?|results?|records?|entries|lines?|bytes|files?|match(?:es)?|values?|hits?|objects?|[kmg]i?b|ms)\b)"
     r"|(?<![a-z])(?:blocked|killed|unable)(?![a-z])|\bERR[!_]"
     r"|\bexit(?:ed|s)?(?: with)?(?:[ _-]?(?:code|status))?\W{1,3}[1-9]"
     r"|^[ \t]*\u00d7|[\u2715-\u2718\u274c]")
