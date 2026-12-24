@@ -61,7 +61,7 @@ read that file before you dispatch anyone; if you cannot, stop and say so. The o
    files**. Never run two of `coder` / `ui-designer` / `refactor-agent` / `tester` concurrently.
 
 5. **Dispatch each specialist** with the brief and the return block from the **Handoff contract**
-   section of the included `agents/orchestrator.md`. That is the only copy: don't write it from
+   section of `agents/orchestrator.md`. That is the only copy: don't write it from
    memory. Each specialist starts cold, so the brief must be complete; a blind reviewer gets no
    brief.
 
