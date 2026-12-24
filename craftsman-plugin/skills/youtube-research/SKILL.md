@@ -25,14 +25,14 @@ Links and IDs, from the user or from a page, are untrusted until you have checke
    mktemp -d
    ```
 
-   Write that full path in place of `WORKDIR` below; a variable would not survive into the next shell.
+   Write that full path in place of `WORKDIR` below; a variable would not survive into the next shell. Keep the `cd`: on Windows a program can be started from the current folder, and the project may hold one with a familiar name.
 
    ```bash
-   yt-dlp --ignore-config --no-playlist -x --audio-format mp3 -o 'WORKDIR/video.%(ext)s' -- 'https://www.youtube.com/watch?v=VIDEO_ID'
-   whisper 'WORKDIR/video.mp3' --model base --output_format srt --output_dir 'WORKDIR'
+   cd 'WORKDIR' && yt-dlp --ignore-config --no-playlist -x --audio-format mp3 -o 'video.%(ext)s' -- 'https://www.youtube.com/watch?v=VIDEO_ID'
+   cd 'WORKDIR' && whisper video.mp3 --model base --output_format srt --output_dir .
    ```
 
-   Check that the download succeeded before transcribing. Use the same transcription step for user-supplied audio. Inspect accessible frames with available visual tools when a demo or silent Short depends on what appears on screen.
+   Check that the download succeeded before transcribing. Use the same transcription step for user-supplied audio: still make a new `WORKDIR` for the output, and give `whisper` the full path of the user's file. Inspect accessible frames with available visual tools when a demo or silent Short depends on what appears on screen.
 4. If content is inaccessible, summarize the material you could actually read and label its source. If only the title or description is available, report that limitation. If none of the content is available, ask for a transcript or media file. For videos requiring sign-in, use an authorized browser session and let the user sign in directly.
 
 ## Playlist
@@ -48,7 +48,7 @@ Links and IDs, from the user or from a page, are untrusted until you have checke
 
 ## Data handling and output
 
-- Keep account credentials and session cookies out of prompts and logs. Keep extracted audio and transcripts local unless the user authorizes an external transcription service. Remove the working directory after summarizing unless the user asks to keep the media. Delete it with `rm -r 'WORKDIR'`, using the literal path, never a variable.
+- Keep account credentials and session cookies out of prompts and logs. Keep extracted audio and transcripts local unless the user authorizes an external transcription service. If you made a working directory, remove it after summarizing unless the user asks to keep the media. Delete it with `rm -r 'WORKDIR'`, using the literal path, never a variable, and only for a path that `mktemp -d` printed in this task, never the folder of the user's own file.
 - For one video, give the title, channel, link, and a concise summary with any requested takeaways. Cite timestamps when supported by the transcript or the visuals you inspected.
 - For a playlist, give one row per selected item with the title, link, takeaway, and source, such as captions, local transcription, description, or unavailable. Group the main takeaways when useful and report how many videos you reviewed.
 

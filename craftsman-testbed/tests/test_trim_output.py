@@ -260,7 +260,9 @@ class Trim(unittest.TestCase):
         nested = self.project / "vendor" / "sub"  # a submodule or a worktree in the project
         nested.mkdir(parents=True)
         (nested / ".git").write_text("gitdir: elsewhere\n")
-        for cwd in (nested, self.tmp):  # in another repository, and in none
+        apart = self.tmp / "apart"  # beside the project, in no repository
+        apart.mkdir()
+        for cwd in (nested, apart):
             self.assertEqual(self.run_hook(event, cwd=cwd), "")
         self.assertEqual(list(inside.iterdir()), [])
         beside = self.tmp / "project-tmp"  # a name that starts the same
