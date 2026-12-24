@@ -8,6 +8,7 @@ Run by hooks/posttooluse-trim-output, only with CRAFTSMAN_TRIM_OUTPUT=on.
 """
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -19,6 +20,12 @@ TRIM_OVER = 10_000    # a shorter stream is left alone
 SAVED_OVER = 29_000
 HEAD = TAIL = 4_000
 FOLDER = "craftsman-trim-"
+# A pipeline or "|| true" can report success for a command that failed, so a
+# stream is not cut when the part to go holds one of these. A list of words, not
+# a proof: the copy is the whole record.
+TROUBLE = re.compile(
+    r"(?i)(?:error|exception)s?\b|\b(?:fail|fails|failed|failing|failure|failures|fatal|panic|traceback|warn|warning|warnings"
+    r"|denied|refused|rejected|blocked|cannot|unable|killed|timed out|not found|no such file|not ok)\b|[\u2716-\u2718\u274c]")
 
 
 def private_folder():
@@ -49,8 +56,9 @@ def save(folder, stdout, stderr):
     return path
 
 
-def shorten(text, path):
-    """The start and the end of text, cut at line breaks where there are any."""
+def shorten(text):
+    """The start and the end of text, cut at line breaks where there are any, and
+    how much lies between. None when that part shows a sign of trouble."""
     head, tail = text[:HEAD], text[-TAIL:]
     cut = head.rfind("\n")
     if cut > HEAD // 2:
@@ -58,9 +66,8 @@ def shorten(text, path):
     cut = tail.find("\n")
     if 0 <= cut < TAIL // 2:
         tail = tail[cut + 1:]
-    removed = len(text) - len(head) - len(tail)
-    note = f"[craftsman: {removed} characters left out here. Copy of this output: {path} (read it with the Read tool)]"
-    return f"{head}\n{note}\n{tail}", removed
+    middle = text[len(head):len(text) - len(tail)]
+    return None if TROUBLE.search(middle) else (head, tail, len(middle))
 
 
 def count(folder, removed):
@@ -85,13 +92,16 @@ def replacement(event):
         return None
     if len(stdout) + len(stderr) >= SAVED_OVER or max(len(stdout), len(stderr)) <= TRIM_OVER:
         return None
+    cuts = {key: shorten(text) for key, text in (("stdout", stdout), ("stderr", stderr)) if len(text) > TRIM_OVER}
+    if None in cuts.values():
+        return None
     folder = private_folder()
     path = save(folder, stdout, stderr)
     new, removed = dict(result), 0  # every other field stays: a changed shape is refused
-    for key, text in (("stdout", stdout), ("stderr", stderr)):
-        if len(text) > TRIM_OVER:
-            new[key], cut = shorten(text, path)
-            removed += cut
+    for key, (head, tail, left_out) in cuts.items():
+        note = f"[craftsman: {left_out} characters left out here. Copy of this output: {path} (read it with the Read tool)]"
+        new[key] = f"{head}\n{note}\n{tail}"
+        removed += left_out
     try:
         count(folder, removed)
     except OSError:

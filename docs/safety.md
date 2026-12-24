@@ -39,6 +39,8 @@ Known limits (matching is pattern-based, so expect both kinds of miss):
 
 The `posttooluse-trim-output` hook does nothing unless `CRAFTSMAN_TRIM_OUTPUT=on` is set in the environment Claude Code starts with. When it is on, and a successful Bash command wrote more than 10,000 characters to stdout or to stderr and less than 29,000 in all, Claude sees up to 4,000 characters from each end of that stream and the path of a copy. Output Claude Code has saved to a file itself is left alone, as is anything of 29,000 characters or more, and failed commands.
 
+A pipeline or `|| true` can report success for a command that failed. So a result is also left as it is when the part to be cut holds a word such as error, failed, warning, denied or not found. That is a list of words, not a proof: other signs of failure, and ids, can still be in the part that was cut, and the copy has all of it.
+
 - Copies go to a `craftsman-trim-<user id>` folder in the temporary directory, which only your user can open (on Windows the folder is `craftsman-trim-0` in your temporary folder, and relies on that folder being yours). They can hold anything a command printed, secrets included, and nothing here removes them: delete the folder when you want them gone.
 - `trimmed.log` in the same folder records when each trim happened and how many characters it left out, with no output and no command.
 - Claude may miss something in the middle of a long diff or log until it reads the copy, and reading a file outside the project can ask for your permission. Leave the setting off for review work and for runs nobody watches.

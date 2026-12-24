@@ -96,6 +96,35 @@ class Trim(unittest.TestCase):
             self.assertIsNone(self.hook(stdout=stdout))
         self.assertEqual(self.copies(), [])
 
+    def test_trouble_in_the_part_to_be_cut_leaves_the_output_alone(self):
+        half = numbered(700)
+        for line in ("FAILED tests/test_x.py::test_y", "TypeError: boom", "error: no", "NullPointerException at A",
+                     "3 warnings", "rm: x: Permission denied", "bash: foo: command not found", "not ok 4",
+                     "\u2717 renders", "request timed out", "BLOCKED by a guard"):
+            with self.subTest(line=line):
+                text = f"{half}{line}\n{half}"
+                self.assertIsNone(self.hook(stdout=text))
+                self.assertIsNone(self.hook(stdout="ok\n", stderr=text))
+        self.assertIsNone(self.hook(stdout=LONG, stderr=f"{half}error\n{half}"))  # one stream is enough
+        self.assertEqual(self.copies(), [])
+
+    def test_trouble_in_a_kept_part_does_not_stop_the_trim(self):
+        new = self.hook(stdout="error: at the start\n" + LONG + "1 failed\n")
+        self.assertTrue(new["stdout"].startswith("error: at the start\n"))
+        self.assertTrue(new["stdout"].endswith("1 failed\n"))
+        self.assertIn("characters left out", new["stdout"])
+
+    def test_the_size_limits(self):
+        for size, trimmed in ((10_000, False), (10_001, True), (28_999, True), (29_000, False)):
+            with self.subTest(size=size):
+                self.assertEqual(self.hook(stdout="a" * size) is not None, trimmed)
+
+    def test_a_log_that_cannot_be_written_keeps_the_trim(self):
+        folder = self.tmp / f"craftsman-trim-{os.getuid() if hasattr(os, 'getuid') else 0}"
+        folder.mkdir(mode=0o700)
+        (folder / "trimmed.log").mkdir()
+        self.assertIsNotNone(self.hook())
+
     def test_nothing_to_trim_in_a_long_event(self):
         self.assertIsNone(self.hook(stdout="ok\n", command="echo " + "a" * 20_000))
         self.assertIsNone(self.hook(stdout=numbered(900), stderr=numbered(900)))  # 8,000 or so each
