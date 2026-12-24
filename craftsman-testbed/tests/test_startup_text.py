@@ -242,10 +242,16 @@ class SharedHandoff(unittest.TestCase):
     def test_the_command_uses_the_shared_copy(self):
         step = flat("commands/orchestrate.md").split("5. **Dispatch each specialist**", 1)[1].split("6. **Gate", 1)[0]
         for rule in ("with the brief and the return block from the **Handoff contract** section",
-                     "${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md",
-                     "read it before the first dispatch and don't write it from memory",
+                     "That is the only copy: don't write it from memory.",
                      "a blind reviewer gets no brief."):
             self.assertIn(rule, step)
+
+    def test_the_command_brings_the_shared_copy_with_it(self):
+        # A tool read of the plugin folder is refused in a headless run, so the file is included.
+        # The quotes matter: without them a plugin path with a space includes nothing.
+        lines = (PLUGIN / "commands/orchestrate.md").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines.count('@"${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md"'), 1)
+        self.assertIn("if you cannot, stop and say so.", flat("commands/orchestrate.md"))
 
     def test_what_must_not_be_weakened(self):
         text = " ".join(self.contract().split())
