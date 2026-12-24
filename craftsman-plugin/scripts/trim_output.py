@@ -14,7 +14,9 @@ import tempfile
 import time
 
 TRIM_OVER = 10_000    # a shorter stream is left alone
-SAVED_OVER = 30_000   # Claude Code saves longer output to a file itself
+# Claude Code saves output past 30,000 characters to a file itself and hands the
+# hook only about the first 29,700, with persistedOutputPath; stay clear of that.
+SAVED_OVER = 29_000
 HEAD = TAIL = 4_000
 FOLDER = "craftsman-trim-"
 
@@ -22,7 +24,10 @@ FOLDER = "craftsman-trim-"
 def private_folder():
     """The folder for full copies: this user's own, closed to others."""
     uid = os.getuid() if hasattr(os, "getuid") else 0
-    path = os.path.join(tempfile.gettempdir(), f"{FOLDER}{uid}")
+    base = tempfile.gettempdir()
+    if os.path.realpath(base) == os.path.realpath(os.getcwd()):  # its last resort: not the project
+        raise OSError("no temporary directory")
+    path = os.path.join(base, f"{FOLDER}{uid}")
     try:
         os.mkdir(path, 0o700)
     except FileExistsError:
@@ -54,7 +59,7 @@ def shorten(text, path):
     if 0 <= cut < TAIL // 2:
         tail = tail[cut + 1:]
     removed = len(text) - len(head) - len(tail)
-    note = f"[craftsman: {removed} characters left out here. Full output: {path} (read it with the Read tool)]"
+    note = f"[craftsman: {removed} characters left out here. Copy of this output: {path} (read it with the Read tool)]"
     return f"{head}\n{note}\n{tail}", removed
 
 
@@ -71,14 +76,14 @@ def replacement(event):
     result = event.get("tool_response")
     if event.get("tool_name") != "Bash" or not isinstance(result, dict):
         return None
-    if result.get("isImage") or result.get("interrupted"):
-        return None
+    if result.get("isImage") or result.get("interrupted") or result.get("persistedOutputPath"):
+        return None  # a saved output arrives cut short, and Claude Code already names its file
     stdout, stderr = result.get("stdout"), result.get("stderr")
     if not isinstance(stdout, str) or not isinstance(stderr, str):
         return None
     if FOLDER in event.get("tool_input", {}).get("command", ""):  # reading a saved copy gives it whole
         return None
-    if len(stdout) + len(stderr) > SAVED_OVER or max(len(stdout), len(stderr)) <= TRIM_OVER:
+    if len(stdout) + len(stderr) >= SAVED_OVER or max(len(stdout), len(stderr)) <= TRIM_OVER:
         return None
     folder = private_folder()
     path = save(folder, stdout, stderr)
@@ -87,7 +92,10 @@ def replacement(event):
         if len(text) > TRIM_OVER:
             new[key], cut = shorten(text, path)
             removed += cut
-    count(folder, removed)
+    try:
+        count(folder, removed)
+    except OSError:
+        pass  # the log is not worth losing the trim
     return new
 
 

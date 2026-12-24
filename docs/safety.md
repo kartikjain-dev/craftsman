@@ -37,11 +37,11 @@ Known limits (matching is pattern-based, so expect both kinds of miss):
 
 ## Output trimming (off by default)
 
-The `posttooluse-trim-output` hook does nothing unless `CRAFTSMAN_TRIM_OUTPUT=on` is set in the environment Claude Code starts with. When it is on and a successful Bash command wrote between 10,000 and 30,000 characters, Claude sees the first and last 4,000 characters of it and the path of a full copy. Longer output is left to Claude Code, which saves it to a file itself. Failed commands are not touched.
+The `posttooluse-trim-output` hook does nothing unless `CRAFTSMAN_TRIM_OUTPUT=on` is set in the environment Claude Code starts with. When it is on, and a successful Bash command wrote more than 10,000 characters to stdout or to stderr and less than 29,000 in all, Claude sees up to 4,000 characters from each end of that stream and the path of a copy. Output Claude Code has saved to a file itself is left alone, as is anything of 29,000 characters or more, and failed commands.
 
-- Full copies go to a `craftsman-trim-<user id>` folder in the temporary directory, which only your user can open (on Windows, your own temporary folder). They stay until the system clears that directory, and can hold anything a command printed, secrets included.
+- Copies go to a `craftsman-trim-<user id>` folder in the temporary directory, which only your user can open (on Windows the folder is `craftsman-trim-0` in your temporary folder, and relies on that folder being yours). They can hold anything a command printed, secrets included, and nothing here removes them: delete the folder when you want them gone.
 - `trimmed.log` in the same folder records when each trim happened and how many characters it left out, with no output and no command.
-- Claude may miss something in the middle of a long diff or log until it reads the copy. Leave the setting off for review work.
+- Claude may miss something in the middle of a long diff or log until it reads the copy, and reading a file outside the project can ask for your permission. Leave the setting off for review work and for runs nobody watches.
 - If anything goes wrong, the result is left as it was.
 
 ## Remove

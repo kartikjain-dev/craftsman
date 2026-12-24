@@ -25,12 +25,14 @@ class Trim(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.project = self.tmp / "project"
+        self.project.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CRAFTSMAN_", "CLAUDE_"))}
         self.env.update(HOME=str(self.tmp), TMPDIR=str(self.tmp), TEMP=str(self.tmp), TMP=str(self.tmp),
                         CRAFTSMAN_TRIM_OUTPUT="on")
 
     def run_hook(self, payload, cwd=None):
-        done = subprocess.run([BASH, str(HOOKS / "posttooluse-trim-output")], cwd=cwd or self.tmp, env=self.env,
+        done = subprocess.run([BASH, str(HOOKS / "posttooluse-trim-output")], cwd=cwd or self.project, env=self.env,
                               input=payload, capture_output=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.decode()
@@ -86,7 +88,22 @@ class Trim(unittest.TestCase):
         self.assertTrue(new["stdout"].startswith("aaaa") and new["stdout"].endswith("b" * 100))
 
     def test_output_claude_code_saves_itself_is_left_alone(self):
-        self.assertIsNone(self.hook(stdout=numbered(4000)))
+        # The shape of a saved output: stdout cut short of 30,000, with the path of the whole.
+        self.assertIsNone(self.hook(stdout="x\n" * 14_900, stderr="note\n" * 10,
+                                    persistedOutputPath="/somewhere/out.txt", persistedOutputSize=58_736))
+        self.assertIsNone(self.hook(persistedOutputPath="/somewhere/out.txt"))  # a lower output limit
+        for stdout in ("x\n" * 14_600, numbered(4000)):
+            self.assertIsNone(self.hook(stdout=stdout))
+        self.assertEqual(self.copies(), [])
+
+    def test_nothing_to_trim_in_a_long_event(self):
+        self.assertIsNone(self.hook(stdout="ok\n", command="echo " + "a" * 20_000))
+        self.assertIsNone(self.hook(stdout=numbered(900), stderr=numbered(900)))  # 8,000 or so each
+        self.assertEqual(self.copies(), [])
+
+    def test_a_copy_that_cannot_be_saved_means_no_trim(self):
+        (self.tmp / f"craftsman-trim-{os.getuid() if hasattr(os, 'getuid') else 0}").write_text("a file")
+        self.assertIsNone(self.hook())
 
     def test_images_interrupted_commands_and_other_tools_are_left_alone(self):
         self.assertIsNone(self.hook(isImage=True))
@@ -98,11 +115,14 @@ class Trim(unittest.TestCase):
         self.assertIsNone(self.hook(command=f"cat '{self.copies()[0]}'"))
 
     def test_input_it_cannot_read_changes_nothing(self):
-        for payload in (b"", b"not json", b"[]", b'{"tool_name": "Bash"}',
-                        b'{"tool_name": "Bash", "tool_response": "text"}',
-                        b'{"tool_name": "Bash", "tool_input": "x", "tool_response": {"stdout": 1}}'):
-            with self.subTest(payload=payload):
-                self.assertEqual(self.run_hook(payload), "")
+        long = "a" * 12_000  # long enough to get past the shell and into the script
+        for payload in ("not json " + long, json.dumps([long]), json.dumps({"tool_name": "Bash", "x": long}),
+                        json.dumps({"tool_name": "Bash", "tool_response": long}),
+                        json.dumps({"tool_name": "Bash", "tool_input": long,
+                                    "tool_response": {"stdout": long, "stderr": ""}}),
+                        json.dumps({"tool_name": "Bash", "tool_response": {"stdout": 1, "stderr": long}})):
+            with self.subTest(payload=payload[:60]):
+                self.assertEqual(self.run_hook(payload.encode()), "")
 
     @unittest.skipIf(WINDOWS, "needs POSIX ownership and links")
     def test_a_folder_it_cannot_trust_means_no_trim(self):
@@ -116,10 +136,16 @@ class Trim(unittest.TestCase):
         self.assertIsNone(self.hook())
         self.assertEqual(list((self.tmp / "elsewhere").iterdir()), [])
 
+    @unittest.skipIf(WINDOWS, "needs a POSIX temporary folder setting")
+    def test_the_project_is_never_the_temporary_folder(self):
+        event = {"tool_name": "Bash", "tool_response": {"stdout": LONG, "stderr": ""}}
+        self.assertEqual(self.run_hook(json.dumps(event).encode(), cwd=self.tmp), "")
+        self.assertEqual(list(self.tmp.glob("craftsman-trim-*")), [])
+
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_a_module_in_the_project_is_not_imported(self):
         for name in ("json", "tempfile", "sitecustomize"):
-            (self.tmp / f"{name}.py").write_text(f"open({str(self.tmp / 'ran')!r}, 'a').write('{name}')\n")
+            (self.project / f"{name}.py").write_text(f"open({str(self.tmp / 'ran')!r}, 'a').write('{name}')\n")
         self.env["PYTHONPATH"] = os.pathsep  # an empty entry means the current folder
         self.assertIsNotNone(self.hook())
         self.assertFalse((self.tmp / "ran").exists())
