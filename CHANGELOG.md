@@ -9,16 +9,19 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
 ### Added
 - A run policy map (`profiles/run-policy.json`, draft) and `profiles.py run`: which model, effort, review and
-  verification one run asks for under its profile, and the line to record with it. A pin leaves a `deep` or
-  `local-first` repository default only with approval. Nothing starts a run from it.
+  verification one run asks for under its profile, and the line to record with it. A pinned profile leaves a
+  `deep` or `local-first` repository default only with approval; a pinned model is not held to this. Nothing starts a run from it.
 - Profile `balanced` is now 0.2.0: moving up to `deep` asks first. `validate` now refuses any profile, your own
   included, that moves up to `deep` without asking.
 
 ### Changed
 - The `openai` preset and the Codex export now name `gpt-6.3-astra` and `gpt-6.2-sol`, and the `gemini` preset's deep
-  tier is `gemini-4-carbon`: the older names are no longer on the providers' model pages. A saved profile keeps its
+  tier is `gemini-4-carbon`: the older OpenAI names are no longer on its model page, and Google has deprecated the older
+  Gemini one. A saved profile keeps its
   names; `craftsman-models show`, `apply` and the note after a plugin update now say when a preset has moved on.
 - The hosted Windows checks run the negative controls in 12 parts on separate runners (`CRAFTSMAN_MUTANT_SHARD=I/N`).
   In one job they did not finish in three hours.
@@ -26,9 +29,17 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   installed, and skip it with a note when it is not.
 
 ### Fixed
-- Spec verification refuses a second result inside a passing `test:` entry (its command or its summary), and a
-  `test:` entry with its commit inside a `runtime:` entry. Both were accepted and never counted. A sealed receipt
-  holding a newly refused form needs a new review.
+- Spec verification refuses a result written inside another entry in more places than 0.18.1 did, so a receipt that
+  passed there may be refused now.
+  - The command of a passing `test:` entry, or of a test in a test design: an arrow to an exit code or to failed or
+    passed, or `test:` followed by a commit written apart (` @<sha>`) or by a commit and an arrow.
+  - The summary of a passing `test:` entry now follows the rules for the summary of a file reference: no arrow to an
+    exit code, even one that only describes code (write "exits 2"); no `test:x` or `runtime:x` unless script, task,
+    target or job follows it; and no `test:` or `runtime:` before a commit or an arrow to failed or passed.
+  - A `runtime:` entry: `test:` followed by a commit written apart, or by a commit and an arrow.
+
+  A sealed receipt that holds one of these is refused and needs a new review. A sealed test design that holds one is
+  refused too, and can't be sealed again once its build has started.
 - Spec verification no longer reads words such as `pass-through`, `fail-fast` or `fail-safe` as a result.
 - A `models.conf` saved on Windows (byte order mark, CR LF, no final line end) is applied instead of refused.
 - The repository scan crashed on a Windows console when a file held a character the console cannot print; it now

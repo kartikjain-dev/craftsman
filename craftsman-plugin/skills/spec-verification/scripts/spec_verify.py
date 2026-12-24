@@ -59,16 +59,17 @@ _EXIT_IN_SUMMARY = _ARROW + r"\s*(?i:exit)(?:\s+(?i:code|status))?\s*[=:]?\s*[0-
 _REF_IN_SUMMARY = r"\b(?:runtime|test):(?!:)(?![\w.:-]*\w[`'\"]? (?:script|task|target|job)s?\b)\S"
 # "test:" or "runtime:", however spaced or capitalised.
 _REF_WORD = r"(?i:\b(?:runtime|test)\s*:)(?!:)"
-# That before a commit or an arrow to failed or passed. "pass-through" and "fail-fast" are other words.
-_RESULT_IN_SUMMARY = (_REF_WORD + r".*(?:@[0-9a-f]{40}|" + _ARROW
-                      + r"\s*(?i:failure|fail(?:s|ed|ing)?|pass(?:es|ed|ing)?)(?!\w|-(?i:through|fast|safe|over)(?!\w)))")
+# An arrow to failed or passed. "pass-through" and "fail-fast" are other words.
+_VERDICT = _ARROW + r"\s*(?i:failure|fail(?:s|ed|ing)?|pass(?:es|ed|ing)?)(?!\w|-(?i:through|fast|safe|over)(?!\w))"
+# "test:" or "runtime:" before a commit or such an arrow.
+_RESULT_IN_SUMMARY = _REF_WORD + r".*(?:@[0-9a-f]{40}|" + _VERDICT + ")"
 _NO_RESULT = r"(?!.*" + _EXIT_IN_SUMMARY + r")(?!.*" + _REF_IN_SUMMARY + r")(?!.*" + _RESULT_IN_SUMMARY + r")"
 _ANY_RESULT = re.compile("|".join((_EXIT_IN_SUMMARY, _REF_IN_SUMMARY, _RESULT_IN_SUMMARY)))
-# A command may name a script such as "test:unit", so only results are refused in it.
-_RESULT_IN_COMMAND = re.compile("|".join((_EXIT_IN_SUMMARY, _RESULT_IN_SUMMARY)))
 # A test result with its commit, which a runtime: entry may not carry. A result writes its commit apart, after a space,
 # so whatever follows that counts. A pinned "name@commit" is accepted unless an arrow follows it.
 _TEST_AT_COMMIT = re.compile(r"(?i:\btest\s*:)(?!:).*(?:\s@[0-9a-f]{40}|@[0-9a-f]{40}[0-9a-f]{0,24}\s*" + _ARROW + r")")
+# A command may name a script such as "test:unit" or pin "name@commit", so only results are refused in it.
+_RESULT_IN_COMMAND = re.compile("|".join((_EXIT_IN_SUMMARY, _VERDICT, _TEST_AT_COMMIT.pattern)))
 # A repository-relative path: no leading /, drive letter, backslash, "." or ".." segment, and not
 # a runtime:/test: reference read as a path.
 FILE_REF_RE = re.compile(r"^(?!/)(?![A-Za-z]:)(?!(?:runtime|test):)(?!(?:[^:]*/)?\.\.?(?:/|:))"

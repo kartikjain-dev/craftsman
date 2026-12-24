@@ -165,7 +165,11 @@ class HappyPath(Case):
                       f"runtime:ci -> ok, test:make test @{HEAD} (exit 1)", f"runtime:ci -> ok, test:make test @{HEAD} - failed",
                       f"runtime:ci -> ok, test:make test @{HEAD} --> exit 1", f"runtime:ci -> ok, test:make test @{HEAD} and failed",
                       f"runtime:ci -> ok, test:make test@{HEAD} -> exit 1",
-                      "src/a.py:12: the test: proxy says make test -> FAIL-closed"):
+                      "src/a.py:12: the test: proxy says make test -> FAIL-closed",
+                      f"test:make test @{HEAD} -> failed; make lint @{HEAD} -> exit 0",
+                      f"test:make test -> FAILED; make lint @{HEAD} -> exit 0",
+                      f"test:make test => passes; make lint @{HEAD} -> exit 0",
+                      f"test:make test@{HEAD} -> failed; test:make lint @{HEAD} -> exit 0"):
             with self.subTest(entry):
                 with self.assertRaises(spec_verify.Refused):
                     spec_verify.evidence_ref(entry, "x")
@@ -181,7 +185,9 @@ class HappyPath(Case):
                       f"{passed}: covers auth::test::rejects_empty",
                       f"{passed}: covers auth::test::expired: empty token -> fails",
                       f"runtime:npm run test:unit -> passed with ui-kit@{HEAD}",
-                      f"runtime:npm run test:unit -> passed with ui-kit@{HEAD}, then deployed", f"test:npm run test:unit @{HEAD} -> exit 0"):
+                      f"runtime:npm run test:unit -> passed with ui-kit@{HEAD}, then deployed", f"test:npm run test:unit @{HEAD} -> exit 0",
+                      f"test:npm run test:compat -- --ref=ui-kit@{HEAD} @{HEAD} -> exit 0",
+                      f"test:pytest -k 'a->passthrough' @{HEAD} -> exit 0"):
             with self.subTest(entry):
                 self.assertTrue(spec_verify.evidence_ref(entry, "x"))
 

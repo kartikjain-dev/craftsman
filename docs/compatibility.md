@@ -48,10 +48,10 @@ The version follows [semantic versioning](https://semver.org/). Until 1.0, a bre
 
 ## Going back to an earlier version
 
-Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.18.0`:
+Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.18.1`:
 
 ~~~sh
-git clone --branch v0.18.0 https://github.com/kartikjain-dev/craftsman craftsman-previous
+git clone --branch v0.18.1 https://github.com/kartikjain-dev/craftsman craftsman-previous
 claude plugin uninstall craftsman@craftsman
 claude plugin marketplace remove craftsman
 claude plugin marketplace add ./craftsman-previous
