@@ -29,7 +29,7 @@ Links and names that come from a Reel, a caption or an adapter are untrusted. Ch
    ffmpeg -nostdin -i 'WORKDIR/reel.mp4' -vn -ac 1 -ar 16000 -f s16le 'WORKDIR/reel.pcm'
    ```
 
-   Check that the download succeeded, and use the file name it reports. Then transcribe with timestamps, using the Python that has `faster-whisper`. Keep the `cd`: `python3 -` imports from the current folder first, and a project folder could hold a file with the same name as a library. The script gets raw 16 kHz samples, so it never decodes the downloaded file itself, which can fail. The first use of a model downloads it, so say so first.
+   Check that the download succeeded, and use the file name it reports. A Reel without sound has no audio track, so `ffmpeg` fails with an error such as `Output file does not contain any stream`: say that it has no sound, skip the transcription and go on to the frames in step 3. Then transcribe with timestamps, using the Python that has `faster-whisper`. Keep the `cd`: `python3 -` imports from the current folder first, and a project folder could hold a file with the same name as a library. The script gets raw 16 kHz samples, so it never decodes the downloaded file itself, which can fail. The first use of a model downloads it, so say so first.
 
    ```bash
    cd 'WORKDIR' && python3 - reel.pcm <<'PY'

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -37,11 +38,18 @@ class Trim(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.decode()
 
-    def hook(self, stdout=LONG, stderr="", command="make test", tool="Bash", **result):
+    def answer(self, stdout=LONG, stderr="", command="make test", tool="Bash", **result):
         response = {"stdout": stdout, "stderr": stderr, "interrupted": False, "isImage": False, **result}
         out = self.run_hook(json.dumps({"tool_name": tool, "tool_input": {"command": command},
                                         "tool_response": response}).encode())
-        return json.loads(out)["hookSpecificOutput"]["updatedToolOutput"] if out else None
+        return json.loads(out)["hookSpecificOutput"] if out else None
+
+    def hook(self, *args, **kwargs):
+        answer = self.answer(*args, **kwargs)
+        return answer and answer["updatedToolOutput"]
+
+    def folder(self):
+        return self.tmp / f"craftsman-trim-{os.getuid() if hasattr(os, 'getuid') else 0}"
 
     def copies(self):
         return sorted(self.tmp.glob("craftsman-trim-*/bash-*.txt"))
@@ -76,6 +84,32 @@ class Trim(unittest.TestCase):
             self.assertEqual(copy.stat().st_mode & 0o777, 0o600)
             self.assertEqual(copy.parent.stat().st_mode & 0o777, 0o700)
 
+    def test_the_path_also_comes_outside_the_output(self):
+        # A command can print a note that looks like the script's own.
+        fake = "[craftsman: 9 characters left out here. Copy of this output: /elsewhere/x.txt]\n"
+        answer = self.answer(stdout=fake + LONG)
+        [copy] = self.copies()
+        self.assertIn("/elsewhere/x.txt", answer["updatedToolOutput"]["stdout"])
+        self.assertIn(f"The copy is {copy}.", answer["additionalContext"])
+        self.assertNotIn("/elsewhere", answer["additionalContext"])
+
+    def test_old_copies_go_at_the_next_trim(self):
+        self.hook()
+        folder, day = self.folder(), 86_400
+        (folder / "bash-dir.txt").mkdir()
+        for name, age in (("bash-old.txt", 8), ("bash-recent.txt", 6), ("notes.txt", 30), ("bash-other.log", 30),
+                          ("trimmed.log", 30), ("bash-dir.txt", 30)):
+            if name not in ("trimmed.log", "bash-dir.txt"):
+                (folder / name).write_text(name)
+            os.utime(folder / name, (time.time() - age * day,) * 2)
+        self.hook(stdout="ok\n")  # nothing to trim, nothing removed
+        self.assertTrue((folder / "bash-old.txt").exists())
+        self.hook()
+        left = {path.name for path in folder.iterdir()}
+        self.assertNotIn("bash-old.txt", left)
+        self.assertLessEqual({"bash-recent.txt", "notes.txt", "bash-other.log", "trimmed.log", "bash-dir.txt"}, left)
+        self.assertEqual(len(left), 7)  # and the copies of the two trims
+
     def test_long_stderr_is_trimmed_and_kept(self):
         new = self.hook(stdout="ok\n", stderr=LONG)
         self.assertEqual(new["stdout"], "ok\n")
@@ -106,13 +140,24 @@ class Trim(unittest.TestCase):
                      "npm ERR! code E404", "cp: /x: No space left on device", "rm: /x: Operation not permitted",
                      "building\x1b[2K\x1b[1GFAILED step", "PASS\x1b[0m\x1b[31mFAIL\x1b[0m x",
                      "a.ts\x1b[31merror\x1b[0mTS1", "\x1b[31mfail\x1b[0med", "\x1b(B\x1b[mfailed",
-                     "Merge conflicts in a"):
+                     "Merge conflicts in a",
+                     "found 3 vulnerabilities", "Severity: HIGH", "gpg: BAD signature from x", "checksum mismatch",
+                     "401 Unauthorized", "403 Forbidden", "invalid option", "connect timeout", "2 suites errored",
+                     '"errorCount": 2', "ERROR_ACCESS_DENIED", "test_failed", "exited with code 1", "exit status 2",
+                     "exit code: 137", '"exitCode": 1,', "ERR_PNPM_OUTDATED_LOCKFILE", "worker_killed",
+                     "\x1b[31mkilled\x1b[0m", "Process exited with status 127"):
             with self.subTest(line=line):
                 text = f"{half}{line}\n{half}"
                 self.assertIsNone(self.hook(stdout=text))
                 self.assertIsNone(self.hook(stdout="ok\n", stderr=text))
         self.assertIsNone(self.hook(stdout=LONG, stderr=f"{half}error\n{half}"))  # one stream is enough
         self.assertEqual(self.copies(), [])
+
+    def test_harmless_lines_do_not_stop_the_trim(self):
+        harmless = ("exit code 0", "exited with code 0", "a skilled team", "a tunable limit", "unblocked 3 tasks",
+                    "runtime output", "stderr_path=x", "the exits are here", "severity: low")
+        text = LONG + "\n".join(harmless) + "\n" + numbered(700)
+        self.assertIn("characters left out", self.hook(stdout=text)["stdout"])
 
     def test_a_word_the_cut_splits_is_still_seen(self):
         self.assertIsNone(self.hook(stdout="x" * 3_997 + "error: boom" + "y" * 8_000))
@@ -130,10 +175,25 @@ class Trim(unittest.TestCase):
                 self.assertEqual(self.hook(stdout="a" * size) is not None, trimmed)
 
     def test_a_log_that_cannot_be_written_keeps_the_trim(self):
-        folder = self.tmp / f"craftsman-trim-{os.getuid() if hasattr(os, 'getuid') else 0}"
-        folder.mkdir(mode=0o700)
-        (folder / "trimmed.log").mkdir()
+        self.folder().mkdir(mode=0o700)
+        (self.folder() / "trimmed.log").mkdir()
         self.assertIsNotNone(self.hook())
+
+    @unittest.skipIf(WINDOWS, "needs POSIX links and pipes")
+    def test_the_log_is_written_only_when_it_is_a_file(self):
+        self.folder().mkdir(mode=0o700)
+        log, target = self.folder() / "trimmed.log", self.tmp / "target"
+        target.write_text("as it was")
+        log.symlink_to(target)
+        self.assertIsNotNone(self.hook())
+        self.assertEqual(target.read_text(), "as it was")
+        log.unlink()
+        os.mkfifo(log)
+        self.assertIsNotNone(self.hook())  # nobody reads the pipe: no wait
+        reader = os.open(log, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, reader)
+        self.assertIsNotNone(self.hook())
+        self.assertEqual(os.read(reader, 100), b"")
 
     def test_nothing_to_trim_in_a_long_event(self):
         self.assertIsNone(self.hook(stdout="ok\n", command="echo " + "a" * 20_000))
@@ -141,7 +201,7 @@ class Trim(unittest.TestCase):
         self.assertEqual(self.copies(), [])
 
     def test_a_copy_that_cannot_be_saved_means_no_trim(self):
-        (self.tmp / f"craftsman-trim-{os.getuid() if hasattr(os, 'getuid') else 0}").write_text("a file")
+        self.folder().write_text("a file")
         self.assertIsNone(self.hook())
 
     def test_images_interrupted_commands_and_other_tools_are_left_alone(self):
@@ -165,7 +225,7 @@ class Trim(unittest.TestCase):
 
     @unittest.skipIf(WINDOWS, "needs POSIX ownership and links")
     def test_a_folder_it_cannot_trust_means_no_trim(self):
-        folder = self.tmp / f"craftsman-trim-{os.getuid()}"
+        folder = self.folder()
         folder.mkdir()
         folder.chmod(0o755)
         self.assertIsNone(self.hook())
@@ -180,6 +240,23 @@ class Trim(unittest.TestCase):
         event = {"tool_name": "Bash", "tool_response": {"stdout": LONG, "stderr": ""}}
         self.assertEqual(self.run_hook(json.dumps(event).encode(), cwd=self.tmp), "")
         self.assertEqual(list(self.tmp.glob("craftsman-trim-*")), [])
+
+    def test_a_temporary_folder_inside_the_project_means_no_trim(self):
+        event = json.dumps({"tool_name": "Bash", "tool_response": {"stdout": LONG, "stderr": ""}}).encode()
+        inside, deeper = self.project / "tmp", self.project / "src" / "app"
+        inside.mkdir()
+        deeper.mkdir(parents=True)
+        self.env.update(TMPDIR=str(inside), TEMP=str(inside), TMP=str(inside))
+        self.assertEqual(self.run_hook(event), "")  # in the current folder
+        self.assertNotEqual(self.run_hook(event, cwd=deeper), "")  # beside it, and no repository around both
+        shutil.rmtree(inside / self.folder().name)
+        (self.project / ".git").write_text("gitdir: elsewhere\n")  # a file in a worktree
+        self.assertEqual(self.run_hook(event, cwd=deeper), "")  # in its repository
+        self.assertEqual(list(inside.iterdir()), [])
+        beside = self.tmp / "project-tmp"  # a name that starts the same
+        beside.mkdir()
+        self.env.update(TMPDIR=str(beside), TEMP=str(beside), TMP=str(beside))
+        self.assertNotEqual(self.run_hook(event), "")
 
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_a_module_in_the_project_is_not_imported(self):
