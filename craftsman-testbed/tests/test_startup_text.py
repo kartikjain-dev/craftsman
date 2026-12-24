@@ -208,6 +208,20 @@ def flat(path):
     return " ".join((PLUGIN / path).read_text(encoding="utf-8").replace("\n>", "\n").split())
 
 
+class DownloaderCalls(unittest.TestCase):
+    """yt-dlp reads a config file from the current folder, and that file can make it run commands."""
+
+    def test_every_yt_dlp_call_ignores_config_files(self):
+        # A command starts a line or a code span, or follows ; & | (. Its first argument need not be a
+        # flag. Anywhere else, such as after `timeout 600` or a list dash, the flag after it marks a call.
+        command = re.compile(r"(?:^[ \t]*|`|[;&|(][ \t]*)yt-dlp [^`\n]+|yt-dlp -[^`\n]*", re.M)
+        calls = [(path.parent.name, call) for path in sorted(PLUGIN.rglob("*.md"))
+                 for call in command.findall(path.read_text(encoding="utf-8"))]
+        self.assertGreaterEqual({name for name, _ in calls}, {"instagram-research", "youtube-research"})
+        for name, call in calls:
+            self.assertIn("--ignore-config", call, name)
+
+
 class SharedHandoff(unittest.TestCase):
     """One handoff contract, kept in the orchestrator, used by the command too."""
 
@@ -242,10 +256,17 @@ class SharedHandoff(unittest.TestCase):
     def test_the_command_uses_the_shared_copy(self):
         step = flat("commands/orchestrate.md").split("5. **Dispatch each specialist**", 1)[1].split("6. **Gate", 1)[0]
         for rule in ("with the brief and the return block from the **Handoff contract** section",
-                     "${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md",
-                     "read it before the first dispatch and don't write it from memory",
+                     "That is the only copy: don't write it from memory.",
                      "a blind reviewer gets no brief."):
             self.assertIn(rule, step)
+
+    def test_the_command_brings_the_shared_copy_with_it(self):
+        # A tool read of the plugin folder is refused in a headless run, so the file is included.
+        # The quotes matter: without them a plugin path with a space includes nothing.
+        lines = (PLUGIN / "commands/orchestrate.md").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines.count('@"${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md"'), 1)
+        self.assertIn("If its text did not arrive with this command, read that file before you dispatch anyone; "
+                      "if you cannot, stop and say so.", flat("commands/orchestrate.md"))
 
     def test_what_must_not_be_weakened(self):
         text = " ".join(self.contract().split())

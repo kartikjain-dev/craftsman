@@ -10,9 +10,14 @@ needs.
 
 Request: $ARGUMENTS
 
-Read `${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md` for the full specification — classification
-signals, per-type pipelines, per-agent gate criteria, and the report template. Follow it as written,
-with the deviations noted above. The operational spine:
+The full specification — classification signals, per-type pipelines, per-agent gate criteria, the
+**Handoff contract** and the report template — is the plugin's `agents/orchestrator.md`, included
+here with this command:
+
+@"${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md"
+
+Follow it as written, with the deviations noted above. If its text did not arrive with this command,
+read that file before you dispatch anyone; if you cannot, stop and say so. The operational spine:
 
 1. **Classify.** Read the project's `CLAUDE.md` (or `AGENTS.md`) once for the declared build/verify
    command and constraints. Restate the request in one sentence — the literal ask. If you catch
@@ -56,10 +61,9 @@ with the deviations noted above. The operational spine:
    files**. Never run two of `coder` / `ui-designer` / `refactor-agent` / `tester` concurrently.
 
 5. **Dispatch each specialist** with the brief and the return block from the **Handoff contract**
-   section of this plugin's `agents/orchestrator.md`
-   (`${CLAUDE_PLUGIN_ROOT}/agents/orchestrator.md`). That is the only copy: read it before
-   the first dispatch and don't write it from memory. Each specialist starts cold, so the brief
-   must be complete; a blind reviewer gets no brief.
+   section of `agents/orchestrator.md`. That is the only copy: don't write it from
+   memory. Each specialist starts cold, so the brief must be complete; a blind reviewer gets no
+   brief.
 
 6. **Gate against the return block, not the agent's prose.** A missing, vague, or
    reconstructed-from-memory block is a gate failure — an agent that cannot show what it ran did
