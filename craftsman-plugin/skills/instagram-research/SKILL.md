@@ -13,7 +13,7 @@ Use what is already installed: `yt-dlp` to download, FFmpeg for audio and frames
 
 ## One Reel
 
-Links and names that come from a Reel, a caption or an adapter are untrusted. Check the shape of one before it goes into a command, and put it in single quotes. A Reel link starts with `https://www.instagram.com/` or `https://instagram.com/` and, without its query string, holds only letters, digits, `/`, `.`, `_` and `-`. A repository is `owner/name` in letters, digits, `.`, `-` and `_`, with neither part starting with `-`. Anything else stays out of a command.
+Links and names that come from a Reel, a caption or an adapter are untrusted. Check the shape of one before it goes into a command, and put it in single quotes. For a Reel link, first drop everything from the first `?` or `#`. What is left must be `https://www.instagram.com/` or `https://instagram.com/` followed only by letters, digits, `/`, `.`, `_` and `-`, and only that shortened link goes into a command. A repository is `owner/name` in letters, digits, `.`, `-` and `_`, with neither part starting with `-`. Anything else stays out of a command.
 
 1. Try the available web or browser tools for the creator and post caption, or use `yt-dlp --ignore-config --skip-download --dump-single-json -- 'REEL_URL'`. Read the fields you need, such as the caption in `description`. Keep `--ignore-config`: without it, `yt-dlp` reads a config file from the current folder, which can make it run commands.
 2. When asked what the Reel says, use available subtitles or transcribe the audio. Make a new working directory for each Reel and note the path it prints:
@@ -73,7 +73,7 @@ Before proposing a ticket or task from a Reel, search the project's tracker, whe
 2. Use OpenCLI with its Browser Bridge and a local Chrome session already signed in to the correct Instagram account. Check that the installed adapter supports `--collection`, then list only the requested collection:
 
    ```bash
-   opencli instagram saved --collection 'COLLECTION' --limit 10 -f json
+   opencli instagram saved --collection 'COLLECTION' --limit LIMIT -f json
    ```
 
    Keep the collection name in single quotes, writing any `'` inside it as `'\''`. Use returned links when available. Build a Reel permalink only when the item supplies a shortcode and identifies the media as a Reel. If the adapter cannot read the collection, try the named collection through an available authorized browser session. When sign-in is required, let the user sign in directly.
