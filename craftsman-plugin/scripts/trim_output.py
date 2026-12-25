@@ -24,8 +24,10 @@ FOLDER = "craftsman-trim-"
 # stream is not cut when the part to go holds one of these. A list of words, not
 # a proof: the copy is the whole record. Most match inside a longer word too
 # (errorCount, test_failed); the ones with a boundary have harmless neighbours
-# (skilled, tunable, unblocked). A 20x status code or a count ("returned 15 rows")
-# is no sign. A name such as secrets.py is: a scanner's finding can look the same.
+# (skilled, tunable, unblocked). A web status ("code: 201", "status_code=204",
+# "returned 200 OK") or a count ("returned 15 rows") is no sign; "returned 200" alone
+# is, as a program can exit with it. A name such as secrets.py is: a scanner's finding
+# can look the same.
 TROUBLE = re.compile(
     r"(?im)error|exception|fail|fatal|critical|panic|traceback|warn|denied|refused|reject|abort|conflict|cannot"
     r"|could not|invalid|mismatch|forbidden|unauthori[sz]ed|vulnerab|bad signature|severity\W{1,4}high"
@@ -34,8 +36,9 @@ TROUBLE = re.compile(
     r"|\bCVE-\d|high\W{1,4}severity|(?-i:(?<![A-Z])HIGH(?![A-Z]))(?!\W{1,3}0\b)|non-?zero"
     r"|secret|leak(?!canary)"
     r"|(?<![a-z0-9])rc[\"']?(?: ?[:=] ?| )-?[1-9]"
-    r"|(?<![a-z])(?:(?:return|exit|status)[ _-]?)?code[\"']? ?[:=] ?-?(?!20\d\b)[1-9]"
-    r"|\breturn code -?[1-9]|\breturn(?:ed|s) (?!20\d\b)-?[1-9]\d*(?!\w|[.,]\d"
+    r"|(?<![a-z])(?:return|exit)[ _-]?code[\"']?(?: ?[:=] ?| )-?[1-9]"
+    r"|(?<![a-z])(?:status[ _-]?)?code[\"']? ?[:=] ?-?(?!20\d\b)[1-9]"
+    r"|\breturn(?:ed|s) (?!200 OK\b)-?[1-9]\d*(?!\w|[.,]\d"
     r"| (?:rows?|items?|results?|records?|entries|lines?|bytes|files?|match(?:es)?|values?|hits?|objects?|[kmg]i?b|ms)\b)"
     r"|(?<![a-z])(?:blocked|killed|unable)(?![a-z])|\bERR[!_]"
     r"|\bexit(?:ed|s)?(?: with)?(?:[ _-]?(?:code|status))?\W{1,3}[1-9]"

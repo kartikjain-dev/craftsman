@@ -9,6 +9,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Fixed
+- Output trimming (`CRAFTSMAN_TRIM_OUTPUT=on`) no longer cuts a line that gives an exit code from 200 to 209 as
+  `returned 203`, `returncode=203` or `"exitCode" : 203`. It took these for a web status. `docs/safety.md` now says
+  which codes the filter doesn't count.
+
 ## [0.20.0] - 2026-12-24
 
 ### Added
