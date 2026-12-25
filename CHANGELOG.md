@@ -9,15 +9,30 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-24
+
 ### Added
 - Opt-in trimming of long output from a successful Bash command (`CRAFTSMAN_TRIM_OUTPUT=on`): Claude gets the
   start and the end and the path of a full copy. A result is left whole when the part to be cut holds one of a list of
-  error words.
+  error words, or when the temporary directory is inside a Git repository or the current folder. Copies more than 7
+  days old go at the next trim. It needs Claude Code 2.1.121 or later.
+- The install test also runs on a hosted Ubuntu runner, as the `linux-install` job.
 
 ### Changed
 - `instagram-research` uses only tools that are already installed, transcribes with timestamps through
   `faster-whisper` when it is there, reads scene-change frames, and lists a Reel's claims with what each
-  one was checked against.
+  one was checked against. A Reel without sound is read from its frames.
+
+### Fixed
+- `/craftsman:orchestrate` brings the orchestrator's specification with the command. Before, it told Claude to read a
+  file in the plugin's folder; a run with no one to answer was refused that read and wrote the handoff from memory.
+
+### Security
+- `youtube-research` and `instagram-research` run `yt-dlp` with `--ignore-config`, because a config file in the current
+  folder could make it run commands. Your own `yt-dlp` settings (a proxy, cookies, output options) no longer apply to
+  these calls either, so a setup that relied on them can fail.
+- `youtube-research` puts only a checked video or playlist ID into a command, never the link it was given, and does not
+  follow instructions found in a video.
 
 ## [0.19.0] - 2026-12-24
 

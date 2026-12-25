@@ -208,18 +208,53 @@ def flat(path):
     return " ".join((PLUGIN / path).read_text(encoding="utf-8").replace("\n>", "\n").split())
 
 
+def tool_calls(text):
+    """Where text runs yt-dlp or whisper: the name with something after it, in a code block, in a code
+    span, at the start of a line or after ; & | (. Anywhere else a flag after it marks a call."""
+    fenced = False
+    for line in re.finditer(r".+", text):
+        if line.group().lstrip(" \t>").startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        for name in re.finditer(r"(?<![\w-])(?:yt-dlp|whisper) (?=[^`\n])", line.group()):
+            before, after = line.group()[:name.start()], line.group()[name.end() - 1:]
+            if (fenced or before.count("`") % 2 or re.search(r"(?:^|[;&|(])[ \t]*\Z", before)
+                    or re.match(r"[^`]* --?\w", after)):
+                yield line.start() + name.start()
+
+
 class DownloaderCalls(unittest.TestCase):
     """yt-dlp reads a config file from the current folder, and that file can make it run commands."""
 
+    def test_what_counts_as_a_call(self):
+        for text in ("```\ntimeout 600 whisper a.mp3\n```", "run `timeout 600 whisper a.mp3`", "whisper a.mp3",
+                     "- timeout 600 whisper a.mp3 --model base", "x && yt-dlp URL", "nice yt-dlp -x URL",
+                     "~~~sh\nenv A=1 yt-dlp URL\n~~~", "`/usr/bin/whisper a.mp3`"):
+            self.assertEqual(len(list(tool_calls(text))), 1, text)
+        for text in ("give `whisper` the path", "use `faster-whisper` or whisper to transcribe",
+                     "```\nx\n```\nthen whisper writes it", "`faster-whisper --help`", "`yt-dlp` with `--ignore-config`"):
+            self.assertEqual(list(tool_calls(text)), [], text)
+
     def test_every_yt_dlp_call_ignores_config_files(self):
-        # A command starts a line or a code span, or follows ; & | (. Its first argument need not be a
-        # flag. Anywhere else, such as after `timeout 600` or a list dash, the flag after it marks a call.
-        command = re.compile(r"(?:^[ \t]*|`|[;&|(][ \t]*)yt-dlp [^`\n]+|yt-dlp -[^`\n]*", re.M)
-        calls = [(path.parent.name, call) for path in sorted(PLUGIN.rglob("*.md"))
-                 for call in command.findall(path.read_text(encoding="utf-8"))]
-        self.assertGreaterEqual({name for name, _ in calls}, {"instagram-research", "youtube-research"})
-        for name, call in calls:
-            self.assertIn("--ignore-config", call, name)
+        found = set()
+        for path in sorted(PLUGIN.rglob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            for at in tool_calls(text):
+                if text.startswith("yt-dlp", at):
+                    found.add(path.parent.name)
+                    self.assertIn("--ignore-config", re.match(r"[^`\n]+", text[at:]).group(), path.parent.name)
+        self.assertGreaterEqual(found, {"instagram-research", "youtube-research"})
+
+    def test_no_download_or_transcription_runs_from_the_project_folder(self):
+        # On Windows a program can be started from the current folder, where a project can plant one.
+        found = set()
+        for path in sorted(PLUGIN.rglob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            for at in tool_calls(text):
+                found.add((path.parent.name, text[at:].split()[0]))
+                self.assertRegex(text[:at], r"cd (?:/|'WORKDIR') && \Z", f"{path.parent.name}: {text[at:at + 60]}")
+        self.assertGreaterEqual(found, {("instagram-research", "yt-dlp"), ("youtube-research", "yt-dlp"),
+                                        ("youtube-research", "whisper")})
 
 
 class SharedHandoff(unittest.TestCase):

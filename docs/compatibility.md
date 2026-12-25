@@ -10,8 +10,8 @@ description: Which tools and systems Craftsman is tested on, what is unknown, an
 
 | Tool | Status | What works | What does not |
 |---|---|---|---|
-| Claude Code | Supported. Install, component list and uninstall tested with 2.1.356 on macOS 27.2.1 and a hosted Windows Server 2025 runner, 2026-12-23, and on a hosted Ubuntu runner, 2026-12-24 | Agents, skills, slash commands, hooks and MCP servers are all registered. Hook behavior has its own tests. Connecting to the MCP servers is not tested | |
-| Codex CLI | Supported through an export. Export, skill loading and uninstall tested with 0.179.0 on macOS 27.2.1 and a hosted Windows Server 2025 runner, 2026-12-23, and on a hosted Ubuntu runner, 2026-12-24 | Skills, and agents as custom agent files. The test confirms the agent files are written, not that Codex runs them | Hooks and slash commands, so none of the guards run |
+| Claude Code | Supported. Install, component list and uninstall tested with 2.1.356 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-24, and on macOS 27.2.1, 2026-12-23 | Agents, skills, slash commands, hooks and MCP servers are all registered. Hook behavior has its own tests. Connecting to the MCP servers is not tested | |
+| Codex CLI | Supported through an export. Export, skill loading and uninstall tested with 0.179.0 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-24, and on macOS 27.2.1, 2026-12-23 | Skills, and agents as custom agent files. The test confirms the agent files are written, not that Codex runs them | Hooks and slash commands, so none of the guards run |
 | OpenCode, GitHub Copilot, Gemini CLI | Not supported, not tested | Their documentation says they read skills from `~/.agents/skills`, where the Codex export puts them | Agents, hooks and commands are not exported |
 | Cursor | Not supported, unknown | | |
 
@@ -22,8 +22,8 @@ The third row was read on 2026-12-22 in the documentation of [OpenCode](https://
 | System | Install | Hooks and scripts |
 |---|---|---|
 | macOS | Tested, see above | Tested on every change |
-| Linux | Tested on a hosted Ubuntu runner, 2026-12-24 | Last passing hosted run: 2026-12-17 |
-| Windows | Tested on a hosted Windows Server 2025 runner, 2026-12-23. Needs Git for Windows | Last passing hosted run: 2026-12-17 |
+| Linux | Tested on a hosted Ubuntu runner, 2026-12-24 | Last passing hosted run: 2026-12-24 |
+| Windows | Tested on a hosted Windows Server 2025 runner, 2026-12-24. Needs Git for Windows | Last passing hosted run: 2026-12-24 |
 
 ## Repeat the install test
 
@@ -48,10 +48,10 @@ The version follows [semantic versioning](https://semver.org/). Until 1.0, a bre
 
 ## Going back to an earlier version
 
-Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.18.1`:
+Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.19.0`:
 
 ~~~sh
-git clone --branch v0.18.1 https://github.com/kartikjain-dev/craftsman craftsman-previous
+git clone --branch v0.19.0 https://github.com/kartikjain-dev/craftsman craftsman-previous
 claude plugin uninstall craftsman@craftsman
 claude plugin marketplace remove craftsman
 claude plugin marketplace add ./craftsman-previous
