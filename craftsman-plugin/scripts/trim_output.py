@@ -24,7 +24,7 @@ FOLDER = "craftsman-trim-"
 # stream is not cut when the part to go holds one of these. A list of words, not
 # a proof: the copy is the whole record. Most match inside a longer word too
 # (errorCount, test_failed); the ones with a boundary have harmless neighbours
-# (skilled, tunable, unblocked). A web status ("code: 201", "status code: 201",
+# (skilled, tunable, unblocked). A web status ("code: 201", "status_code=204",
 # "returned 200 OK") or a count ("returned 15 rows") is no sign; "returned 200" alone
 # is, as a program can exit with it. A name such as secrets.py is: a scanner's finding
 # can look the same.
