@@ -10,6 +10,7 @@ const axe = load.resolve("axe-core/axe.min.js");
 const root = path.resolve("_site");
 const prefix = "/craftsman/";
 const mime = {".html":"text/html; charset=utf-8",".css":"text/css",".js":"application/javascript",".svg":"image/svg+xml",".png":"image/png",".xml":"application/xml"};
+const wcag = async () => (await window.axe.run({runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}})).violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}));
 const server = http.createServer((req,res) => {
   const url = new URL(req.url,"http://localhost");
   if (!url.pathname.startsWith(prefix)) {res.writeHead(404).end();return;}
@@ -26,7 +27,7 @@ const server = http.createServer((req,res) => {
     const origin = "http://127.0.0.1:"+server.address().port;
     const context = await browser.newContext({permissions:["clipboard-read","clipboard-write"]});
     const page = await context.newPage();
-    const pages = ["","quickstart.html","use-cases.html","results.html","benchmark-protocol.html","safety.html","skills-inventory.html","configuration-layers.html","standalone-example.html"];
+    const pages = ["","quickstart.html","use-cases.html","results.html","benchmark-protocol.html","safety.html","skills-inventory.html","configuration-layers.html","standalone-example.html","compatibility.html"];
     for(const route of pages){
       const response = await page.goto(origin+prefix+route);
       assert.equal(response.status(),200,route);
@@ -44,6 +45,13 @@ const server = http.createServer((req,res) => {
         const res = await context.request.get(url.split("#")[0]);
         assert.equal(res.status(),200,"Broken local URL: "+url);
       }
+      for(const width of [320,1440]){
+        await page.setViewportSize({width,height:900});
+        await page.goto(origin+prefix+route);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),route+" horizontal overflow "+width);
+        await page.addScriptTag({path:axe});
+        assert.deepEqual(await page.evaluate(wcag),[],route+" accessibility "+width);
+      }
     }
     const sitemap = await (await context.request.get(origin+prefix+"sitemap.xml")).text();
     for(const route of pages) assert.ok(sitemap.includes("https://kartikjain-dev.github.io/craftsman/"+route+"</loc>"),route+" sitemap");
@@ -55,7 +63,7 @@ const server = http.createServer((req,res) => {
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),"Home horizontal overflow "+width+" "+colorScheme);
         assert.equal(await page.locator("h1").count(),1);
         await page.addScriptTag({path:axe});
-        const violations = await page.evaluate(async ()=>(await window.axe.run({runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}})).violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)})));
+        const violations = await page.evaluate(wcag);
         assert.deepEqual(violations,[],"Accessibility "+width+" "+colorScheme);
       }
     }
@@ -76,6 +84,6 @@ const server = http.createServer((req,res) => {
       (await window.axe.run({runOnly:["scrollable-region-focusable"]})).violations
         .map(violation => violation.nodes.map(node => node.target)));
     assert.deepEqual(quickstartViolations,[],"Keyboard access to Quickstart code blocks");
-    console.log("Pages smoke passed: 9 routes, local links, sitemap, metadata, 8 viewport/theme combinations, axe checks, copy and workflow interactions.");
+    console.log("Pages smoke passed: "+pages.length+" routes at 2 widths, local links, sitemap, metadata, 8 home page viewport/theme combinations, axe checks, copy and workflow interactions.");
   } finally {if(browser) await browser.close(); await new Promise(resolve=>server.close(resolve));}
 })().catch(err=>{console.error(err);process.exitCode=1;});
