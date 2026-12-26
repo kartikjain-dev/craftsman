@@ -18,9 +18,13 @@ Keep account identifiers, private product names, unpublished plans, campaign lis
 - Reuse github-repo-scout to identify comparable public projects and learn from their onboarding. Check current official sources and community rules; do not copy branding or claims.
 - Produce a prioritized gap table with evidence, impact, effort, dependencies and owner actions. Reuse an existing site or documentation stack before introducing a new one.
 
-### Local inventory helper
+### Local audit helper
 
-Run `python3 "<skill base directory>/scripts/audit.py" .` from the intended repository (or use an available Python executable). This standard-library helper performs only fixed-path presence checks, does not read file contents, run repository code, write files or contact a network. It reports `observed`, `missing` or `unknown`; observed means presence, not quality or readiness. Review content and public metadata separately. If Python is unavailable, perform equivalent read-only checks and mark unverified fields unknown. Do not send the report to an external service without authorization.
+Run `python3 "<skill base directory>/scripts/audit.py" .` from the intended repository (or use an available Python executable). It uses only the standard library, reads files in that folder, and never runs project code, writes a file or contacts a network. Its report names files and line numbers but never quotes what is in them.
+
+It checks that the expected files exist, and looks inside some of them: an install section and links to files in the README, a contact in the security policy, workflow actions pinned to a full commit, basic mistakes in a plugin manifest, and the site's canonical link, description, preview image, sitemap and robots rules. `observed` means that one check found what it looks for, not that the project is good or ready; each finding's caveat says what it left out. Public facts such as visibility, stars, CI and the live site are always `unknown` here, with the command that would answer them. Run those read-only commands separately, and only on a repository the owner named.
+
+If Python is unavailable, do equivalent read-only checks and mark unverified fields unknown. Do not send the report to an external service without authorization.
 
 ## 2. Make the project usable
 
@@ -31,6 +35,8 @@ Run `python3 "<skill base directory>/scripts/audit.py" .` from the intended repo
 
 ## 3. Website and GitHub Pages
 
+Setup steps, the three layers to check and the metadata rules are in [pages.md](pages.md).
+
 - Prefer an existing public static site when appropriate. If the project has GitHub Pages-compatible documentation, verify the current source, build system, branch and directory. For a simple Jekyll site, main and /docs may be appropriate; never assume that layout applies to every project.
 - Check current official GitHub Pages documentation for available publishing methods and restrictions. For custom builds, use the existing CI workflow or propose an approved Pages workflow with minimal permissions and pinned actions.
 - Provide the exact owner settings steps when the connector cannot change Pages configuration. Do not invent a successful settings change. Do not publish private material or alter custom domains without scoped approval.
@@ -39,11 +45,15 @@ Run `python3 "<skill base directory>/scripts/audit.py" .` from the intended repo
 
 ## 4. Establish evidence
 
+Tools for demos, links, benchmarks and supply-chain checks, and why none is included, are in [tools.md](tools.md).
+
 - Separate observed repository examples, illustrative scenarios, controlled measurements and future plans. Never invent benchmark numbers, adoption, testimonials, endorsements or support.
 - For comparisons, pin versions, tasks and starting commits; hold permissions and budgets constant; run independent sessions; record failures, regressions, cost, duration and scope. Publish sanitized reproducible artifacts and limitations.
 - Paid experiments require an approved budget. If credentials, tools or runtime are unavailable, deliver a protocol and mark execution pending.
 
 ## 5. Prepare distribution
+
+Checklists for submissions, announcements, reusing material and contributor onboarding are in [distribution.md](distribution.md).
 
 - Identify channels based on the actual project and audience: official ecosystem directories, curated lists, technical blogs, developer communities and relevant maintainers.
 - Verify current eligibility, submission format, account requirements and self-promotion/AI-content rules using first-party sources. Draft only where permitted; for channels requiring human-authored posts, give the owner a factual outline rather than generated submission text.
@@ -52,11 +62,13 @@ Run `python3 "<skill base directory>/scripts/audit.py" .` from the intended repo
 
 ## 6. Measure and iterate
 
+The format of the private campaign record, and the metrics that need no tracking, are in [ledger.md](ledger.md).
+
 Report a baseline and repeatable measurement plan: genuine stars, forks, external contributions, issue quality, referral traffic and installs only if available and appropriately collected. Use existing aggregate analytics where authorized; distinguish targets from forecasts. Schedule monitoring only on explicit request. Prioritize onboarding problems and actual user feedback over vanity metrics.
 
 ## Structured report
 
-Use one row per finding with: check ID, priority (P0/P1/P2 or unassigned), status (observed/missing/unknown/not applicable), evidence and observation date, impact, recommended action, effort estimate if justified, and owner approval needed. For a local helper result, preserve its original presence-only scope; distinguish later verified runtime and public observations. Unknown is not failure or zero. Do not collapse the report into an unsupported numerical readiness score.
+Use one row per finding with: check ID, priority (P0/P1/P2 or unassigned), status (observed/missing/failed/unknown/not applicable), evidence and observation date, impact, recommended action, effort estimate if justified, and owner approval needed. `missing` means it is not there, `failed` means it is there and wrong. The helper's `high`, `medium` and `low` are P0, P1 and P2. For a local helper result, keep its caveat, and keep it apart from later runtime and public observations. Unknown is not failure or zero. Do not collapse the report into an unsupported numerical readiness score.
 
 ## Required closeout
 

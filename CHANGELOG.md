@@ -9,6 +9,20 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Added
+- `open-source-launch` has checklists for GitHub Pages and page metadata, submissions and announcements, contributor
+  onboarding, a private campaign record, and the tools considered for demos, links and benchmarks.
+- `SECURITY.md` says how to report a problem.
+- The install test also updates from an older version number, and the website test checks accessibility and sideways
+  scrolling on every page.
+
+### Changed
+- The launch audit helper looks inside some files instead of only checking that they exist: an install section and
+  broken file links in the README, a contact in the security policy, workflow actions that aren't pinned to a commit,
+  basic mistakes in a plugin manifest, and the site's metadata, sitemap and robots rules. It still makes no network
+  call, runs nothing and writes nothing, and it names files and lines without quoting them. Its report has a new
+  layout (`schema_version` 2) with a `failed` status, priority, impact, effort and the next step for each finding.
+
 ## [0.20.1] - 2026-12-25
 
 ### Fixed
