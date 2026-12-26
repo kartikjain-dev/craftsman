@@ -31,8 +31,8 @@ One Markdown or CSV table, with a new row for each observation. Correct a wrong 
 | Metric | Read it with | Limits |
 |---|---|---|
 | Stars, forks | `gh repo view --json stargazerCount,forkCount` | Interest, not use |
-| Issues and pull requests from others | `gh issue list --state all --json author,createdAt`, `gh pr list` with the same options | Leave out maintainers and bots |
-| Release downloads | `gh api 'repos/{owner}/{repo}/releases'`, `download_count` of each asset | Attached files only, not the source archives or installs |
+| Issues and pull requests from others | `gh issue list --state all --limit 1000 --json author,createdAt`, `gh pr list` with the same options | Leave out maintainers and bots. Exactly 1000 rows means there may be more |
+| Release downloads | `gh api --paginate 'repos/{owner}/{repo}/releases'`, `download_count` of each asset | Attached files only, not the source archives or installs |
 | Views, clones, referrers | `gh api 'repos/{owner}/{repo}/traffic/views'`, also `clones` and `popular/referrers` | Last 14 days only, and needs write access ([traffic API](https://docs.github.com/en/rest/metrics/traffic)) |
 
 Clones include automated ones, so they are not installs. Don't add up two overlapping 14-day windows.

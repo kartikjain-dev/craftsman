@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only local launch audit. No network, subprocesses or file writes; prints no file contents."""
 import argparse
+import html
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,8 @@ READMES = ("README.md", "README.rst", "README", "README.txt")
 SECURITY = ("SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md")
 CHECKS = (
     ("readme", READMES),
-    ("license", ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")),
+    ("license", ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE-MIT", "LICENSE-APACHE", "LICENCE", "LICENCE.md",
+                 "COPYING", "UNLICENSE")),
     ("contributing", ("CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md")),
     ("security_policy", SECURITY),
     ("changelog", ("CHANGELOG.md", "CHANGES.md", "HISTORY.md")),
@@ -71,7 +73,7 @@ REMOTE = {
     "forks": ("Shows interest, not use.", "gh repo view --json forkCount", False),
     "release": ("Users need a version to install.", "gh release view --json tagName,publishedAt", False),
     "ci_status": ("A failing default branch puts people off.",
-                  "gh run list --limit 5 --json headSha,conclusion,workflowName", False),
+                  "gh run list --branch <default branch> --limit 5 --json headSha,conclusion,workflowName", False),
     "repository_metadata": ("Description, homepage and topics are how people find the repository.",
                             "gh repo view --json description,homepageUrl,repositoryTopics", False),
     "private_reporting": ("Decides which private contact the security policy can promise.",
@@ -90,27 +92,36 @@ REMOTE = {
                           "Agree the cost with the owner, then run a controlled comparison.", True),
 }
 
-BY_HAND = "Check by hand: a link, an unreadable or large file, or generated output stopped this check."
+BY_HAND = "Check by hand: a link, an unreadable or large file, generated output or an unusual setup stopped this check."
 FENCE = re.compile(r"[ \t]{0,20}(`{3,}|~{3,})(.*)")
 HEADING = re.compile(r"[ \t]{0,3}#{1,6}[ \t]+(.{1,300})|.{0,100}<h[1-6]\b[^>]{0,300}>(.{0,300})", re.I)
 UNDERLINE = re.compile(r"[ \t]{0,3}([-=~^\"'*+#])\1{2,}[ \t]*")
-INSTALL = re.compile(r"\b(install\w*|set[- ]?up|get(ting)? started|quick[- ]?start|usage|how to use|download)\b", re.I)
+INSTALL = re.compile(r"\b(install\w*|set[- ]?up|get(ting)? started|quick[- ]?start|usage|how to use|download"
+                     r"|build(ing)? and run\w*|build(ing)? from source|running)\b", re.I)
 CODE = re.compile(r"(?<!`)(`{1,3})(?!`)[^`]{0,1000}\1(?!`)")
 LINKS = (
     re.compile(r"\]\([ \t]{0,10}(?:<([^<>]{1,500})>|((?:[^\s()<>]|\([^\s()]{0,200}\)){1,500})(?=[\s)]))"),
-    re.compile(r"^[ \t]{0,3}\[(?!\^)[^\]]{1,300}\]:[ \t]{0,10}(?:<([^<>]{1,500})>|(\S{1,500}))"),
+    re.compile(r"^[ \t]{0,3}\[(?!\^)[^\]]{1,300}\]:[ \t]{0,10}"
+               r"(?:<([^<>]{1,500})>|(\S{1,500})(?=[ \t]{0,10}(?:$|[\"'(])))"),
     re.compile(r"\b(?:href|src)[ \t]{0,5}=[ \t]{0,5}(?:\"([^\"]{1,500})\"|'([^']{1,500})')", re.I),
 )
-CONTACT = re.compile(r"https?://|[\w.+-]{1,64}@[\w-]{1,63}\.\w|security/advisories|security tab"
-                     r"|private vulnerability reporting", re.I)
-USES = re.compile(r"(?:^|[{,])[ \t]*(?:-[ \t]+)?[\"']?uses[\"']?[ \t]*:[ \t]*[\"']?([^\s\"'#,}]+)")
+CONTACT = re.compile(
+    r"https?://|[\w.+-]{1,64}(?:@[\w-]{1,63}\.\w|[ \t]?[\[(]at[\])][ \t]?\w)|security/advisories"
+    r"|(?:open|create|file|submit|private)(?: an?)?(?: new| draft| private)?(?: github)? security advisory"
+    r"|\bsecurity[*_`\"'”’]{0,3} tab\b|private vulnerability reporting"
+    r"|[*_`\"'“‘]report a vulnerability[*_`\"'”’]|report a vulnerability button", re.I)
+USES = re.compile(r"(?:^|[{,])[ \t]*(?:-[ \t]+)?[\"']?uses[\"']?[ \t]*:[ \t]*(?:&\S{1,100}[ \t]+)?"
+                  r"[\"']?([^\s\"'#,}&*][^\s\"'#,}]*)")
+BLOCK = re.compile(r"[:-][ \t]+[|>][+\-0-9]{0,2}[ \t]*$")
 PINNED = re.compile(r"\./|[^@]+@[0-9a-fA-F]{40}$|docker://[^@]+@sha256:[0-9a-f]{64}$")
 TAGS = (
     ("site_canonical", re.compile(r"\brel\s*=\s*[\"']?canonical\b|\{%-?\s*seo\b", re.I), "site_url"),
     ("site_description", re.compile(r"\bname\s*=\s*[\"']?description\b|\{%-?\s*seo\b", re.I), "site_description"),
     ("site_social_image", re.compile(r"\b(?:property|name)\s*=\s*[\"']?og:image\b", re.I), None),
 )
-NOINDEX = re.compile(r"<meta\b[^>]{0,300}\bnoindex\b", re.I)
+LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[\s*)?([^<\s]*)")
+NOINDEX = re.compile(r"<meta\b(?=[^>]{0,300}\bname\s{0,9}=\s{0,9}[\"']?(?:robots|googlebot)\b)"
+                     r"[^>]{0,300}\bnoindex\b", re.I)
 
 
 def locate(root, relative):
@@ -143,7 +154,7 @@ def inspect_path(root, relative):
 
 
 def read(root, relative):
-    """(status, text). A folder, a link, or a large or unreadable file is unknown, never guessed."""
+    """(status, text). A folder, a link, or a large, binary or unreadable file is unknown, never guessed."""
     status = locate(root, relative)
     if status != "observed":
         return status, ""
@@ -152,7 +163,7 @@ def read(root, relative):
             data = handle.read(MAX_BYTES + 1)
     except OSError:
         return "unknown", ""
-    if len(data) > MAX_BYTES:
+    if len(data) > MAX_BYTES or b"\0" in data:  # UTF-16 or not text
         return "unknown", ""
     return "observed", data.decode("utf-8-sig", "replace").replace("\r\n", "\n")
 
@@ -176,8 +187,12 @@ def read_folder(root, folder, suffixes):
     return complete, found
 
 
-def resolve(root, target):
-    """observed, failed or unknown for a link to a file in the repository; None for any other link."""
+def resolve(root, target, listed):
+    """observed, failed or unknown for a link to a file in the repository; None for any other link.
+
+    `listed` keeps the names in each folder between calls.
+    """
+    target = html.unescape(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", target))
     if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|//|#|\?", target) or "{" in target:
         return None
     parts = []
@@ -192,7 +207,9 @@ def resolve(root, target):
     for part in parts:
         try:
             # Compare names, because some file systems open README.MD for readme.md and the web doesn't.
-            if normalize("NFC", part) not in {normalize("NFC", name) for name in os.listdir(current)}:
+            if current not in listed:
+                listed[current] = {normalize("NFC", name) for name in os.listdir(current)}
+            if normalize("NFC", part) not in listed[current]:
                 return "failed"
             current = current / part
             if current.is_symlink():
@@ -204,19 +221,22 @@ def resolve(root, target):
     return "observed"
 
 
-def prose(text):
-    """(line number, line) for the lines outside comments and fenced code."""
+def uncomment(text):
+    """The text without HTML comments. Every line keeps its number."""
     kept, at = [], 0
     while True:
         start = text.find("<!--", at)
         end = text.find("-->", start + 4) if start >= 0 else -1
         if end < 0:
-            kept.append(text[at:])
-            break
+            return "".join(kept) + text[at:]
         kept += [text[at:start], "\n" * text.count("\n", start, end)]
         at = end + 3
+
+
+def prose(text):
+    """(line number, line) for the lines outside comments and fenced code."""
     fence = ""
-    for number, line in enumerate("".join(kept).split("\n"), 1):
+    for number, line in enumerate(uncomment(text).split("\n"), 1):
         mark = FENCE.match(line)
         if fence:
             if mark and mark.group(1).startswith(fence) and not mark.group(2).strip():
@@ -256,8 +276,8 @@ def first_present(root, candidates):
 
 def readme_findings(root):
     caveat = "Looks only for a heading; whether the steps work is not verified."
-    link_caveat = ("Links to files in this repository only. Anchors and web addresses are not checked, and a file "
-                   "that git ignores still counts.")
+    link_caveat = ("Links to files in this repository only. Anchors and web addresses are not checked, a file that "
+                   "git ignores still counts, and so does a link shown in indented code.")
     status, path = first_present(root, READMES)
     text = ""
     if status == "observed":
@@ -268,7 +288,7 @@ def readme_findings(root):
         yield finding("readme_links", status, checked=READMES, caveat=link_caveat)
         return
     lines = list(prose(text))
-    headings, failed, complete, links = [], [], True, 0
+    headings, failed, complete, links, listed = [], [], True, 0, {}
     for (number, line), (_, below) in zip(lines, lines[1:] + [(0, "")]):
         match = HEADING.match(line)
         title = (match.group(1) or match.group(2) or "") if match else line[:300] if UNDERLINE.fullmatch(below) else ""
@@ -276,7 +296,7 @@ def readme_findings(root):
             headings.append("%s:%d" % (path, number))
         line = CODE.sub(" ", line)
         for target in (m.group(1) or m.group(2) for pattern in LINKS for m in pattern.finditer(line)):
-            result = resolve(root, target.strip())
+            result = resolve(root, target.strip(), listed)
             links += result is not None
             complete = complete and result != "unknown"
             if result == "failed":
@@ -291,7 +311,8 @@ def readme_findings(root):
 
 
 def security_finding(root):
-    caveat = "Looks for an address or a named private channel; whether anyone answers is not verified."
+    caveat = ("Any web or email address or named private channel counts, and one written in an unusual way is missed. "
+              "Whether anyone answers is not verified.")
     status, path = first_present(root, SECURITY)
     text = ""
     if status == "observed":
@@ -303,12 +324,23 @@ def security_finding(root):
                    checked=SECURITY, caveat=caveat)
 
 
+def yaml_lines(text):
+    """(line number, line) without comments and without the text under a key such as `run: |`."""
+    block = None
+    for number, line in enumerate(text.split("\n"), 1):
+        if block is not None and (not line.strip() or len(line) - len(line.lstrip(" ")) > block):
+            continue
+        line = re.split(r"(?:^|[ \t])#", line, maxsplit=1)[0]
+        block = len(re.match(r" *(?:- +)*", line).group()) if BLOCK.search(line) else None
+        yield number, line
+
+
 def workflow_finding(root):
     folder = ".github/workflows"
     caveat = "Reads `uses:` lines in workflow files only, not what the actions themselves call."
     complete, texts = read_folder(root, folder, (".yml", ".yaml"))
     failed = ["%s:%d" % (path, number) for path, text in texts
-              for number, line in enumerate(text.split("\n"), 1)
+              for number, line in yaml_lines(text)
               for value in USES.findall(line) if not PINNED.match(value)]
     if complete and not texts:
         return finding("workflow_pins", "not applicable", checked=[folder], caveat=caveat)
@@ -345,21 +377,26 @@ def manifest_finding(root):
         entries = []
     metadata = data.get("metadata")
     moved = isinstance(metadata, dict) and metadata.get("pluginRoot")
+    listed = {}
     for index, entry in enumerate(entries or []):
         label = "%s: plugins[%d]" % (market, index)
         if not isinstance(entry, dict):
             problems.append(label + " is not an object")
             continue
         source = entry.get("source")
-        if moved or not isinstance(source, str) or not source.startswith("./"):
+        if not isinstance(source, str):
             continue
-        result = resolve(root, source)
+        if moved or not source.startswith("./"):
+            complete = False
+            continue
+        result = resolve(root, source, listed)
         complete = complete and result != "unknown"
         if result in (None, "failed"):
             problems.append(label + " source folder not found in the repository")
         elif result == "observed":
             folder = source[2:].strip("/")
-            inner = load_manifest(root, "/".join(filter(None, (folder, plugin))), [])[1]
+            state, inner = load_manifest(root, "/".join(filter(None, (folder, plugin))), problems)
+            complete = complete and state != "unknown"
             if entry.get("version") and inner.get("version") and entry["version"] != inner["version"]:
                 problems.append(label + " version differs from its plugin.json")
     if set(statuses.values()) == {"missing"}:
@@ -369,18 +406,22 @@ def manifest_finding(root):
 
 
 def blocks_everyone(text):
-    """Line numbers of the rules in a robots.txt that keep every crawler out of the whole site."""
-    blocked, allowed, agents, in_rules = [], False, [], False
+    """Line numbers of the rules in a robots.txt that keep every crawler out of the whole site.
+
+    None when any rule lets a crawler or a folder in: that is a choice, not a leftover.
+    """
+    blocked, allowed, everyone, in_rules = [], False, False, False
     for number, line in enumerate(text.split("\n"), 1):
         name, _, value = (part.strip().lower() for part in line.split("#", 1)[0].partition(":"))
         if name == "user-agent":
-            agents = [value] if in_rules else agents + [value]
+            everyone = value == "*" or everyone and not in_rules
             in_rules = False
         elif name in ("allow", "disallow"):
             in_rules = True
-            if "*" in agents and value in ("/", "/*"):
-                allowed = allowed or name == "allow"
-                blocked += [number] if name == "disallow" else []
+            if name == "allow" and value or name == "disallow" and not value and not everyone:
+                allowed = True
+            elif name == "disallow" and everyone and value in ("/", "/*"):
+                blocked.append(number)
     return [] if allowed else blocked
 
 
@@ -406,7 +447,7 @@ def site_findings(root):
     texts, complete = {}, True
     for part in ("", "_layouts", "_includes"):
         done, found = read_folder(root, inside(part), (".html",))
-        texts.update(found)
+        texts.update((path, uncomment(text)) for path, text in found)
         complete = complete and done
     # Without its own page or layout, or with a page that borrows a theme's layout, the head is generated.
     own = layout in texts or not texts.get(index, "---").startswith("---")
@@ -423,17 +464,20 @@ def site_findings(root):
         # The `seo` tag writes an og:image only for pages that set one, so its presence settles nothing.
         by_tag = setting is None and any(re.search(r"\{%-?\s*seo\b", text) for text in texts.values())
         yield finding(key, "observed" if found else "missing" if own and complete and not by_tag else "unknown",
-                      found, checked, caveat)
+                      found, checked, caveat + " One page with the tag is enough, and its value is not checked.")
 
     path = inside("sitemap.xml")
     status, text = read(root, path)
-    evidence = [path] if status == "observed" else []
-    for match in re.finditer(r"<loc>\s*([^<\s]*)", text):
+    text, line, at, failed = uncomment(text), 1, 0, []
+    addresses = list(LOC.finditer(text))
+    for match in addresses:
+        line, at = line + text.count("\n", at, match.start()), match.start()
         if not re.match(r"https?://|\{[{%]", match.group(1)):
-            evidence = [] if status == "observed" else evidence
-            status = "failed"
-            evidence.append("%s:%d" % (path, text.count("\n", 0, match.start()) + 1))
-    if status == "missing" and "jekyll-sitemap" in read(root, inside("_config.yml"))[1]:
+            failed.append("%s:%d" % (path, line))
+    if status == "observed" and not addresses:  # no address in it: empty, or written by a template
+        status, failed = ("unknown", []) if "{" in text else (status, [path])
+    status, evidence = ("failed", failed) if failed else (status, [path] if status == "observed" else [])
+    if status == "missing" and re.search(r"^[^#\n]*jekyll-sitemap", read(root, inside("_config.yml"))[1], re.M):
         status, evidence = "observed", [inside("_config.yml")]
     elif status == "missing" and mkdocs != "missing":
         status = "unknown"

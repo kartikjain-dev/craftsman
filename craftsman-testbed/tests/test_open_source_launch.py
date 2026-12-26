@@ -1,11 +1,13 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "craftsman-plugin"
@@ -14,6 +16,7 @@ AUDIT = SKILL / "scripts/audit.py"
 ROUTER = PLUGIN / "hooks/userpromptsubmit-task-router"
 BASH = os.environ.get("CRAFTSMAN_TEST_BASH") or shutil.which("bash") or "/bin/bash"
 STATUSES = {"observed", "missing", "failed", "unknown", "not applicable"}
+LARGE = 512 * 1024 + 1
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 # Runs the audit with every network call, child process and write turned into an error.
@@ -141,7 +144,7 @@ class LaunchTests(unittest.TestCase):
                          (2, "", "Audit failed: directory unavailable.\n"))
 
     def test_large_or_unreadable_file_is_unknown(self):
-        self.assertEqual(self.one("readme_install", {"README.md": "x" * (512 * 1024 + 1)})[0], "unknown")
+        self.assertEqual(self.one("readme_install", {"README.md": "x" * LARGE})[0], "unknown")
         root = self.project({"README.md": "## Install\n"})
         os.chmod(root / "README.md", 0)
         try:
@@ -149,6 +152,48 @@ class LaunchTests(unittest.TestCase):
         except OSError:
             self.assertEqual(self.audit(root)[1]["readme_install"]["status"], "unknown")
         # An administrator or Windows can still read it, so there is nothing to check there.
+
+    def test_text_it_cannot_read_is_unknown(self):
+        for key, path, text in (("readme_install", "README.md", "## Install"),
+                                ("security_contact", "SECURITY.md", "a@example.com"),
+                                ("workflow_pins", ".github/workflows/ci.yml", "- uses: a/b@v4"),
+                                ("site_sitemap", "docs/sitemap.xml", "<loc>/a</loc>")):
+            root = self.project({path: "", "docs/index.html": ""})
+            (root / path).write_text(text, encoding="utf-16")
+            self.assertEqual(self.audit(root)[1][key]["status"], "unknown", key)
+
+    def test_one_unread_file_is_not_a_pass(self):
+        flows = {".github/workflows/a.yml": "- uses: a/b@%s" % SHA, ".github/workflows/b.yml": "x" * LARGE}
+        self.assertEqual(self.one("workflow_pins", flows)[0], "unknown")
+        flows[".github/workflows/a.yml"] = "- uses: a/b@v4"
+        self.assertEqual(self.one("workflow_pins", flows), ("failed", [".github/workflows/a.yml:1"]))
+
+    def test_links_inside_the_project_are_not_followed(self):
+        root = self.project({"README.md": "[a](b.md)", "a.md": "", "real.json": '{"name": "p"}',
+                             ".claude-plugin/x": ""})
+        try:
+            (root / "b.md").symlink_to(root / "a.md")
+            (root / ".claude-plugin/plugin.json").symlink_to(root / "real.json")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        findings = self.audit(root)[1]
+        self.assertEqual(findings["readme_links"]["status"], "unknown")
+        self.assertEqual(findings["plugin_manifest"]["status"], "unknown")
+
+    def test_long_lists_are_cut_and_say_so(self):
+        found = self.audit(self.project({"README.md": "[a](none.md)\n" * 25}))[1]["readme_links"]
+        self.assertEqual(len(found["evidence"]), 20)
+        self.assertIn(" 5 more not listed.", found["caveat"])
+
+    def test_a_folder_is_listed_once(self):
+        files = {"solutions/%d.md" % n: "" for n in range(30)}
+        files["README.md"] = "".join("[%d](solutions/%d.md)\n" % (n, n) for n in range(30))
+        root = self.project(files)
+        module = runpy.run_path(str(AUDIT))
+        with mock.patch("os.listdir", wraps=os.listdir) as listing:
+            found = {f["id"]: f["status"] for f in module["audit"](root)["findings"]}
+        self.assertEqual(found["readme_links"], "observed")
+        self.assertEqual([Path(call[0][0]).name for call in listing.call_args_list].count("solutions"), 1)
 
     def test_report_shape(self):
         for files in ({}, COMPLETE):
@@ -196,6 +241,8 @@ class LaunchTests(unittest.TestCase):
                 ("[a](docs/with%20space.md)", "observed", ["README.md"]),
                 ("[a](../../issues) [b](#here) [c](https://example.com/x) [d](mailto:a@b.c)", "not applicable", []),
                 ("```\n[a](none.md)\n```\n<!-- [b](none.md) -->\nUse `[c](none.md)`.", "not applicable", []),
+                (r"[a](docs/a\.md) <a href='docs/a&#46;md'>b</a>", "observed", ["README.md"]),
+                ("[Note]: some words, not a link", "not applicable", []),
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.one("readme_links", {
@@ -203,7 +250,7 @@ class LaunchTests(unittest.TestCase):
 
     def test_readme_install_heading(self):
         for text, status in (("## Getting started", "observed"), ("Install\n-------", "observed"),
-                             ("<h2>Quick start</h2>", "observed"), ("You can install it.", "missing"),
+                             ("<h2>Quick start</h2>", "observed"), ("## Build and run", "observed"), ("You can install it.", "missing"),
                              ("```\n# install\n```", "missing")):
             with self.subTest(text=text):
                 self.assertEqual(self.one("readme_install", {"README.md": text})[0], status)
@@ -212,6 +259,11 @@ class LaunchTests(unittest.TestCase):
         for text, status in (("Write to security@example.com", "observed"),
                              ("Use private vulnerability reporting.", "observed"),
                              ("See https://example.com/report", "observed"),
+                             ("Mail security [at] example [dot] com", "observed"),
+                             ("Open the **Security** tab.", "observed"),
+                             ('Use the "Report a vulnerability" button.', "observed"),
+                             ("Please open a private security advisory on GitHub.", "observed"),
+                             ("Report a vulnerability to us. We publish a security advisory later.", "failed"),
                              ("<!-- a@example.com -->\nTell us about any problem.", "failed")):
             with self.subTest(text=text):
                 self.assertEqual(self.one("security_contact", {"SECURITY.md": text})[0], status)
@@ -221,7 +273,11 @@ class LaunchTests(unittest.TestCase):
                              ("- uses: a/b@%s" % SHA, "observed"), ('- uses: "a/b@%s" # v4' % SHA, "observed"),
                              ("- uses: ./.github/actions/x", "observed"), ("- uses: docker://alpine:3", "failed"),
                              ("- uses: docker://alpine@sha256:%s" % ("a" * 64), "observed"),
-                             ("# - uses: a/b@v4", "observed")):
+                             ("# - uses: a/b@v4", "observed"), ("# was pinned, uses: a/b@v4", "observed"),
+                             ("- uses: &co a/b@%s\n  - uses: *co" % SHA, "observed"), ("- uses: &co a/b@v4", "failed"),
+                             ("- run: |\n      - uses: a/b@v4\n\n      x", "observed"),
+                             ("- run: |  # note\n      echo\n    uses: a/b@v4", "failed"),
+                             ("- run: >-\n      echo\n  - uses: a/b@v4", "failed")):
             with self.subTest(line=line):
                 self.assertEqual(self.one("workflow_pins", {".github/workflows/ci.yml": "steps:\n  " + line})[0], status)
         self.assertEqual(self.one("workflow_pins", {".github/workflows/ci.yml": "x:\n  - uses: a/b@v4"})[1],
@@ -238,6 +294,11 @@ class LaunchTests(unittest.TestCase):
                 ({market: entry(version="1.0.0"), plugin: good}, "observed"),
                 ({market: entry(version="2.0.0"), plugin: good}, "failed"),
                 ({market: entry()}, "failed"),
+                ({market: entry(), "p/a": ""}, "observed"),
+                ({market: entry(), plugin: "{ not json"}, "failed"), ({market: entry(), plugin: "[]"}, "failed"),
+                ({market: entry(), plugin: "{}"}, "failed"), ({market: entry(), plugin: " " * LARGE}, "unknown"),
+                ({market: entry(source="p"), plugin: good}, "unknown"),
+                ({market: entry(), plugin: good, ".claude-plugin/plugin.json": " " * LARGE}, "unknown"),
                 ({market: entry(source={"source": "github", "repo": "a/b"})}, "observed"),
                 ({market: "{"}, "failed"), ({market: "[]"}, "failed"), ({market: '{"name": "m"}'}, "failed"),
                 ({".claude-plugin/plugin.json": good}, "observed"),
@@ -261,20 +322,42 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(status("site_canonical", seo), "observed")
         self.assertEqual(status("site_social_image", seo), "unknown")
         self.assertEqual(status("site_canonical", {"site/app.js": ""}), "unknown")
+        self.assertEqual(status("site_sitemap", {"mkdocs.yml": "site_name: x\n"}), "unknown")
+        hidden = {"docs/index.html": "<!--\n" + COMPLETE["docs/index.html"] + "-->"}
+        for key in ("site_canonical", "site_description", "site_social_image"):
+            self.assertEqual(status(key, hidden), "missing", key)
 
     def test_sitemap_and_robots(self):
         page = {"docs/index.html": "<html></html>"}
-        for loc, status in (("/a", "failed"), ("https://example.com/a", "observed"), ("{{ site.url }}/a", "observed")):
-            with self.subTest(loc=loc):
-                self.assertEqual(self.one("site_sitemap", dict(page, **{"docs/sitemap.xml": "<loc>%s</loc>" % loc}))[0],
-                                 status)
+        good = "<loc>https://example.com/a</loc>"
+        for text, status, lines in (
+                ("<loc>/a</loc>", "failed", [1]), (good, "observed", []), ("<loc>{{ site.url }}/a</loc>", "observed", []),
+                ("<loc><![CDATA[https://example.com/a]]></loc>", "observed", []),
+                (good + "\n<!-- <loc>/a</loc>\n-->\n<loc>/b</loc>\n<loc>/c</loc>", "failed", [4, 5]),
+                ("", "failed", []), ("{% include urls.xml %}", "unknown", None)):
+            with self.subTest(text=text):
+                path = "docs/sitemap.xml"
+                evidence = [] if lines is None else ["%s:%d" % (path, n) for n in lines] or [path]
+                self.assertEqual(self.one("site_sitemap", dict(page, **{path: text})), (status, evidence))
+        for config, status in (("plugins:\n  - jekyll-sitemap\n", "observed"), ("# - jekyll-sitemap\n", "missing")):
+            self.assertEqual(self.one("site_sitemap", dict(page, **{"docs/_config.yml": config}))[0], status, config)
         for text, status in (("User-agent: *\nDisallow: /", "failed"), ("User-agent: *\nDisallow: /private", "observed"),
-                             ("User-agent: Bad\nDisallow: /", "observed"), ("User-agent: *\nDisallow:", "observed")):
+                             ("User-agent: Bad\nDisallow: /", "observed"), ("User-agent: *\nDisallow:", "observed"),
+                             ("User-agent: *\nUser-agent: Bad\nDisallow: /", "failed"),
+                             ("User-agent: *\nDisallow: /\nAllow: /", "observed"),
+                             ("User-agent: *\nDisallow: /\nAllow: /docs/", "observed"),
+                             ("User-agent: Good\nDisallow:\n\nUser-agent: *\nDisallow: /", "observed")):
             with self.subTest(text=text):
                 self.assertEqual(self.one("site_robots", dict(page, **{"docs/robots.txt": text}))[0], status)
         self.assertEqual(self.one("site_robots", page)[0], "not applicable")
         hidden = {"docs/index.html": '<html>\n<meta name="robots" content="noindex">'}
         self.assertEqual(self.one("site_robots", hidden), ("failed", ["docs/index.html:2"]))
+        tag = '<meta name="robots" content="noindex">'
+        for text, status in (("<!-- %s -->" % tag, "not applicable"), ("{%% if draft %%}%s{%% endif %%}" % tag, "unknown"),
+                             ('<meta name="description" content="how noindex works">', "not applicable"),
+                             ('<meta content="noindex" name="googlebot">', "failed")):
+            with self.subTest(text=text):
+                self.assertEqual(self.one("site_robots", {"docs/index.html": text})[0], status)
 
     def route(self, prompt):
         run = subprocess.run([BASH, str(ROUTER)], input=json.dumps({"prompt": prompt}), capture_output=True, text=True)

@@ -94,6 +94,7 @@ def upgrade(home, env):
     assert installed() == ["0.0.1"], f"older version: {installed()}"
     for path, text in manifests.items():
         path.write_text(text, encoding="utf-8")
+    assert installed() == ["0.0.1"], f"the list reads the source, so this test proves nothing: {installed()}"
     run(env, "claude", "plugin", "marketplace", "update", "craftsman")
     run(env, "claude", "plugin", "update", "craftsman@craftsman")
     assert installed() == [current], f"after the update: {installed()}, expected {current}"
