@@ -167,18 +167,28 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(self.one("workflow_pins", flows)[0], "unknown")
         flows[".github/workflows/a.yml"] = "- uses: a/b@v4"
         self.assertEqual(self.one("workflow_pins", flows), ("failed", [".github/workflows/a.yml:1"]))
+        many = {".github/workflows/%d.yml" % n: "name: x" for n in range(201)}
+        self.assertEqual(self.one("workflow_pins", many)[0], "unknown")
+        page, robots = {"docs/index.html": "<html></html>"}, {"docs/robots.txt": "User-agent: *\nAllow: /"}
+        self.assertEqual(self.one("site_canonical", dict(page, **{"docs/b.html": "x" * LARGE}))[0], "unknown")
+        self.assertEqual(self.one("site_sitemap", dict(page, **{"docs/_config.yml": "x" * LARGE}))[0], "unknown")
+        for files in (dict(page, **{"docs/robots.txt": "x" * LARGE}), {"docs/index.html": "x" * LARGE},
+                      dict(robots, **{"docs/index.html": "x" * LARGE}),
+                      dict(page, **dict(robots, **{"docs/_layouts/default.html": "x" * LARGE}))):
+            self.assertEqual(self.one("site_robots", files)[0], "unknown", sorted(files))
 
     def test_links_inside_the_project_are_not_followed(self):
         root = self.project({"README.md": "[a](b.md)", "a.md": "", "real.json": '{"name": "p"}',
-                             ".claude-plugin/x": ""})
+                             ".claude-plugin/x": "", ".github/workflows/x": ""})
         try:
             (root / "b.md").symlink_to(root / "a.md")
             (root / ".claude-plugin/plugin.json").symlink_to(root / "real.json")
+            (root / ".github/workflows/ci.yml").symlink_to(root / "a.md")
         except (OSError, NotImplementedError):
             self.skipTest("symlinks unavailable")
         findings = self.audit(root)[1]
-        self.assertEqual(findings["readme_links"]["status"], "unknown")
-        self.assertEqual(findings["plugin_manifest"]["status"], "unknown")
+        for key in ("readme_links", "plugin_manifest", "ci_config", "workflow_pins"):
+            self.assertEqual(findings[key]["status"], "unknown", key)
 
     def test_long_lists_are_cut_and_say_so(self):
         found = self.audit(self.project({"README.md": "[a](none.md)\n" * 25}))[1]["readme_links"]
@@ -242,15 +252,18 @@ class LaunchTests(unittest.TestCase):
                 ("[a](../../issues) [b](#here) [c](https://example.com/x) [d](mailto:a@b.c)", "not applicable", []),
                 ("```\n[a](none.md)\n```\n<!-- [b](none.md) -->\nUse `[c](none.md)`.", "not applicable", []),
                 (r"[a](docs/a\.md) <a href='docs/a&#46;md'>b</a>", "observed", ["README.md"]),
-                ("[Note]: some words, not a link", "not applicable", []),
+                ("[a](docs/x&notes.md)", "observed", ["README.md"]),
+                ("[Note]: some words, not a link", "not applicable", []), ("[Note]: don't", "failed", ["README.md:1"]),
+                ("[Note]: don't do this", "not applicable", []), ("[a]: docs/a.md 'Title'", "observed", ["README.md"]),
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.one("readme_links", {
-                    "README.md": text, "docs/a.md": "", "docs/with space.md": ""}), (status, lines))
+                    "README.md": text, "docs/a.md": "", "docs/with space.md": "", "docs/x&notes.md": ""}), (status, lines))
 
     def test_readme_install_heading(self):
         for text, status in (("## Getting started", "observed"), ("Install\n-------", "observed"),
-                             ("<h2>Quick start</h2>", "observed"), ("## Build and run", "observed"), ("You can install it.", "missing"),
+                             ("<h2>Quick start</h2>", "observed"), ("## Build and run", "observed"),
+                             ("## Running the tests", "missing"), ("You can install it.", "missing"),
                              ("```\n# install\n```", "missing")):
             with self.subTest(text=text):
                 self.assertEqual(self.one("readme_install", {"README.md": text})[0], status)
@@ -263,6 +276,9 @@ class LaunchTests(unittest.TestCase):
                              ("Open the **Security** tab.", "observed"),
                              ('Use the "Report a vulnerability" button.', "observed"),
                              ("Please open a private security advisory on GitHub.", "observed"),
+                             ("Use GitHub's private vulnerability\nreporting feature.", "observed"),
+                             ("Use the [Security](../../security) page.", "observed"),
+                             ("We take reports through GitHub security advisories.", "observed"),
                              ("Report a vulnerability to us. We publish a security advisory later.", "failed"),
                              ("<!-- a@example.com -->\nTell us about any problem.", "failed")):
             with self.subTest(text=text):
@@ -275,6 +291,8 @@ class LaunchTests(unittest.TestCase):
                              ("- uses: docker://alpine@sha256:%s" % ("a" * 64), "observed"),
                              ("# - uses: a/b@v4", "observed"), ("# was pinned, uses: a/b@v4", "observed"),
                              ("- uses: &co a/b@%s\n  - uses: *co" % SHA, "observed"), ("- uses: &co a/b@v4", "failed"),
+                             ('- {name: "Fix #1 #2", uses: a/b@v4}', "failed"), ("- - uses: a/b@v4", "failed"),
+                             ('- uses: "a/b@v4"', "failed"),
                              ("- run: |\n      - uses: a/b@v4\n\n      x", "observed"),
                              ("- run: |  # note\n      echo\n    uses: a/b@v4", "failed"),
                              ("- run: >-\n      echo\n  - uses: a/b@v4", "failed")):
@@ -297,7 +315,9 @@ class LaunchTests(unittest.TestCase):
                 ({market: entry(), "p/a": ""}, "observed"),
                 ({market: entry(), plugin: "{ not json"}, "failed"), ({market: entry(), plugin: "[]"}, "failed"),
                 ({market: entry(), plugin: "{}"}, "failed"), ({market: entry(), plugin: " " * LARGE}, "unknown"),
-                ({market: entry(source="p"), plugin: good}, "unknown"),
+                ({market: entry(source="p"), plugin: good}, "unknown"), ({market: entry(source="./p"), "p": ""}, "failed"),
+                ({market: json.dumps({"name": "m", "metadata": {"pluginRoot": "./x"}, "plugins": [
+                    {"name": "p", "source": "./p"}]}), plugin: good}, "unknown"),
                 ({market: entry(), plugin: good, ".claude-plugin/plugin.json": " " * LARGE}, "unknown"),
                 ({market: entry(source={"source": "github", "repo": "a/b"})}, "observed"),
                 ({market: "{"}, "failed"), ({market: "[]"}, "failed"), ({market: '{"name": "m"}'}, "failed"),
@@ -316,7 +336,8 @@ class LaunchTests(unittest.TestCase):
         # A theme or generator writes the head, so the source can't settle it.
         self.assertEqual(status("site_canonical", {"docs/index.md": "# Hi"}), "unknown")
         self.assertEqual(status("site_canonical", {"mkdocs.yml": "site_url: https://example.com\n"}), "observed")
-        self.assertEqual(status("site_canonical", {"mkdocs.yml": "site_name: x\n"}), "missing")
+        for text in ("site_name: x\n", 'site_url: ""\n', "site_url: # todo\n"):
+            self.assertEqual(status("site_canonical", {"mkdocs.yml": text}), "missing", text)
         self.assertEqual(status("site_social_image", {"mkdocs.yml": "site_name: x\n"}), "unknown")
         seo = {"docs/_config.yml": "", "docs/_layouts/default.html": "<head>{% seo %}</head>"}
         self.assertEqual(status("site_canonical", seo), "observed")
@@ -346,7 +367,9 @@ class LaunchTests(unittest.TestCase):
                              ("User-agent: *\nUser-agent: Bad\nDisallow: /", "failed"),
                              ("User-agent: *\nDisallow: /\nAllow: /", "observed"),
                              ("User-agent: *\nDisallow: /\nAllow: /docs/", "observed"),
-                             ("User-agent: Good\nDisallow:\n\nUser-agent: *\nDisallow: /", "observed")):
+                             ("User-agent: Good\nDisallow:\n\nUser-agent: *\nDisallow: /", "observed"),
+                             ("User-agent: Good\nDisallow: /x\n\nUser-agent: *\nDisallow: /", "observed"),
+                             ("User-agent: Bad\nDisallow: /\n\nUser-agent: *\nDisallow: /", "failed")):
             with self.subTest(text=text):
                 self.assertEqual(self.one("site_robots", dict(page, **{"docs/robots.txt": text}))[0], status)
         self.assertEqual(self.one("site_robots", page)[0], "not applicable")

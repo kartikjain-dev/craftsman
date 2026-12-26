@@ -97,21 +97,23 @@ FENCE = re.compile(r"[ \t]{0,20}(`{3,}|~{3,})(.*)")
 HEADING = re.compile(r"[ \t]{0,3}#{1,6}[ \t]+(.{1,300})|.{0,100}<h[1-6]\b[^>]{0,300}>(.{0,300})", re.I)
 UNDERLINE = re.compile(r"[ \t]{0,3}([-=~^\"'*+#])\1{2,}[ \t]*")
 INSTALL = re.compile(r"\b(install\w*|set[- ]?up|get(ting)? started|quick[- ]?start|usage|how to use|download"
-                     r"|build(ing)? and run\w*|build(ing)? from source|running)\b", re.I)
+                     r"|build(ing)? and run\w*|build(ing)? from source)\b", re.I)
 CODE = re.compile(r"(?<!`)(`{1,3})(?!`)[^`]{0,1000}\1(?!`)")
 LINKS = (
     re.compile(r"\]\([ \t]{0,10}(?:<([^<>]{1,500})>|((?:[^\s()<>]|\([^\s()]{0,200}\)){1,500})(?=[\s)]))"),
     re.compile(r"^[ \t]{0,3}\[(?!\^)[^\]]{1,300}\]:[ \t]{0,10}"
-               r"(?:<([^<>]{1,500})>|(\S{1,500})(?=[ \t]{0,10}(?:$|[\"'(])))"),
+               r"(?:<([^<>]{1,500})>|(\S{1,500})(?=[ \t]{0,10}$|[ \t]{1,10}[\"'(]))"),
     re.compile(r"\b(?:href|src)[ \t]{0,5}=[ \t]{0,5}(?:\"([^\"]{1,500})\"|'([^']{1,500})')", re.I),
 )
 CONTACT = re.compile(
     r"https?://|[\w.+-]{1,64}(?:@[\w-]{1,63}\.\w|[ \t]?[\[(]at[\])][ \t]?\w)|security/advisories"
-    r"|(?:open|create|file|submit|private)(?: an?)?(?: new| draft| private)?(?: github)? security advisory"
+    r"|(?:open|create|file|submit|use|via|through|private|github)(?: an?| the)?(?: new| draft| private)?"
+    r"(?: github(?:'s)?)? security advisor(?:y|ies)\b|\]\([^\s()]{0,300}/security/?\)"
     r"|\bsecurity[*_`\"'”’]{0,3} tab\b|private vulnerability reporting"
     r"|[*_`\"'“‘]report a vulnerability[*_`\"'”’]|report a vulnerability button", re.I)
-USES = re.compile(r"(?:^|[{,])[ \t]*(?:-[ \t]+)?[\"']?uses[\"']?[ \t]*:[ \t]*(?:&\S{1,100}[ \t]+)?"
+USES = re.compile(r"(?:^|[{,])[ \t]*(?:-[ \t]+)*[\"']?uses[\"']?[ \t]*:[ \t]*(?:&\S{1,100}[ \t]+)?"
                   r"[\"']?([^\s\"'#,}&*][^\s\"'#,}]*)")
+QUOTED_OR_COMMENT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:^|[ \t])#.*")
 BLOCK = re.compile(r"[:-][ \t]+[|>][+\-0-9]{0,2}[ \t]*$")
 PINNED = re.compile(r"\./|[^@]+@[0-9a-fA-F]{40}$|docker://[^@]+@sha256:[0-9a-f]{64}$")
 TAGS = (
@@ -147,8 +149,10 @@ def inspect_path(root, relative):
         if not (root / relative).is_dir():
             return "missing"
         allowed = (".yml", ".yaml") if relative.endswith("workflows") else (".yml", ".yaml", ".md")
-        return "observed" if any(p.suffix in allowed and not p.is_symlink() and p.is_file()
-                                 for p in (root / relative).iterdir()) else "missing"
+        found = [p for p in (root / relative).iterdir() if p.suffix in allowed]
+        if any(p.is_file() and not p.is_symlink() for p in found):
+            return "observed"
+        return "unknown" if any(p.is_symlink() for p in found) else "missing"
     except OSError:
         return "unknown"
 
@@ -192,7 +196,8 @@ def resolve(root, target, listed):
 
     `listed` keeps the names in each folder between calls.
     """
-    target = html.unescape(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", target))
+    target = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", target)
+    target = re.sub(r"&#?\w{1,32};", lambda match: html.unescape(match.group()), target)
     if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|//|#|\?", target) or "{" in target:
         return None
     parts = []
@@ -318,7 +323,11 @@ def security_finding(root):
     if status == "observed":
         status, text = read(root, path)
     if status == "observed":
-        found = ["%s:%d" % (path, n) for n, line in prose(text) if CONTACT.search(line)]
+        lines = list(prose(text))
+        # A sentence can wrap, so when no line has a contact, look at each line with the next one.
+        found = ["%s:%d" % (path, n) for n, line in lines if CONTACT.search(line)] or [
+            "%s:%d" % (path, n) for (n, line), (_, below) in zip(lines, lines[1:])
+            if CONTACT.search(line.rstrip() + " " + below.strip())]
         return finding("security_contact", "observed" if found else "failed", found or [path], [path], caveat)
     return finding("security_contact", "not applicable" if status == "missing" else "unknown",
                    checked=SECURITY, caveat=caveat)
@@ -330,14 +339,15 @@ def yaml_lines(text):
     for number, line in enumerate(text.split("\n"), 1):
         if block is not None and (not line.strip() or len(line) - len(line.lstrip(" ")) > block):
             continue
-        line = re.split(r"(?:^|[ \t])#", line, maxsplit=1)[0]
+        line = QUOTED_OR_COMMENT.sub(lambda match: match.group() if match.group()[0] in "\"'" else "", line)
         block = len(re.match(r" *(?:- +)*", line).group()) if BLOCK.search(line) else None
         yield number, line
 
 
 def workflow_finding(root):
     folder = ".github/workflows"
-    caveat = "Reads `uses:` lines in workflow files only, not what the actions themselves call."
+    caveat = ("Reads `uses:` lines in workflow files only, not what the actions themselves call. A value on the line "
+              "below its `uses:` is missed.")
     complete, texts = read_folder(root, folder, (".yml", ".yaml"))
     failed = ["%s:%d" % (path, number) for path, text in texts
               for number, line in yaml_lines(text)
@@ -393,6 +403,8 @@ def manifest_finding(root):
         complete = complete and result != "unknown"
         if result in (None, "failed"):
             problems.append(label + " source folder not found in the repository")
+        elif result == "observed" and not (root / source).is_dir():
+            problems.append(label + " source is not a folder")
         elif result == "observed":
             folder = source[2:].strip("/")
             state, inner = load_manifest(root, "/".join(filter(None, (folder, plugin))), problems)
@@ -408,21 +420,23 @@ def manifest_finding(root):
 def blocks_everyone(text):
     """Line numbers of the rules in a robots.txt that keep every crawler out of the whole site.
 
-    None when any rule lets a crawler or a folder in: that is a choice, not a leftover.
+    None when some rule lets a crawler or a folder in: that is a choice, not a leftover.
     """
-    blocked, allowed, everyone, in_rules = [], False, False, False
+    groups, blocked = [], []
     for number, line in enumerate(text.split("\n"), 1):
         name, _, value = (part.strip().lower() for part in line.split("#", 1)[0].partition(":"))
         if name == "user-agent":
-            everyone = value == "*" or everyone and not in_rules
-            in_rules = False
-        elif name in ("allow", "disallow"):
-            in_rules = True
-            if name == "allow" and value or name == "disallow" and not value and not everyone:
-                allowed = True
-            elif name == "disallow" and everyone and value in ("/", "/*"):
-                blocked.append(number)
-    return [] if allowed else blocked
+            if not groups or groups[-1][1]:
+                groups.append((set(), []))
+            groups[-1][0].add(value)
+        elif name in ("allow", "disallow") and groups:
+            groups[-1][1].append((number, name, value))
+    for agents, rules in groups:
+        everything = [number for number, name, value in rules if name == "disallow" and value in ("/", "/*")]
+        if any(name == "allow" and value for _, name, value in rules) or agents - {"*"} and not everything:
+            return []
+        blocked += everything if "*" in agents else []
+    return blocked
 
 
 def site_findings(root):
@@ -454,10 +468,11 @@ def site_findings(root):
     checked = [inside("*.html"), inside("_layouts/*.html"), inside("_includes/*.html")]
     for key, pattern, setting in TAGS:
         if mkdocs != "missing":
-            match = setting and re.search(r"^%s:[ \t]*\S" % setting, config, re.M)
+            match = setting and re.search(r"^%s:[ \t]*[\"']?[^\s\"'#]" % setting, config, re.M)
             line = config.count("\n", 0, match.start()) + 1 if match else 0
             status = "observed" if match else "missing" if setting and mkdocs == "observed" else "unknown"
-            yield finding(key, status, ["mkdocs.yml:%d" % line] if match else [], ["mkdocs.yml"], caveat)
+            yield finding(key, status, ["mkdocs.yml:%d" % line] if match else [], ["mkdocs.yml"],
+                          caveat + " The value is not checked.")
             continue
         found = ["%s:%d" % (path, text.count("\n", 0, m.start()) + 1)
                  for path, text in texts.items() for m in [pattern.search(text)] if m]
@@ -477,10 +492,12 @@ def site_findings(root):
     if status == "observed" and not addresses:  # no address in it: empty, or written by a template
         status, failed = ("unknown", []) if "{" in text else (status, [path])
     status, evidence = ("failed", failed) if failed else (status, [path] if status == "observed" else [])
-    if status == "missing" and re.search(r"^[^#\n]*jekyll-sitemap", read(root, inside("_config.yml"))[1], re.M):
-        status, evidence = "observed", [inside("_config.yml")]
-    elif status == "missing" and mkdocs != "missing":
-        status = "unknown"
+    if status == "missing":
+        state, config = read(root, inside("_config.yml"))
+        if re.search(r"^[^#\n]*jekyll-sitemap", config, re.M):
+            status, evidence = "observed", [inside("_config.yml")]
+        elif state == "unknown" or mkdocs != "missing":
+            status = "unknown"
     yield finding("site_sitemap", status, evidence, [path], caveat + " A small, well-linked site may not need one.")
 
     path = inside("robots.txt")
@@ -488,6 +505,7 @@ def site_findings(root):
     failed = ["%s:%d" % (path, number) for number in blocks_everyone(text)]
     evidence, complete = [path] if status == "observed" else [], status != "unknown"
     for page in (index, layout):
+        complete = complete and (page in texts or locate(root, page) == "missing")
         match = NOINDEX.search(texts.get(page, ""))
         if match and "{%" in texts[page]:
             complete = False  # a template may add it to some pages only
