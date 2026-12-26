@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 from unicodedata import normalize
 from urllib.parse import unquote
 
@@ -107,13 +108,15 @@ LINKS = (
 )
 CONTACT = re.compile(
     r"https?://|[\w.+-]{1,64}(?:@[\w-]{1,63}\.\w|[ \t]?[\[(]at[\])][ \t]?\w)|security/advisories"
-    r"|(?:open|create|file|submit|use|via|through|private|github)(?: an?| the)?(?: new| draft| private)?"
-    r"(?: github(?:'s)?)? security advisor(?:y|ies)\b|\]\([^\s()]{0,300}/security/?\)"
+    r"|\b(?:open|create|file|submit|use|private"
+    r"|(?:report|disclos|send|vulnerability|vulnerabilities|issue)[^.]{0,80} (?:via|through|using))"
+    r"(?: an?| the)?(?: new| draft| private)?(?: github(?:'s)?)? security advisor(?:y|ies)\b"
+    r"|\]\((?:(?:\.\./){2,9}|/[\w.-]{1,100}/[\w.-]{1,100}/)security/?\)"
     r"|\bsecurity[*_`\"'”’]{0,3} tab\b|private vulnerability reporting"
     r"|[*_`\"'“‘]report a vulnerability[*_`\"'”’]|report a vulnerability button", re.I)
 USES = re.compile(r"(?:^|[{,])[ \t]*(?:-[ \t]+)*[\"']?uses[\"']?[ \t]*:[ \t]*(?:&\S{1,100}[ \t]+)?"
                   r"[\"']?([^\s\"'#,}&*][^\s\"'#,}]*)")
-QUOTED_OR_COMMENT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:^|[ \t])#.*")
+QUOTED_OR_COMMENT = re.compile(r"(?<![^\s\[{,:])(?:\"[^\"]*\"|'[^']*')|(?:^|[ \t])#.*")
 BLOCK = re.compile(r"[:-][ \t]+[|>][+\-0-9]{0,2}[ \t]*$")
 PINNED = re.compile(r"\./|[^@]+@[0-9a-fA-F]{40}$|docker://[^@]+@sha256:[0-9a-f]{64}$")
 TAGS = (
@@ -124,6 +127,22 @@ TAGS = (
 LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[\s*)?([^<\s]*)")
 NOINDEX = re.compile(r"<meta\b(?=[^>]{0,300}\bname\s{0,9}=\s{0,9}[\"']?(?:robots|googlebot)\b)"
                      r"[^>]{0,300}\bnoindex\b", re.I)
+LIQUID_COMMENT = re.compile(r"\{%-?[ \t]{0,9}(end)?comment[ \t]{0,9}-?%\}")
+INCLUDE = re.compile(r"\{%-?\s{0,9}include(?:_cached|_relative)?\s{1,9}[\"']?([^\s\"'%}]{1,200})")
+LAYOUT = re.compile(r"^layout:[ \t]*[\"']?(?!(?:null|none|false)\b)([^\s\"'#~]{1,200})", re.M)
+
+
+def kind(path):
+    """file, folder, missing or unknown. A link is unknown, and so is a path that can't be looked at."""
+    try:
+        mode = os.lstat(path).st_mode  # Path.exists() can't tell a closed folder from an absent one
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return "missing"
+    except OSError:
+        return "unknown"
+    if stat.S_ISLNK(mode):
+        return "unknown"
+    return "folder" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "missing"
 
 
 def locate(root, relative):
@@ -131,30 +150,24 @@ def locate(root, relative):
     current = root
     for part in Path(relative).parts:
         current = current / part
-        try:
-            if current.is_symlink():
-                return "unknown"
-            if not current.exists():
-                return "missing"
-        except OSError:
-            return "unknown"
-    return "observed" if current.is_file() or current.is_dir() else "missing"
+        result = kind(current)
+        if result in ("missing", "unknown"):
+            return result
+    return "observed"
 
 
 def inspect_path(root, relative):
     status = locate(root, relative)
     if status != "observed" or relative not in (".github/workflows", ".github/ISSUE_TEMPLATE"):
         return status
+    allowed = (".yml", ".yaml") if relative.endswith("workflows") else (".yml", ".yaml", ".md")
     try:
-        if not (root / relative).is_dir():
-            return "missing"
-        allowed = (".yml", ".yaml") if relative.endswith("workflows") else (".yml", ".yaml", ".md")
-        found = [p for p in (root / relative).iterdir() if p.suffix in allowed]
-        if any(p.is_file() and not p.is_symlink() for p in found):
-            return "observed"
-        return "unknown" if any(p.is_symlink() for p in found) else "missing"
+        found = [kind(p) for p in (root / relative).iterdir() if p.suffix in allowed]
+    except NotADirectoryError:
+        return "missing"
     except OSError:
         return "unknown"
+    return "observed" if "file" in found else "unknown" if "unknown" in found else "missing"
 
 
 def read(root, relative):
@@ -217,7 +230,7 @@ def resolve(root, target, listed):
             if normalize("NFC", part) not in listed[current]:
                 return "failed"
             current = current / part
-            if current.is_symlink():
+            if kind(current) == "unknown":
                 return "unknown"
         except NotADirectoryError:
             return "failed"
@@ -236,6 +249,11 @@ def uncomment(text):
             return "".join(kept) + text[at:]
         kept += [text[at:start], "\n" * text.count("\n", start, end)]
         at = end + 3
+
+
+def source_text(text):
+    """A page's source without HTML or Liquid comments."""
+    return uncomment(LIQUID_COMMENT.sub(lambda match: "-->" if match.group(1) else "<!--", text))
 
 
 def prose(text):
@@ -403,7 +421,7 @@ def manifest_finding(root):
         complete = complete and result != "unknown"
         if result in (None, "failed"):
             problems.append(label + " source folder not found in the repository")
-        elif result == "observed" and not (root / source).is_dir():
+        elif result == "observed" and kind(root / source) != "folder":
             problems.append(label + " source is not a folder")
         elif result == "observed":
             folder = source[2:].strip("/")
@@ -420,9 +438,9 @@ def manifest_finding(root):
 def blocks_everyone(text):
     """Line numbers of the rules in a robots.txt that keep every crawler out of the whole site.
 
-    None when some rule lets a crawler or a folder in: that is a choice, not a leftover.
+    None when another rule lets some crawler or folder in: that can be a choice, so a person has to decide.
     """
-    groups, blocked = [], []
+    groups, blocked, some = [], [], False
     for number, line in enumerate(text.split("\n"), 1):
         name, _, value = (part.strip().lower() for part in line.split("#", 1)[0].partition(":"))
         if name == "user-agent":
@@ -433,10 +451,36 @@ def blocks_everyone(text):
             groups[-1][1].append((number, name, value))
     for agents, rules in groups:
         everything = [number for number, name, value in rules if name == "disallow" and value in ("/", "/*")]
-        if any(name == "allow" and value for _, name, value in rules) or agents - {"*"} and not everything:
-            return []
+        some = some or any(name == "allow" and value for _, name, value in rules)
+        some = some or bool(agents - {"*"} and not everything)
         blocked += everything if "*" in agents else []
-    return blocked
+    return None if blocked and some else blocked
+
+
+def follow(root, folder, texts, starts):
+    """(pages, all of them were read) for the starting pages and every layout and include they use.
+
+    Adds the text of each page to `texts`. One that is not in the checkout comes from a theme.
+    """
+    pages, named = list(starts), set()
+    for page in pages:  # grows while it runs
+        if page not in texts:
+            state, text = read(root, page)
+            if state != "observed":
+                continue
+            texts[page] = source_text(text)
+        text = texts[page]
+        front = text.split("\n---", 1)[0] if text.startswith("---") else ""
+        used = ["_layouts/%s.html" % name for name in LAYOUT.findall(front)]
+        used += ["_includes/" + name for name in INCLUDE.findall(text)]
+        for name in dict.fromkeys(used):
+            usable = re.fullmatch(r"[\w./-]+", name) and ".." not in name
+            path = "/".join(filter(None, (folder, name))) if usable else ""
+            named.add(path)
+            if path and path not in pages and len(pages) < MAX_FILES:
+                pages.append(path)
+    return pages, named <= set(pages) and all(
+        page in texts or page not in named and locate(root, page) == "missing" for page in pages)
 
 
 def site_findings(root):
@@ -461,10 +505,11 @@ def site_findings(root):
     texts, complete = {}, True
     for part in ("", "_layouts", "_includes"):
         done, found = read_folder(root, inside(part), (".html",))
-        texts.update((path, uncomment(text)) for path, text in found)
+        texts.update((path, source_text(text)) for path, text in found)
         complete = complete and done
     # Without its own page or layout, or with a page that borrows a theme's layout, the head is generated.
-    own = layout in texts or not texts.get(index, "---").startswith("---")
+    pages, followed = follow(root, folder, texts, (index, layout))
+    own = followed and (layout in texts or not texts.get(index, "---").startswith("---"))
     checked = [inside("*.html"), inside("_layouts/*.html"), inside("_includes/*.html")]
     for key, pattern, setting in TAGS:
         if mkdocs != "missing":
@@ -502,19 +547,25 @@ def site_findings(root):
 
     path = inside("robots.txt")
     status, text = read(root, path)
-    failed = ["%s:%d" % (path, number) for number in blocks_everyone(text)]
-    evidence, complete = [path] if status == "observed" else [], status != "unknown"
-    for page in (index, layout):
-        complete = complete and (page in texts or locate(root, page) == "missing")
+    blocked = blocks_everyone(text)
+    failed = ["%s:%d" % (path, number) for number in blocked or []]
+    evidence = [path] if status == "observed" else []
+    complete = followed and status != "unknown" and blocked is not None
+    for page in pages:
         match = NOINDEX.search(texts.get(page, ""))
-        if match and "{%" in texts[page]:
+        if not match:
+            continue
+        place = "%s:%d" % (page, texts[page].count("\n", 0, match.start()) + 1)
+        if "{%" in texts[page] or page.startswith(inside("_includes/")):
             complete = False  # a template may add it to some pages only
-        elif match:
-            failed.append("%s:%d" % (page, texts[page].count("\n", 0, match.start()) + 1))
+            evidence.append(place)
+        else:
+            failed.append(place)
     status, evidence = verdict(failed, complete, evidence)
     yield finding("site_robots", status if evidence or status == "unknown" else "not applicable", evidence,
-                  [path, index, layout], caveat + " Optional. A robots.txt counts only at the root of its host, so one "
-                  "on a project site such as name.github.io/project has no effect.")
+                  [path, index, layout, inside("_includes/*")], caveat + " A theme's own files are not seen either. "
+                  "Optional. A robots.txt counts only at the root of its host, so one on a project site such as "
+                  "name.github.io/project has no effect.")
 
 
 def audit(root):
