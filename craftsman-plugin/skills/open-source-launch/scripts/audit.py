@@ -108,12 +108,13 @@ LINKS = (
 )
 CONTACT = re.compile(
     r"https?://|[\w.+-]{1,64}(?:@[\w-]{1,63}\.\w|[ \t]?[\[(]at[\])][ \t]?\w)|security/advisories"
-    r"|\b(?:open|create|file|submit|use|private"
-    r"|(?:report|disclos|send|vulnerability|vulnerabilities|issue)[^.]{0,80} (?:via|through|using))"
+    r"|\b(?:open|opening|create|creating|file|filing|submit|submitting|use|private"
+    r"|(?:report|disclos|send|submit|contact)[^.]{0,80} (?:via|through|using))"
     r"(?: an?| the)?(?: new| draft| private)?(?: github(?:'s)?)? security advisor(?:y|ies)\b"
     r"|\]\((?:(?:\.\./){2,9}|/[\w.-]{1,100}/[\w.-]{1,100}/)security/?\)"
     r"|\bsecurity[*_`\"'”’]{0,3} tab\b|private vulnerability reporting"
     r"|[*_`\"'“‘]report a vulnerability[*_`\"'”’]|report a vulnerability button", re.I)
+ADVISORY = re.compile(r"\bsecurity advisor(?:y|ies)\b", re.I)
 USES = re.compile(r"(?:^|[{,])[ \t]*(?:-[ \t]+)*[\"']?uses[\"']?[ \t]*:[ \t]*(?:&\S{1,100}[ \t]+)?"
                   r"[\"']?([^\s\"'#,}&*][^\s\"'#,}]*)")
 QUOTED_OR_COMMENT = re.compile(r"(?<![^\s\[{,:])(?:\"[^\"]*\"|'[^']*')|(?:^|[ \t])#.*")
@@ -126,7 +127,7 @@ TAGS = (
 )
 LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[\s*)?([^<\s]*)")
 NOINDEX = re.compile(r"<meta\b(?=[^>]{0,300}\bname\s{0,9}=\s{0,9}[\"']?(?:robots|googlebot)\b)"
-                     r"[^>]{0,300}\bnoindex\b", re.I)
+                     r"[^>]{0,300}(?:\bnoindex\b|\{\{|\bcontent\s{0,9}=\s{0,9}[\"']?\s{0,9}none\b)", re.I)
 LIQUID_COMMENT = re.compile(r"\{%-?[ \t]{0,9}(end)?comment[ \t]{0,9}-?%\}")
 INCLUDE = re.compile(r"\{%-?\s{0,9}include(?:_cached|_relative)?\s{1,9}[\"']?([^\s\"'%}]{1,200})")
 LAYOUT = re.compile(r"^layout:[ \t]*[\"']?(?!(?:null|none|false)\b)([^\s\"'#~]{1,200})", re.M)
@@ -252,8 +253,15 @@ def uncomment(text):
 
 
 def source_text(text):
-    """A page's source without HTML or Liquid comments."""
-    return uncomment(LIQUID_COMMENT.sub(lambda match: "-->" if match.group(1) else "<!--", text))
+    """A page's source without Liquid or HTML comments. Every line keeps its number."""
+    kept, at, start = [], 0, None
+    for match in LIQUID_COMMENT.finditer(text):
+        if not match.group(1):
+            start = match.start() if start is None else start
+        elif start is not None:
+            kept += [text[at:start], "\n" * text.count("\n", start, match.end())]
+            at, start = match.end(), None
+    return uncomment("".join(kept) + text[at:])
 
 
 def prose(text):
@@ -335,18 +343,22 @@ def readme_findings(root):
 
 def security_finding(root):
     caveat = ("Any web or email address or named private channel counts, and one written in an unusual way is missed. "
-              "Whether anyone answers is not verified.")
+              "Unknown means that it mentions advisories, but not clearly how to report. Whether anyone answers is not "
+              "verified.")
     status, path = first_present(root, SECURITY)
     text = ""
     if status == "observed":
         status, text = read(root, path)
     if status == "observed":
         lines = list(prose(text))
-        # A sentence can wrap, so when no line has a contact, look at each line with the next one.
-        found = ["%s:%d" % (path, n) for n, line in lines if CONTACT.search(line)] or [
-            "%s:%d" % (path, n) for (n, line), (_, below) in zip(lines, lines[1:])
-            if CONTACT.search(line.rstrip() + " " + below.strip())]
-        return finding("security_contact", "observed" if found else "failed", found or [path], [path], caveat)
+        # A sentence can wrap, so when no line matches, look at each line with the next one.
+        pairs = [(n, line.rstrip() + " " + below.strip()) for (n, line), (_, below) in zip(lines, lines[1:])]
+        for pattern, status in ((CONTACT, "observed"), (ADVISORY, "unknown")):
+            for part in (lines, pairs):
+                found = ["%s:%d" % (path, n) for n, line in part if pattern.search(line)]
+                if found:
+                    return finding("security_contact", status, found, [path], caveat)
+        return finding("security_contact", "failed", [path], [path], caveat)
     return finding("security_contact", "not applicable" if status == "missing" else "unknown",
                    checked=SECURITY, caveat=caveat)
 
@@ -436,7 +448,7 @@ def manifest_finding(root):
 
 
 def blocks_everyone(text):
-    """Line numbers of the rules in a robots.txt that keep every crawler out of the whole site.
+    """Line numbers of the rules in a robots.txt that keep every crawler, or Google's, out of the whole site.
 
     None when another rule lets some crawler or folder in: that can be a choice, so a person has to decide.
     """
@@ -453,7 +465,7 @@ def blocks_everyone(text):
         everything = [number for number, name, value in rules if name == "disallow" and value in ("/", "/*")]
         some = some or any(name == "allow" and value for _, name, value in rules)
         some = some or bool(agents - {"*"} and not everything)
-        blocked += everything if "*" in agents else []
+        blocked += everything if agents & {"*", "googlebot"} else []
     return None if blocked and some else blocked
 
 
@@ -508,9 +520,12 @@ def site_findings(root):
         texts.update((path, source_text(text)) for path, text in found)
         complete = complete and done
     # Without its own page or layout, or with a page that borrows a theme's layout, the head is generated.
-    pages, followed = follow(root, folder, texts, (index, layout))
+    starts = (index, inside("index.md"), inside("index.markdown"), layout)
+    pages, followed = follow(root, folder, texts, starts)
     own = followed and (layout in texts or not texts.get(index, "---").startswith("---"))
     checked = [inside("*.html"), inside("_layouts/*.html"), inside("_includes/*.html")]
+    markdown = (".md", ".markdown")  # may show a tag as an example
+    sources = {path: text for path, text in texts.items() if not path.endswith(markdown)}
     for key, pattern, setting in TAGS:
         if mkdocs != "missing":
             match = setting and re.search(r"^%s:[ \t]*[\"']?[^\s\"'#]" % setting, config, re.M)
@@ -520,9 +535,9 @@ def site_findings(root):
                           caveat + " The value is not checked.")
             continue
         found = ["%s:%d" % (path, text.count("\n", 0, m.start()) + 1)
-                 for path, text in texts.items() for m in [pattern.search(text)] if m]
+                 for path, text in sources.items() for m in [pattern.search(text)] if m]
         # The `seo` tag writes an og:image only for pages that set one, so its presence settles nothing.
-        by_tag = setting is None and any(re.search(r"\{%-?\s*seo\b", text) for text in texts.values())
+        by_tag = setting is None and any(re.search(r"\{%-?\s*seo\b", text) for text in sources.values())
         yield finding(key, "observed" if found else "missing" if own and complete and not by_tag else "unknown",
                       found, checked, caveat + " One page with the tag is enough, and its value is not checked.")
 
@@ -547,7 +562,7 @@ def site_findings(root):
 
     path = inside("robots.txt")
     status, text = read(root, path)
-    blocked = blocks_everyone(text)
+    blocked = None if "{%" in text else blocks_everyone(text)
     failed = ["%s:%d" % (path, number) for number in blocked or []]
     evidence = [path] if status == "observed" else []
     complete = followed and status != "unknown" and blocked is not None
@@ -556,16 +571,18 @@ def site_findings(root):
         if not match:
             continue
         place = "%s:%d" % (page, texts[page].count("\n", 0, match.start()) + 1)
-        if "{%" in texts[page] or page.startswith(inside("_includes/")):
-            complete = False  # a template may add it to some pages only
+        if "{%" in texts[page] or "{{" in match.group() or page.startswith(inside("_includes/")) \
+                or page.endswith(markdown):
+            complete = False  # a template may add it to some pages only, or the page only shows it
             evidence.append(place)
         else:
             failed.append(place)
     status, evidence = verdict(failed, complete, evidence)
     yield finding("site_robots", status if evidence or status == "unknown" else "not applicable", evidence,
-                  [path, index, layout, inside("_includes/*")], caveat + " A theme's own files are not seen either. "
-                  "Optional. A robots.txt counts only at the root of its host, so one on a project site such as "
-                  "name.github.io/project has no effect.")
+                  [path, *starts, inside("_includes/*")], caveat + " A theme's own files are not seen either. Looks "
+                  "at the home page, the default layout and the files they name, not at other pages or at layouts set "
+                  "in _config.yml. Optional. A robots.txt counts only at the root of its host, so one on a project "
+                  "site such as name.github.io/project has no effect.")
 
 
 def audit(root):
