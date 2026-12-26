@@ -186,7 +186,7 @@ notice.
 
 ### `/craftsman:launch [audit|website|seo|competitors|distribute|evidence|growth|status]`
 
-Read-only launch assessment by default. Uses the open-source-launch skill and a local presence-only inventory helper. External actions require scoped approval. In Codex, invoke the exported skill directly; slash commands are not exported.
+Read-only launch assessment by default. Uses the open-source-launch skill and a local, read-only audit helper that checks which files exist and a few things inside them. External actions require scoped approval. In Codex, invoke the exported skill directly; slash commands are not exported.
 
 ### `/craftsman:init`
 

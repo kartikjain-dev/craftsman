@@ -72,6 +72,31 @@ def claude(home, env):
     assert "craftsman@craftsman" not in run(env, "claude", "plugin", "list"), "still listed after uninstall"
     run(env, "claude", "plugin", "marketplace", "remove", "craftsman")
     assert "craftsman" not in run(env, "claude", "plugin", "marketplace", "list"), "marketplace still listed"
+    upgrade(home, env)
+
+
+def upgrade(home, env):
+    """Install these files under an older version number, put the real number back, and update."""
+    source = home / "marketplace"
+    for part in (".claude-plugin", PLUGIN.name):
+        shutil.copytree(REPO / part, source / part)
+    manifests = {p: p.read_text(encoding="utf-8") for p in (
+        source / ".claude-plugin/marketplace.json", source / PLUGIN.name / ".claude-plugin/plugin.json")}
+    current = json.loads(manifests[source / PLUGIN.name / ".claude-plugin/plugin.json"])["version"]
+
+    def installed():
+        plugins = json.loads(run(env, "claude", "plugin", "list", "--json"))
+        return [p["version"] for p in plugins if p["id"] == "craftsman@craftsman"]
+    for path, text in manifests.items():
+        path.write_text(text.replace(f'"{current}"', '"0.0.1"'), encoding="utf-8")
+    run(env, "claude", "plugin", "marketplace", "add", source)
+    run(env, "claude", "plugin", "install", "craftsman@craftsman")
+    assert installed() == ["0.0.1"], f"older version: {installed()}"
+    for path, text in manifests.items():
+        path.write_text(text, encoding="utf-8")
+    run(env, "claude", "plugin", "marketplace", "update", "craftsman")
+    run(env, "claude", "plugin", "update", "craftsman@craftsman")
+    assert installed() == [current], f"after the update: {installed()}, expected {current}"
 
 
 def codex(home, env):
