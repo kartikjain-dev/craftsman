@@ -23,6 +23,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   call, runs nothing and writes nothing, and it names files and lines without quoting them. Its report has a new
   layout (`schema_version` 2) with a `failed` status, priority, impact, effort and the next step for each finding.
 
+### Fixed
+- On Windows, autopilot commands that ran at the same time could stop with "Access is denied" while saving the run,
+  because another command had the run file open. They now try again for up to two seconds.
+
 ## [0.20.1] - 2026-12-25
 
 ### Fixed

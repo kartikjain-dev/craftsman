@@ -293,6 +293,8 @@ class LaunchTests(unittest.TestCase):
     def test_readme_install_heading(self):
         for text, status in (("## Getting started", "observed"), ("Install\n-------", "observed"),
                              ("<h2>Quick start</h2>", "observed"), ("## Build and run", "observed"),
+                             ("## Downloads", "observed"), ("## Compiling from source", "observed"),
+                             ("## 安装说明", "observed"), ("## Downloaded data", "missing"),
                              ("## Running the tests", "missing"), ("You can install it.", "missing"),
                              ("```\n# install\n```", "missing")):
             with self.subTest(text=text):
@@ -311,6 +313,15 @@ class LaunchTests(unittest.TestCase):
                              ("We take reports through GitHub security advisories.", "observed"),
                              ("Contact the maintainers privately via GitHub Security Advisories.", "observed"),
                              ("Report it by opening a draft security advisory.", "observed"),
+                             ("Submit a security advisory.", "observed"),
+                             ("Report it by filing a security advisory.", "observed"),
+                             ("Report it by creating a security advisory.", "observed"),
+                             ("Submit your findings through GitHub security advisories.", "observed"),
+                             ("Please disclose problems through GitHub security advisories.", "observed"),
+                             ("We disclose fixed issues through GitHub security advisories.", "unknown"),
+                             ("Do not use security advisories.", "unknown"),
+                             ("Please don't open a security advisory.", "unknown"),
+                             ("Please don’t open a security advisory.", "unknown"),
                              ("Fixes are announced via security advisories.", "unknown"),
                              ("Vulnerability fixes are published via GitHub Security Advisories.", "unknown"),
                              ("This is because security\nadvisories matter.", "unknown"),
@@ -391,6 +402,10 @@ class LaunchTests(unittest.TestCase):
                 ("<loc>/a</loc>", "failed", [1]), (good, "observed", []), ("<loc>{{ site.url }}/a</loc>", "observed", []),
                 ("<loc><![CDATA[https://example.com/a]]></loc>", "observed", []),
                 (good + "\n<!-- <loc>/a</loc>\n-->\n<loc>/b</loc>\n<loc>/c</loc>", "failed", [4, 5]),
+                ("---\nexample: <loc>/a</loc>\n---\n<loc>/b</loc>", "failed", [4]),
+                ("---\nlayout: {}\n---\n", "failed", []), ("---\n<loc>/b</loc>", "failed", [2]),
+                ("<loc>/a</loc>\n---\n", "failed", [1]),
+                ("{% comment %}\n<loc>/a</loc>\n{% endcomment %}\n" + good, "observed", []),
                 ("", "failed", []), ("{% include urls.xml %}", "unknown", None)):
             with self.subTest(text=text):
                 path = "docs/sitemap.xml"
@@ -399,7 +414,7 @@ class LaunchTests(unittest.TestCase):
         for config, status in (("plugins:\n  - jekyll-sitemap\n", "observed"), ("# - jekyll-sitemap\n", "missing")):
             self.assertEqual(self.one("site_sitemap", dict(page, **{"docs/_config.yml": config}))[0], status, config)
         for text, status in (("User-agent: *\nDisallow: /", "failed"), ("User-agent: *\nDisallow: /private", "observed"),
-                             ("User-agent: Googlebot\nDisallow: /", "failed"),
+                             ("User-agent: Googlebot\nDisallow: /", "failed"), ("User-agent: *\nDisallow: *", "failed"),
                              ("User-agent: *\n{% if draft %}\nDisallow: /\n{% endif %}", "unknown"),
                              ("User-agent: Bad\nDisallow: /", "observed"), ("User-agent: *\nDisallow:", "observed"),
                              ("User-agent: *\nUser-agent: Bad\nDisallow: /", "failed"),
@@ -419,6 +434,8 @@ class LaunchTests(unittest.TestCase):
                              ('<meta name="robots" content="none">', "failed"),
                              ('<meta name="robots" content="max-image-preview:none">', "not applicable"),
                              ('<meta name="robots" content="{{ page.robots }}">', "unknown"),
+                             ('<meta name="robots" content="{{ page.robots }}">\n' + tag, "failed"),
+                             ('<meta name="googlebot-news" content="noindex">', "not applicable"),
                              ('<meta content="noindex" name="googlebot">', "failed")):
             with self.subTest(text=text):
                 self.assertEqual(self.one("site_robots", {"docs/index.html": text})[0], status)
@@ -448,9 +465,18 @@ class LaunchTests(unittest.TestCase):
                 ({layout: "{% comment %}<!-- a -->" + tag + "{% endcomment %}<html></html>"}, "observed", "missing"),
                 ({layout: "<!-- {% comment %}-->{% endcomment %}" + tag + " --><html></html>"}, "observed", "missing"),
                 ({layout: "{% comment %}" + tag}, "unknown", "missing"),
+                ({layout: "{% comment %}" + tag + "{% comment %}{% endcomment %}"}, "observed", "missing"),
+                ({layout: "{% endcomment %}{% comment %}" + tag + "{% endcomment %}"}, "observed", "missing"),
+                ({layout: "<html>{% include head.md %}</html>", "docs/_includes/head.md": '<link rel="canonical">'},
+                 "observed", "observed"),
                 ({layout: "<html></html>", head: tag}, "observed", "missing"),  # nothing uses it
                 ({layout: "<html></html>", "docs/index.md": home, "docs/_layouts/home.html": tag}, "failed", "missing"),
                 ({layout: "<html></html>", "docs/index.markdown": home}, "unknown", "unknown"),
+                ({layout: "<html></html>", "docs/README.md": home}, "unknown", "unknown"),
+                ({layout: "<html></html>", "docs/README.md": home, "docs/index.md": ""}, "observed", "missing"),
+                ({layout: "<html></html>", "docs/README.md": home, "docs/_layouts/home.html": tag}, "failed", "missing"),
+                ({layout: "<html></html>", "docs/index.md": "---\nlayout : home\n---\n"}, "unknown", "unknown"),
+                ({layout: "<html></html>", "docs/index.md": "---\n\"layout\": home\n---\n"}, "unknown", "unknown"),
                 ({layout: "<html></html>", "docs/index.md": home, "docs/_layouts/home.html": use}, "unknown", "unknown"),
                 ({layout: "<html></html>", "docs/index.md": "```\n" + tag + '<link rel="canonical">\n```'},
                  "unknown", "missing"),
@@ -469,6 +495,7 @@ class LaunchTests(unittest.TestCase):
                          ("unknown", [head + ":2"]))
         self.assertEqual(self.one("site_robots", {"docs/_config.yml": "", layout: "{% comment %}\nx\n{% endcomment %}\n" + tag}),
                          ("failed", [layout + ":4"]))
+        self.assertEqual(self.one("site_robots", {"docs/index.markdown": tag}), ("unknown", ["docs/index.markdown:1"]))
         many = {"docs/_includes/%d.html" % n: "{%% include %d.html %%}" % (n + 1) for n in range(250)}
         many["docs/_includes/249.html"] = ""
         self.assertEqual(self.one("site_robots", dict(many, **dict(base, **{layout: "{% include 0.html %}"})))[0], "unknown")

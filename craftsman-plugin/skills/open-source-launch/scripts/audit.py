@@ -25,8 +25,8 @@ CHECKS = (
     ("changelog", ("CHANGELOG.md", "CHANGES.md", "HISTORY.md")),
     ("issue_templates", (".github/ISSUE_TEMPLATE", ".github/ISSUE_TEMPLATE.md")),
     ("ci_config", (".github/workflows", ".gitlab-ci.yml", "azure-pipelines.yml", "Jenkinsfile")),
-    ("site_source", ("docs/index.md", "docs/index.html", "docs/_config.yml", "mkdocs.yml", "website", "site",
-                     "index.html", "_config.yml")),
+    ("site_source", ("docs/index.md", "docs/index.markdown", "docs/index.html", "docs/_config.yml", "mkdocs.yml",
+                     "website", "site", "index.html", "index.markdown", "_config.yml")),
 )
 
 # id: (priority, impact, effort, action when it is missing or failed, action needs the owner's approval)
@@ -97,8 +97,9 @@ BY_HAND = "Check by hand: a link, an unreadable or large file, generated output 
 FENCE = re.compile(r"[ \t]{0,20}(`{3,}|~{3,})(.*)")
 HEADING = re.compile(r"[ \t]{0,3}#{1,6}[ \t]+(.{1,300})|.{0,100}<h[1-6]\b[^>]{0,300}>(.{0,300})", re.I)
 UNDERLINE = re.compile(r"[ \t]{0,3}([-=~^\"'*+#])\1{2,}[ \t]*")
-INSTALL = re.compile(r"\b(install\w*|set[- ]?up|get(ting)? started|quick[- ]?start|usage|how to use|download"
-                     r"|build(ing)? and run\w*|build(ing)? from source)\b", re.I)
+INSTALL = re.compile(r"\b(install\w*|set[- ]?up|get(ting)? started|quick[- ]?start|usage|how to use"
+                     r"|download(s|ing)?|build(ing)? and run\w*|(build(ing)?|compil(e|ing)) from source)\b"
+                     r"|安装|安裝", re.I)
 CODE = re.compile(r"(?<!`)(`{1,3})(?!`)[^`]{0,1000}\1(?!`)")
 LINKS = (
     re.compile(r"\]\([ \t]{0,10}(?:<([^<>]{1,500})>|((?:[^\s()<>]|\([^\s()]{0,200}\)){1,500})(?=[\s)]))"),
@@ -108,8 +109,8 @@ LINKS = (
 )
 CONTACT = re.compile(
     r"https?://|[\w.+-]{1,64}(?:@[\w-]{1,63}\.\w|[ \t]?[\[(]at[\])][ \t]?\w)|security/advisories"
-    r"|\b(?:open|opening|create|creating|file|filing|submit|submitting|use|private"
-    r"|(?:report|disclos|send|submit|contact)[^.]{0,80} (?:via|through|using))"
+    r"|\b(?:(?<!not )(?<!n't )(?<!n’t )(?:open|opening|create|creating|file|filing|submit|submitting|use|private)"
+    r"|(?:report|(?<!we )disclos|send|submit|contact)[^.]{0,80} (?:via|through|using))"
     r"(?: an?| the)?(?: new| draft| private)?(?: github(?:'s)?)? security advisor(?:y|ies)\b"
     r"|\]\((?:(?:\.\./){2,9}|/[\w.-]{1,100}/[\w.-]{1,100}/)security/?\)"
     r"|\bsecurity[*_`\"'”’]{0,3} tab\b|private vulnerability reporting"
@@ -125,12 +126,13 @@ TAGS = (
     ("site_description", re.compile(r"\bname\s*=\s*[\"']?description\b|\{%-?\s*seo\b", re.I), "site_description"),
     ("site_social_image", re.compile(r"\b(?:property|name)\s*=\s*[\"']?og:image\b", re.I), None),
 )
+SITE_PAGES = ("_config.yml", "index.html", "index.md", "index.markdown")
 LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[\s*)?([^<\s]*)")
-NOINDEX = re.compile(r"<meta\b(?=[^>]{0,300}\bname\s{0,9}=\s{0,9}[\"']?(?:robots|googlebot)\b)"
+NOINDEX = re.compile(r"<meta\b(?=[^>]{0,300}\bname\s{0,9}=\s{0,9}[\"']?(?:robots|googlebot)(?![\w-]))"
                      r"[^>]{0,300}(?:\bnoindex\b|\{\{|\bcontent\s{0,9}=\s{0,9}[\"']?\s{0,9}none\b)", re.I)
 LIQUID_COMMENT = re.compile(r"\{%-?[ \t]{0,9}(end)?comment[ \t]{0,9}-?%\}")
 INCLUDE = re.compile(r"\{%-?\s{0,9}include(?:_cached|_relative)?\s{1,9}[\"']?([^\s\"'%}]{1,200})")
-LAYOUT = re.compile(r"^layout:[ \t]*[\"']?(?!(?:null|none|false)\b)([^\s\"'#~]{1,200})", re.M)
+LAYOUT = re.compile(r"^[\"']?layout[\"']?[ \t]*:[ \t]*[\"']?(?!(?:null|none|false)\b)([^\s\"'#~]{1,200})", re.M)
 
 
 def kind(path):
@@ -462,7 +464,7 @@ def blocks_everyone(text):
         elif name in ("allow", "disallow") and groups:
             groups[-1][1].append((number, name, value))
     for agents, rules in groups:
-        everything = [number for number, name, value in rules if name == "disallow" and value in ("/", "/*")]
+        everything = [number for number, name, value in rules if name == "disallow" and value in ("/", "/*", "*")]
         some = some or any(name == "allow" and value for _, name, value in rules)
         some = some or bool(agents - {"*"} and not everything)
         blocked += everything if agents & {"*", "googlebot"} else []
@@ -501,7 +503,7 @@ def site_findings(root):
     mkdocs, config = read(root, "mkdocs.yml")
     folder = "docs" if mkdocs != "missing" else None
     for place in ("docs", "site", "website", ""):
-        names = ["/".join(filter(None, (place, n))) for n in ("_config.yml", "index.html", "index.md")]
+        names = ["/".join(filter(None, (place, n))) for n in SITE_PAGES]
         if folder is None and first_present(root, names)[0] != "missing":
             folder = place
     if folder is None:
@@ -520,12 +522,14 @@ def site_findings(root):
         texts.update((path, source_text(text)) for path, text in found)
         complete = complete and done
     # Without its own page or layout, or with a page that borrows a theme's layout, the head is generated.
-    starts = (index, inside("index.md"), inside("index.markdown"), layout)
+    markdown = [inside("index.md"), inside("index.markdown")]  # may show a tag as an example
+    if first_present(root, [index] + markdown)[0] == "missing":
+        markdown = [inside("README.md")]  # GitHub Pages then shows this
+    starts = (index, *markdown, layout)
     pages, followed = follow(root, folder, texts, starts)
     own = followed and (layout in texts or not texts.get(index, "---").startswith("---"))
     checked = [inside("*.html"), inside("_layouts/*.html"), inside("_includes/*.html")]
-    markdown = (".md", ".markdown")  # may show a tag as an example
-    sources = {path: text for path, text in texts.items() if not path.endswith(markdown)}
+    sources = {path: text for path, text in texts.items() if path not in markdown}
     for key, pattern, setting in TAGS:
         if mkdocs != "missing":
             match = setting and re.search(r"^%s:[ \t]*[\"']?[^\s\"'#]" % setting, config, re.M)
@@ -543,7 +547,9 @@ def site_findings(root):
 
     path = inside("sitemap.xml")
     status, text = read(root, path)
-    text, line, at, failed = uncomment(text), 1, 0, []
+    front = text.find("\n---") if text.startswith("---") else 0
+    text = source_text("\n" * text.count("\n", 0, max(front, 0)) + text[max(front, 0):])
+    line, at, failed = 1, 0, []
     addresses = list(LOC.finditer(text))
     for match in addresses:
         line, at = line + text.count("\n", at, match.start()), match.start()
@@ -567,12 +573,13 @@ def site_findings(root):
     evidence = [path] if status == "observed" else []
     complete = followed and status != "unknown" and blocked is not None
     for page in pages:
-        match = NOINDEX.search(texts.get(page, ""))
-        if not match:
+        matches = list(NOINDEX.finditer(texts.get(page, "")))
+        if not matches:
             continue
+        match = next((m for m in matches if "{{" not in m.group()), matches[0])
         place = "%s:%d" % (page, texts[page].count("\n", 0, match.start()) + 1)
         if "{%" in texts[page] or "{{" in match.group() or page.startswith(inside("_includes/")) \
-                or page.endswith(markdown):
+                or page in markdown:
             complete = False  # a template may add it to some pages only, or the page only shows it
             evidence.append(place)
         else:

@@ -66,6 +66,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import time
 
 try:
     import fcntl
@@ -171,9 +172,21 @@ def render_brief(brief, pieces):
     return "\n".join(lines)
 
 
+def patiently(action):
+    """Do it. Windows won't replace a file another process has open, so there try again for two seconds."""
+    for _ in range(40):
+        try:
+            return action()
+        except PermissionError:
+            if fcntl:  # elsewhere an open file is no obstacle, so this is a real refusal
+                raise
+        time.sleep(0.05)
+    return action()
+
+
 def load(path):
     try:
-        run = json.loads(Path(path).read_text(encoding="utf-8"))
+        run = json.loads(patiently(lambda: Path(path).read_text(encoding="utf-8")))
     except FileNotFoundError:
         raise Refused(f"no run at {path}: show the brief and start it first")
     except (OSError, ValueError) as exc:
@@ -211,7 +224,7 @@ def write(path, text):
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        patiently(lambda: os.replace(tmp, path))
     except BaseException:
         try:
             os.unlink(tmp)

@@ -440,6 +440,41 @@ class Concurrency(LedgerCase):
         self.assertEqual(sorted(self.state()["questions"]), sorted(f"q{i}?" for i in range(8)))
         self.assertEqual(self.state()["revision"], 8)
 
+    def test_an_open_file_on_windows_is_tried_again(self):
+        self.start()
+        path, real = Path(self.run_file), os.replace
+        files = sorted(path.parent.iterdir())
+        for refusals, windows, waits, text in ((3, True, 3, "new"), (99, True, 40, "old"), (1, False, 0, "old")):
+            left = [PermissionError(13, "Access is denied")] * refusals
+
+            def replace(*args):
+                if left:
+                    raise left.pop()
+                real(*args)
+
+            path.write_text("old", encoding="utf-8")
+            with self.subTest(refusals=refusals, windows=windows), mock.patch.object(run_ledger.time, "sleep") as sleep, \
+                    mock.patch.object(run_ledger, "fcntl", None if windows else mock.Mock()), \
+                    mock.patch.object(run_ledger, "fsync_dir"), mock.patch.object(run_ledger.os, "replace", replace):
+                with contextlib.nullcontext() if text == "new" else self.assertRaises(PermissionError):
+                    run_ledger.write(path, "new")
+                self.assertEqual((sleep.call_count, path.read_text(encoding="utf-8")), (waits, text))
+                self.assertEqual(sorted(path.parent.iterdir()), files)  # no temporary file is left
+
+    def test_a_run_file_that_is_being_replaced_is_read_again(self):
+        self.start()
+        real, left = Path.read_text, [PermissionError(13, "Access is denied")]
+
+        def read_text(*args, **kwargs):
+            if left:
+                raise left.pop()
+            return real(*args, **kwargs)
+
+        with mock.patch.object(run_ledger, "fcntl", None), mock.patch.object(run_ledger.time, "sleep") as sleep, \
+                mock.patch.object(run_ledger.Path, "read_text", read_text):
+            self.assertEqual(run_ledger.load(self.run_file)["revision"], 0)
+        self.assertEqual(sleep.call_count, 1)
+
     def test_a_lost_race_is_reapplied_once_on_top_of_the_other_change(self):
         self.start()
         patch, saves = self.interleave(("ask", self.run, "--question", "theirs?"))
