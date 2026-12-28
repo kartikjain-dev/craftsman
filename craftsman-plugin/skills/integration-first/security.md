@@ -146,7 +146,7 @@ PowerShell tools. In every mode, warn and off included:
   (a `for` loop that only reads it, with nothing after it that expands a variable, is read-only; a read
   counts as one only when everything before it in the command, around it and in the same loop or pipeline
   is on a short list of commands that can't change what it runs, so `npm test; cat <policy>` is refused:
-  read the policy in a command of its own, with a plain reader such as `cat` or `grep`),
+  read the policy in a command of its own, with a plain reader such as `cat`, `grep` or `sed -n 1,20p`),
   rewriting remote-tracking refs, and guard failure (unreadable input, a helper crash, non-zero
   exit, bad output or a timeout: deny malformed input and any call that looks mandatory-class or
   writes a manifest, ask otherwise; missing Python: the same calls are denied, the rest run);

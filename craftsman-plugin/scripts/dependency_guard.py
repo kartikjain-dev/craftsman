@@ -2309,8 +2309,23 @@ def for_loops_read(pipes, cmd, exact=True):
     return heads
 
 
+# A sed that only prints or deletes lines, matched on the whole command, so nothing in it is left to interpretation:
+# line numbers and /plain text/ with p, d, q or =, then plain file names, then errors dropped or sent along. No
+# backslash, bracket, glob, variable or other option: those can hide a write or an -i, and stay refused.
+_SED_AT = r"(?:\d+|\$|/[\w #:.,^$*-]+/)"
+_SED_DO = r"{0}(?:,{0})?!?[pdq=]".format(_SED_AT)
+_SED_DO = r"{0}(?:; ?{0})*".format(_SED_DO)
+_SED_SCRIPT = r"""[ \t]+(?:\d+(?:,\d+)?[pdq]|'%s'|"(?=[^"$!]*")%s")""" % (_SED_DO, _SED_DO)
+SED_PRINTS = re.compile(r"""(?:(?:/usr)?/bin/)?sed(?:[ \t]+-[nE]+)*(?:%s|(?:[ \t]+-e%s)+)"""
+                        r"""(?:[ \t]+(?:(?:~/)?[\w./][\w./-]*|'[\w./][\w ./-]*'|"[\w./][\w ./-]*"))+"""
+                        r"""(?:[ \t]+%s2>(?:[ \t]+/dev/null|&[ \t]+1))?""" % (_SED_SCRIPT, _SED_SCRIPT, OP), re.A)
+ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)  # separates words here (or is dropped), but not in a shell
+
+
 def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan = scan if scan is not None else Scan()
+    # Only the text of the tool call itself: a nested shell's has lost its quotes, and PowerShell splits words its own way.
+    as_typed = not depth and not powershell and not ODD_SPACE.search(cmd)
     if depth > MAX_DEPTH:
         scan.floor("deny", "nested too deeply to check: shells, eval or substitutions more than %d levels deep" % MAX_DEPTH)
         return scan
@@ -2436,7 +2451,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 packages_from_bash(body, scan, depth + 1, powershell)
             if toks or redirs:
                 scan.reading = loop_reads.get((i, n), False)
-                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, exact and text)
+                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, exact and text,
+                         as_typed and bool(SED_PRINTS.fullmatch(text)))
             if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
                 moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
                 new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
@@ -2770,7 +2786,7 @@ def loop_rounds(pipes):
     return rounds
 
 
-def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=None):
+def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=None, sed_prints=False):
     """One simple command (already tokenized, prefix stripped)."""
     if depth > MAX_DEPTH:
         scan.floor("deny", "nested too deeply to check: wrappers more than %d levels deep" % MAX_DEPTH)
@@ -2854,7 +2870,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
     writes = bash_write_targets(toks, redirs, here)
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
-                 validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or
+                 validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_prints or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
     if refs_policy and read_only and not scan.steady:
         scan.floor("deny", "policy tamper: another part of this command may change what `%s` runs (a variable, function, "

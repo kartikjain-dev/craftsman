@@ -24,6 +24,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   layout (`schema_version` 2) with a `failed` status, priority, impact, effort and the next step for each finding.
 
 ### Fixed
+- The dependency guard no longer refuses a plain `sed` in Bash that only prints or deletes lines of the policy file, the
+  `.craftsman/` folder or `docs/decisions/`, such as `sed -n 1,20p <file>` or `sed -n '/^mode/p' <file>`. Every other
+  `sed` on them is judged as before.
 - On Windows, autopilot commands that ran at the same time could stop with "Access is denied" while saving the run,
   because another command had the run file open. They now try again for up to two seconds.
 
