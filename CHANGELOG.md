@@ -30,21 +30,23 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - The dependency guard no longer refuses a plain `sed` in Bash that only prints the policy file, a file in `.craftsman/`
   or one in `docs/decisions/`, or leaves lines out of what it prints, such as `sed -n 1,20p <file>` or
   `sed -n '/^mode/p' <file>`. Every other `sed` on them is judged as before.
+- On Windows, autopilot commands that ran at the same time could stop with "Access is denied" while saving the run,
+  because another command had the run file open. They now try again for up to two seconds.
+
+### Security
 - The dependency guard took some characters for a space that a shell reads as part of a word: a no-break space, other
   Unicode spaces, a form feed, or a carriage return. A command written after one of them and a `#` looked like a comment
   and wasn't checked. In PowerShell the same happened after a curly quote, which PowerShell takes for a plain one, or
   after a carriage return on its own, which ends a line there. The guard now judges such a command both ways, and the
   stricter answer counts. An install option with a carriage return after it, such as `--ignore-scripts` at the end of a
-  line with Windows line endings, no longer counts as that option. PowerShell takes a no-break space for a space, so
-  an install written with one is now seen there.
+  line with Windows line endings, no longer counts as that option, and an approved package with one after it is asked
+  about again. PowerShell takes a no-break space for a space, so an install written with one is now seen there.
 - The dependency guard also took a `#` for the start of a comment after an escaped space (`cat Notes\ #1.md`), after
   `$((1))` or after `b=(1)`, where it goes on with the word. What followed on that line wasn't checked. The guard now
   judges it as a command too.
 - In a nested shell (`bash -c '…'`, `eval '…'`), a backslash anywhere in the text made the guard read its lines as one
   command, so the commands after the first line weren't checked. Each line is now judged on its own, also when the
   line break is written as an escape: `bash -c $'…\n…'`. The security notes list the forms it still doesn't read.
-- On Windows, autopilot commands that ran at the same time could stop with "Access is denied" while saving the run,
-  because another command had the run file open. They now try again for up to two seconds.
 
 ## [0.20.1] - 2026-12-25
 

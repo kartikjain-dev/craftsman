@@ -149,9 +149,11 @@ def kind(path):
 
 
 def locate(root, relative):
-    """observed, missing or unknown. A link is never followed, so it is unknown."""
-    current = root
-    for part in Path(relative).parts:
+    """observed, missing or unknown. A link or a path that leads out of the repository is not followed: unknown."""
+    current, path = root, Path(relative)
+    if path.anchor or ".." in path.parts:
+        return "unknown"
+    for part in path.parts:
         current = current / part
         result = kind(current)
         if result in ("missing", "unknown"):
@@ -419,8 +421,9 @@ def manifest_finding(root):
         entries = []
     metadata = data.get("metadata")
     moved = isinstance(metadata, dict) and metadata.get("pluginRoot")
-    listed = {}
-    for index, entry in enumerate(entries or []):
+    entries, listed = entries or [], {}
+    complete = complete and len(entries) <= MAX_FILES
+    for index, entry in enumerate(entries[:MAX_FILES]):
         label = "%s: plugins[%d]" % (market, index)
         if not isinstance(entry, dict):
             problems.append(label + " is not an object")
@@ -430,6 +433,9 @@ def manifest_finding(root):
             continue
         if moved or not source.startswith("./"):
             complete = False
+            continue
+        if ".." in re.split(r"[\\/]", source):  # `claude plugin validate` refuses it too
+            problems.append(label + " source contains ..")
             continue
         result = resolve(root, source, listed)
         complete = complete and result != "unknown"
