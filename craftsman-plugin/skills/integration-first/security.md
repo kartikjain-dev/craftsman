@@ -146,7 +146,8 @@ PowerShell tools. In every mode, warn and off included:
   (a `for` loop that only reads it, with nothing after it that expands a variable, is read-only; a read
   counts as one only when everything before it in the command, around it and in the same loop or pipeline
   is on a short list of commands that can't change what it runs, so `npm test; cat <policy>` is refused:
-  read the policy in a command of its own, with a plain reader such as `cat`, `grep` or `sed -n 1,20p`),
+  read the policy in a command of its own, with a plain reader such as `cat`, `grep` or, in Bash only,
+  `sed -n 1,20p`),
   rewriting remote-tracking refs, and guard failure (unreadable input, a helper crash, non-zero
   exit, bad output or a timeout: deny malformed input and any call that looks mandatory-class or
   writes a manifest, ask otherwise; missing Python: the same calls are denied, the rest run);
@@ -243,6 +244,12 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   in text handed to `pwsh`, `powershell` or `cmd /c`, the rest of the command is not checked at all
   (`Set-Alias gc Remove-Item; gc <policy>`). Control: the
   sandbox's write rules.
+- **A glob that doesn't spell out the policy's folder** (`rm -r .cr*`): the text names nothing the guard
+  protects. Control: the sandbox's write rules.
+- **Some text for a nested shell**: a word with two backslashes in it is taken for a Windows path
+  (`bash -c "cat Notes\\ #1.md; rm <policy>"`), and `\$'…'` inside double quotes isn't decoded
+  (`bash -c "bash -c \$'…\\n…'"`). A command after either can go unchecked. Control: the sandbox's
+  write rules.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,

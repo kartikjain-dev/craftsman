@@ -58,6 +58,7 @@ skills/integration-first/security.md section 7 for the host control that
 covers each, and 7(d) for where a review of this file stops.
 """
 
+import copy
 import functools
 import itertools
 import json
@@ -550,6 +551,27 @@ def split_heredocs(cmd):
 CASE_HEAD = re.compile(r"^(case\s+\S+\s+in)\s+\S", re.S)
 
 
+# The escapes of $'...' a reading decodes: none, "all", or "old" for a shell without \u and \U (Bash 3.2, as on macOS).
+ESCAPES = [""]
+ANSI_C = re.compile(r"\\(x\{0*[0-9A-Fa-f]{1,2}\}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|C-.|.)", re.S)
+ANSI_LETTERS = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
+
+
+def ansi_c(m):
+    """What one escape in a $'...' string stands for, as it is written inside plain quotes."""
+    code = m.group(1)
+    if code[0] in "uU" and ESCAPES[0] == "old":
+        return m.group(0)
+    if code[0] in "xuU01234567" and code not in ("x", "u", "U"):
+        value = int(code[1:].strip("{}"), 16) if code[0] in "xuU" else int(code, 8) & 255
+        char = chr(value) if 0 < value < 0xD800 else m.group(0)
+    elif code[0] in "cC" and len(code) > 1:
+        char = chr(ord(code[-1]) & 31 or 1)
+    else:
+        char = ANSI_LETTERS.get(code, m.group(0))
+    return "'\\''" if char == "'" else char
+
+
 GROUP_WORDS = {"while", "until", "if", "then", "else", "elif", "do", "!", "time", "{"}  # may stand before a ( ) group
 
 
@@ -646,7 +668,7 @@ def shell_parts(cmd, powershell=False, state=None):
             if m:  # ANSI-C quoting: \' does not close it
                 if re.search(r"\\[xuUcC0-7M]", m.group(1)):
                     odd.add(len(pipelines))
-                cur.append("'%s'" % m.group(1).replace("\\'", ""))
+                cur.append("'%s'" % (ANSI_C.sub(ansi_c, m.group(1)) if ESCAPES[0] else m.group(1).replace("\\'", "")))
                 i = m.end()
                 continue
         if c in "<>" and cmd[i + 1:i + 2] == "(":
@@ -756,8 +778,8 @@ WINPATH = re.compile(r"^(?:[A-Za-z]:\\|\.{1,2}\\|[^\s\\]*\\[^\s\\]*\\)")
 def tokens_of(text):
     """shlex tokens of one simple command (quote-aware). Windows paths keep their
     separators; a lone backslash escape (n\\px) is unescaped like the shell does."""
-    words = text.split()
-    text = " ".join(w.replace("\\", "/") if WINPATH.match(w) else w for w in words) if "\\" in text else text
+    if "\\" in text:  # the spaces stay as they are: a new line inside quotes separates commands of a nested shell
+        text = re.sub(r"\S+", lambda w: w.group().replace("\\", "/") if WINPATH.match(w.group()) else w.group(), text)
     try:
         toks = shlex.split(text, comments=False)
     except ValueError:
@@ -2319,17 +2341,49 @@ _SED_SCRIPT = r"""[ \t]+(?:\d+(?:,\d+)?[pdq]|'%s'|"(?=[^"$!]*")%s")""" % (_SED_D
 SED_PRINTS = re.compile(r"""(?:(?:/usr)?/bin/)?sed(?:[ \t]+-[nE]+)*(?:%s|(?:[ \t]+-e%s)+)"""
                         r"""(?:[ \t]+(?:(?:~/)?[\w./][\w./-]*|'[\w./][\w ./-]*'|"[\w./][\w ./-]*"))+"""
                         r"""(?:[ \t]+%s2>(?:[ \t]+/dev/null|&[ \t]+1))?""" % (_SED_SCRIPT, _SED_SCRIPT, OP), re.A)
-ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)  # separates words here (or is dropped), but not in a shell
+# Python takes these for spaces (or, the marker, drops it), but bash, zsh and sh read them as part of a word.
+ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)
+# A # here looks like the start of a comment, but goes on with the word: after `a\ `, `$((1))` or `b=(1)`. After a
+# subshell where a command starts, `(cd a && ls)#`, it is a comment; zsh reads `echo (a)#` as a word.
+WORD_HASH = re.compile(r"((?:^|\n|(?<!\\);|&&|\|\|)[ \t]*\([^()'\"\\`#]*\)#)|((?:\)|(?<!\\)(?:\\\\)*\\[ \t])(?:\\\n)*)#")
+# PowerShell does split words at an odd space, but a lone carriage return ends the line and curly quotes are quotes.
+PS_SPACE = re.compile(r"[^\S \t\r\n\x1c-\x1f]")
+PS_QUOTES = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e", "''''" + '"""')
+
+
+@functools.lru_cache(maxsize=256)
+def as_shell_reads(cmd, powershell):
+    """The command with a character this parser and the shell read alike in place of each one they don't."""
+    if powershell:
+        cmd = PS_SPACE.sub(" ", re.sub(r"\r(?!\n)", "\n", cmd)).translate(PS_QUOTES)
+        return re.sub("`[ \t]#", "\u2423", cmd).replace(OP, "\u2423")
+    return WORD_HASH.sub(lambda m: m.group(1) or m.group(2) + "\u2423", ODD_SPACE.sub("\u2423", cmd))
+
+
+def read_again(cmd, scan, depth, powershell, escapes):
+    """Judge another reading of a command too. What both find counts, so this can only add to it."""
+    other, found = copy.copy(scan), ("pkgs", "runners", "project_installs")
+    other.said, other.judged = as_shell_reads(scan.said, False), set()
+    for name in found:
+        setattr(other, name, [])
+    before, ESCAPES[0] = ESCAPES[0], escapes
+    try:
+        packages_from_bash(cmd, other, depth, powershell)
+    finally:
+        ESCAPES[0] = before
+    for name in found:
+        mine = getattr(scan, name)
+        mine += [x for x in getattr(other, name) if x not in mine]
 
 
 def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan = scan if scan is not None else Scan()
     # Only the text of the tool call itself: a nested shell's has lost its quotes, and PowerShell splits words its own way.
-    as_typed = not depth and not powershell and not ODD_SPACE.search(cmd)
+    as_typed = not depth and not powershell
     if depth > MAX_DEPTH:
         scan.floor("deny", "nested too deeply to check: shells, eval or substitutions more than %d levels deep" % MAX_DEPTH)
         return scan
-    cmd = cmd.replace(OP, "")
+    typed, cmd = cmd, cmd.replace(OP, "")
     scan.said = scan.said or ("" if powershell else cmd)
     outer_steady = scan.steady
     if not powershell and "<<" in cmd:  # a heredoc's body is judged first, by all of the command around it
@@ -2463,6 +2517,11 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan.dirs, scan.course, scan.reading, scan.steady = entry_dirs, entry_course, outer_reading, outer_steady
     if state["open"] and depth == 0:
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
+    again, escaped = as_shell_reads(typed, powershell), not ESCAPES[0] and not powershell and "$'" in typed and "\\" in typed
+    if again != typed or escaped:
+        read_again(again, scan, depth, powershell, ESCAPES[0] or ("all" if escaped else ""))
+        if escaped and re.search(r"\\[uU]", typed):
+            read_again(again, scan, depth, powershell, "old")
     return scan
 
 
@@ -2743,9 +2802,13 @@ def steady(text, nested, toks, assigns, redirs, depth):
     return cmd in STEADY_WORDS | FILTERS or reads_only(toks, text) or harmless(text)
 
 
-@functools.lru_cache(maxsize=4096)
 def steady_line(cmd, depth):
     """Every command of a whole text is steady()."""
+    return steady_text(cmd, depth, ESCAPES[0])
+
+
+@functools.lru_cache(maxsize=4096)
+def steady_text(cmd, depth, escapes):
     if depth > MAX_DEPTH or re.search(r"(?<![\w-])case\s", cmd) and not re.search(r"(?<![\w-])esac(?![\w-])", cmd):
         return False  # the ) of a case pattern was taken for the end of a $(...)
     state, (cmd, docs) = {}, split_heredocs(cmd)
