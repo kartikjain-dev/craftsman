@@ -580,7 +580,7 @@ expect "POLICY-BOM a rejection with a byte order mark on the base branch withdra
 expect "POLICY-BOM a version change of a package the base branch rejects is reported" "$BUMP" warn "ms (rejected or expired at the base commit)"
 record 0061-mark-rejected.md 0061 REJECTED ms
 record 0063-again.md 0063 APPROVED_IMPLEMENTATION ms 'versions: ">=2,<4"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM=", "ms@3.0.0 sha512-bXNtc21zbXM="]\n'
-expect "RENEWED an approval after a rejection counts only on the base branch" "$BUMP" warn "ms (revoked by a local record)"
+expect "RENEWED an approval after a rejection counts only on the base branch" "$BUMP" warn "ms (rejected or expired at the base commit)"
 publish
 expect_silent "RENEWED an approval after a rejection counts for an install" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')"
 expect_silent "RENEWED an approval after a rejection counts for a version change" "$BUMP"
@@ -590,6 +590,30 @@ rm -f "$PROJ/docs/decisions/0065-copy.md"; record 0066-pypi.md 0066 APPROVED_IMP
 sed 's/^ecosystem: npm/ecosystem: pypi/' "$PROJ/docs/decisions/0066-pypi.md" > "$PROJ/pypi"; mv "$PROJ/pypi" "$PROJ/docs/decisions/0066-pypi.md"
 mv "$PROJ/docs/decisions/0064-later.md" "$PROJ/later"; publish; mv "$PROJ/later" "$PROJ/docs/decisions/0064-later.md"
 expect "RENEWED an approval in another ecosystem doesn't undo a local rejection" "$BUMP" warn "ms (revoked by a local record)"
+# A rejection that is only here counts whatever its number, and an edit can't take it back without a question.
+rm -f "$PROJ"/docs/decisions/006[46]-*.md; publish
+INSTALL="$(json_bash 'npm i --ignore-scripts ms@2.1.3')"
+expect_silent "REJECT-LOCAL the package is approved before the rejections" "$INSTALL"
+cp "$PROJ/docs/decisions/0060-mark.md" "$PROJ/first"; record 0060-mark.md 0060 REJECTED ms
+expect "REJECT-LOCAL an earlier record changed into a rejection withdraws a later approval" "$INSTALL" warn "ms (revoked by a local record)"
+sed 's/^expires: 2099-01-01/expires: 2020-01-01/' "$PROJ/first" > "$PROJ/docs/decisions/0060-mark.md"
+expect "REJECT-LOCAL an earlier record changed so that it has expired withdraws a later approval" "$INSTALL" warn "ms (revoked by a local record)"
+mv "$PROJ/first" "$PROJ/docs/decisions/0060-mark.md"; record 0062-new.md 0062 REJECTED 'ms, left-pad'
+expect "REJECT-LOCAL a new rejection with a lower number withdraws a later approval" "$INSTALL" warn "ms (revoked by a local record)"
+expect "REJECT-LOCAL turning a rejection into a draft asks" \
+  "$(json_edit docs/decisions/0062-new.md 'state: REJECTED' 'state: AWAITING_OWNER_DECISION')" ask "no longer rejects, defers or expires left-pad, ms."
+expect "REJECT-LOCAL taking a package out of a rejection asks" \
+  "$(json_edit docs/decisions/0062-new.md 'packages: [ms, left-pad]' 'packages: [left-pad]')" ask "no longer rejects, defers or expires ms."
+expect "REJECT-LOCAL emptying a rejection asks" "$(json_write docs/decisions/0062-new.md '')" ask "rejection taken back"
+expect_silent "REJECT-LOCAL a rejection may name more packages" \
+  "$(json_edit docs/decisions/0062-new.md 'packages: [ms, left-pad]' 'packages: [ms, left-pad, zod]')"
+expect_silent "REJECT-LOCAL a rejection may become a deferral" "$(json_edit docs/decisions/0062-new.md 'state: REJECTED' 'state: DEFERRED')"
+expect_silent "REJECT-LOCAL the text below a rejection may change" "$(json_write docs/decisions/0062-new.md "$(cat "$PROJ/docs/decisions/0062-new.md")"$'\nWhy: too big.\n')"
+rm -f "$PROJ"/docs/decisions/006[0-3]-*.md; record 0060-pypi.md 0060 REJECTED ms
+sed 's/^ecosystem: npm/ecosystem: pypi/' "$PROJ/docs/decisions/0060-pypi.md" > "$PROJ/pypi"; mv "$PROJ/pypi" "$PROJ/docs/decisions/0060-pypi.md"; publish
+expect_silent "REJECT-LOCAL a version change isn't reported for a rejection in another ecosystem" "$BUMP"
+sed '/^ecosystem:/d' "$PROJ/docs/decisions/0060-pypi.md" > "$PROJ/none"; mv "$PROJ/none" "$PROJ/docs/decisions/0060-pypi.md"; publish
+expect "REJECT-LOCAL a version change is reported for a rejection that names no ecosystem" "$BUMP" warn "ms (rejected or expired at the base commit)"
 rm -rf "$PROJ"/docs/decisions/006[0-6]-*.md "$PROJ/bumped"; publish
 policy ask
 expect "POLICY-DELETE emptying the policy file is a denied downgrade" "$(json_write .craftsman/integration-policy.yaml '')" deny "policy downgrade"
@@ -2247,7 +2271,7 @@ if wanted "APPROVED-FIXTURE"; then
     expect "APPROVED-FIXTURE an unpinned pydantic is denied" "$(json_bash 'pip install --only-binary=:all: pydantic')" deny "pin an exact version"
     expect "APPROVED-FIXTURE an unapproved extra of the approved pin is denied" "$(json_bash 'pip install --only-binary=:all: "pydantic[email]==2.9.2"')" deny "extra [email] is not approved"
     expect "APPROVED-FIXTURE an unapproved extra written into requirements.txt is denied" "$(json_write requirements.txt $'pydantic[email]==2.9.2\npython-dateutil==2.9.0.post0\n')" deny "extra [email] is not approved"
-    expect "APPROVED-FIXTURE the rejected redis is denied" "$(json_bash 'pip install --only-binary=:all: redis==5.2.0')" deny "redis (revoked by a local record)"
+    expect "APPROVED-FIXTURE the rejected redis is denied" "$(json_bash 'pip install --only-binary=:all: redis==5.2.0')" deny "redis (rejected or expired at the base commit)"
     expect "APPROVED-FIXTURE an approval in another ecosystem doesn't cover npm" "$(json_bash 'npm i --ignore-scripts pydantic@2.9.2')" deny "approved for ecosystem pypi, not npm"
     PROJ="$MAIN_PROJ"
   else

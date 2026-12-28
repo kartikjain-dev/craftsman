@@ -64,7 +64,9 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 - A new version of a package that a decision record rejects, or whose approval has expired, went into a manifest without
   a word. The guard now treats it like a version outside an approval: the policy mode decides. An approval that came
   after a rejection, or after one that expired, didn't count while the older record was still in the working tree. It now
-  counts once it is on the base branch.
+  counts once both are on the base branch.
+- An edit could take back a rejection that wasn't on the base branch yet, such as by making it a draft, without a word,
+  and the older approval counted again. The guard now asks.
 - In a project whose path has square brackets in it, such as `app[1]`, the guard didn't find the working tree's decision
   records, and `preflight` skipped the requirements and compose files. In one whose folder name ends in a space, it
   missed the project's policy. Both are now read.

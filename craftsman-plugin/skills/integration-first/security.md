@@ -187,8 +187,8 @@ PowerShell tools. In every mode, warn and off included:
   program that would. A base policy that can't be read counts as `deny`; when a decision record can't be
   read, no approval counts and the guard asks;
 - ask (deny under `deny`): other policy edits, a malformed policy file or an unreadable one that isn't the base's, writing an
-  approved state into a decision record, Bash changes under `docs/decisions/`, changing `origin` with
-  `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
+  approved state into a decision record, an edit that takes back a rejection, Bash changes under
+  `docs/decisions/`, changing `origin` with `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
   lookalike names, private names from a public index, non-default registries, direct URL installs,
   new `package.json` lifecycle scripts, outbound uploads, an env base ref that isn't the base commit;
 - by mode (D5: warn by default): unapproved dependency additions and source/version changes; a

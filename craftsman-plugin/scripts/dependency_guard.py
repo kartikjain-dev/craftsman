@@ -3895,18 +3895,17 @@ def approvals_from(records, today):
 
 
 def revoked_by(records, today, base=()):
-    """Names a record rejects, defers or expires. One in the working tree wins over
-    the base branch: tightening is always allowed. A later approval ends that only
-    when the same record is on the base branch."""
+    """(ecosystem or "*", name) of each package a record rejects, defers or lets expire.
+    A record that is on the base branch as it is doesn't count here: approvals_from
+    reads those in their order. Any other one in the working tree wins over the base
+    branch, whatever its file name: tightening is always allowed."""
     out, merged = set(), [(os.path.basename(path), fm) for path, fm in base]
     for path, fm in records:
         state = str(fm.get("state", "")).upper()
-        names = {(str(fm.get("ecosystem")).lower(), norm(p)) for p in _as_list(fm.get("packages"))}
-        if state in REVOKING_STATES or (state in APPROVED_STATES and not not_expired(fm.get("expires"), today)):
-            out |= names
-        elif state in APPROVED_STATES and (os.path.basename(path), fm) in merged:
-            out -= names
-    return {name for _, name in out}
+        revokes = state in REVOKING_STATES or (state in APPROVED_STATES and not not_expired(fm.get("expires"), today))
+        if revokes and (os.path.basename(path), fm) not in merged:
+            out |= {(norm(fm.get("ecosystem") or "*"), norm(p)) for p in _as_list(fm.get("packages"))}
+    return out
 
 
 def user_policy_paths():
@@ -4669,7 +4668,7 @@ def manifest_spec(eco, name, raw):
     return raw
 
 
-def scan_edit(tool, ti, path, scan, pol):
+def scan_edit(tool, ti, path, scan, pol, today):
     """Fill `scan` for an Edit/Write/MultiEdit. Returns False when the file is
     none of ours (not a manifest, policy file or decision record)."""
     if is_policy_file(path):
@@ -4695,6 +4694,11 @@ def scan_edit(tool, ti, path, scan, pol):
         elif new_state in APPROVED_STATES and ofm != nfm:  # an approved record's other fields: the owner's call
             scan.floor("ask", "approved decision record changed: this edit changes the front matter of %s, which is "
                               "already %s. Only the owner changes an approval" % (os.path.basename(path), nfm.get("state")))
+        else:
+            before, after = ({n for _, n in revoked_by([(path, fm)], today)} for fm in (ofm, nfm))
+            if before - after:
+                scan.floor("ask", "rejection taken back: after this edit %s no longer rejects, defers or expires %s. "
+                                  "Only the owner decides that" % (os.path.basename(path), ", ".join(sorted(before - after))))
         return True
     kind = manifest_kind(path)
     if not kind:
@@ -4754,6 +4758,7 @@ def judge(scan, root, pol, today):
     if unread and on_base:  # it may be a revocation
         scan.floor("ask", "the decision record %s can't be read, so no approval counts. Save it as UTF-8 text" % unread[0])
     revoked = revoked_by(local, today, base)
+    withdrawn = {n for _, n in revoked}
     allow = {norm(x) for x in pol.trusted_list("lookalike_allow")}
     known = declared(root) | {(str(fm.get("ecosystem", "*")).lower(), norm(k)) for k, fm in on_base.items()}
     private = [p for t in pol.texts for p in policy_list(t, "private_packages")]
@@ -4774,7 +4779,7 @@ def judge(scan, root, pol, today):
         if any(fnmatch.fnmatch(name.lower(), p.lower()) for p in private) and "registry" not in flags:
             scan.floor("ask", "dependency confusion: %s matches private_packages but no private registry is named" % name)
         approval = on_base.get(name_key(eco, name))
-        fm = approval if key not in revoked and not unread else None
+        fm = approval if key not in withdrawn and not unread else None
         problems = binding_problems(fm, eco, name, spec, flags, root, dirs, owners) if fm else None
         if "scripts" in flags:
             lifecycle_ok = (fm and not problems and fm["_state"] in LIFECYCLE_LEVELS
@@ -4787,10 +4792,11 @@ def judge(scan, root, pol, today):
                                    "— %s" % (name, why))
         note = next((f for f in flags if f.startswith(("source:", "version:"))), "")
         if not fm:
-            if "bump" in flags and not approval and key not in revoked | rejected:
+            this = {(norm(eco), key), ("*", key)}
+            if "bump" in flags and not approval and not this & (revoked | rejected):
                 continue  # a version change of a dependency no record governs: as before (D5)
-            why = (" (revoked by a local record)" if key in revoked else " (no approval counts)" if approval
-                   else " (rejected or expired at the base commit)" if key in rejected else "")
+            why = (" (revoked by a local record)" if key in withdrawn else " (no approval counts)" if approval
+                   else " (rejected or expired at the base commit)" if this & rejected else "")
             uncovered.append(name + why + (" [%s]" % note if note else ""))
             continue
         label = "%s (%s)" % (fm.get("id") or os.path.basename(fm["_path"]), fm["_state"])
@@ -4924,12 +4930,12 @@ def main():
     mode = pol.mode
     if not shell:
         scan.dirs = [start]
-    if not shell:
-        if not scan_edit(tool, ti, path, scan, pol):
-            return
-        what = "manifest edit" if manifest_kind(path) else "edit"
     import datetime
     today = datetime.date.today()
+    if not shell:
+        if not scan_edit(tool, ti, path, scan, pol, today):
+            return
+        what = "manifest edit" if manifest_kind(path) else "edit"
     for eco, name, spec, how, dirs in scan.runners:
         local = bool(dirs) and eco == "npm" and spec == name
         for d in dirs if local else ():
