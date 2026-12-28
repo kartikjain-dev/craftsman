@@ -167,7 +167,7 @@ fi
 py_mutant "mandatory boundaries removed" "MANDATORY|ADV" \
   '"    def floor(self, decision, msg):\n"' '"    def floor(self, decision, msg):\n        return\n"'
 py_mutant "approvals read from the working tree (self-approval)" "H1|fake owner" \
-  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root), today)"'
+  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root)[0], today)"'
 py_mutant "policy mode ignored (always warn)" "policy" \
   '"            self.mode = max((v for _, v in sources), key=RANK.get) if sources else \"warn\""' '"            self.mode = \"warn\""'
 py_mutant "approval not bound to versions" "F06" \
@@ -297,7 +297,7 @@ py_mutant "yarn --version read as an install (Codex 7)" "READ-ONLY" '"not {\"--v
 py_mutant "reading a symbolic ref denied (Codex 7)" "READ-ONLY" '"if sub == \"symbolic-ref\" and \"--xargs\""' '"if False and \"--xargs\""'
 py_mutant "every symbolic-ref call allowed (Codex 7)" "REF-WRITE" '"\"--no-recurse\") for a in args) == 1"' '"\"--no-recurse\") for a in args) >= 1"'
 py_mutant "a working-tree record approves (Codex 8)" "FORGED-RECORD ADV" \
-  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root), today)"'
+  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root)[0], today)"'
 
 # Independent review of 1966b238: one or more mutants per finding.
 py_mutant "a heredoc delimiter cut at its first odd character (B1)" "HEREDOC" \
@@ -560,7 +560,14 @@ py_mutant "a byte order mark hides a record's first line on the base branch" "PO
 py_mutant "a byte order mark hides what an edit writes" "POLICY-BOM (an approved state|a new package)" '"no_mark(ti.get(\"content\") or \"\")"' '"(ti.get(\"content\") or \"\")"'
 py_mutant "a byte order mark hides what an edit changes" "POLICY-BOM (an edit that approves|a package an edit adds)" '"no_mark(old), no_mark(new)"' '"old, new"'
 py_mutant "a byte order mark hides the validators' piped input" "POLICY-BOM a piped record" '"no_mark(sys.stdin.buffer.read().decode(\"utf-8\"))"' '"sys.stdin.buffer.read().decode(\"utf-8\")"'
-py_mutant "a curly quote is a letter in PowerShell" "POLICY-STATE PowerShell tool: (low )?curly (double )?quote ends a string" '".translate(PS_QUOTES)"' '""'
+py_mutant "a curly quote is a letter in PowerShell" "POLICY-STATE PowerShell tool: (low )?curly (double )?quote ends a string" '".translate(PS_CHARS)"' '""'
+py_mutant "another dash starts no parameter in PowerShell" "POLICY-STATE HOOK a parameter after another dash" '"\"---\")"' '"\"\\u2013\\u2014\\u2015\")"'
+py_mutant "another dash starts no switch of PowerShell itself" "POLICY-STATE HOOK a PowerShell switch after another dash" '"\"^[-/\\u2013-\\u2015][-\\u2013-\\u2015]?"' '"\"^[-/]-?"'
+py_mutant "PowerShell itself takes only one dash" "POLICY-STATE HOOK a PowerShell switch after two dashes" '"\\u2015][-\\u2013-\\u2015]?"' '"\\u2015]"'
+py_mutant "a local record that can't be read is ignored" "POLICY-BOM a local record that is not UTF-8" '"            unread.append(os.path.basename(p))"' '"            pass"'
+py_mutant "preflight takes a file it can't read for an empty one" "POLICY-STATE HOOK preflight reports a (requirements.txt|compose.yml)" '"        if status != \"ok\":\n            findings"' '"        if False:\n            findings"'
+py_mutant "brackets in the project's path are a pattern" "POLICY-STATE HOOK preflight reads a project with brackets" '"glob.escape(root)"' '"root"'
+posix_mutant "a space at the end of the project's path is dropped" "POLICY-STATE HOOK the policy of a folder whose name ends in a space" '"out.stdout.rstrip(\"\\r\\n\")"' '"out.stdout.strip()"'
 py_mutant "a carriage return doesn't end a line in PowerShell" "POLICY-STATE PowerShell tool: carriage return ends a comment" '"re.sub(r\"\\r(?!\\n)\", \"\\n\", cmd)"' '"cmd"'
 py_mutant "a backslash turns the line breaks of a nested shell into spaces" "POLICY-STATE line break: (nested shell|eval) with a backslash" '"else w.group(), text)"' '"else w.group(), \" \".join(text.split()))"'
 py_mutant "a # after an escaped space or a ) starts a comment" "POLICY-STATE word before a hash: (escaped space|arithmetic|array)" '"m.group(2) + \"\\u2423\""' '"m.group(2) + \"#\""'

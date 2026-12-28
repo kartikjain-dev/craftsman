@@ -1559,7 +1559,8 @@ def windows_shell_code(toks):
         return ("stdin", None) if not args else ("file", None)
     i = 0
     while i < len(args):
-        name = re.match(r"^[-/]([A-Za-z]*)", args[i])
+        # PowerShell takes an en dash, an em dash or a horizontal bar for a hyphen, and a second one is allowed.
+        name = re.match(r"^[-/\u2013-\u2015][-\u2013-\u2015]?([A-Za-z]*)", args[i])
         if not name:
             return "code", " ".join(args[i:])  # Windows PowerShell runs it as a command
         name, i = name.group(1).lower(), i + 1
@@ -2346,16 +2347,17 @@ ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)
 # A # here looks like the start of a comment, but goes on with the word: after `a\ `, `$((1))` or `b=(1)`. After a
 # subshell where a command starts, `(cd a && ls)#`, it is a comment; zsh reads `echo (a)#` as a word.
 WORD_HASH = re.compile(r"((?:^|\n|(?<!\\);|&&|\|\|)[ \t]*\([^()'\"\\`#]*\)#)|((?:\)|(?<!\\)(?:\\\\)*\\[ \t])(?:\\\n)*)#")
-# PowerShell does split words at an odd space, but a lone carriage return ends the line and curly quotes are quotes.
+# PowerShell does split words at an odd space, but a lone carriage return ends the line, curly quotes are quotes, and
+# an en dash, an em dash or a horizontal bar starts a parameter.
 PS_SPACE = re.compile(r"[^\S \t\r\n\x1c-\x1f]")
-PS_QUOTES = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e", "''''" + '"""')
+PS_CHARS = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u2013\u2014\u2015", "''''" + '"""' + "---")
 
 
 @functools.lru_cache(maxsize=256)
 def as_shell_reads(cmd, powershell):
     """The command with a character this parser and the shell read alike in place of each one they don't."""
     if powershell:
-        cmd = PS_SPACE.sub(" ", re.sub(r"\r(?!\n)", "\n", cmd)).translate(PS_QUOTES)
+        cmd = PS_SPACE.sub(" ", re.sub(r"\r(?!\n)", "\n", cmd)).translate(PS_CHARS)
         return re.sub("`[ \t]#", "\u2423", cmd).replace(OP, "\u2423")
     return WORD_HASH.sub(lambda m: m.group(1) or m.group(2) + "\u2423", ODD_SPACE.sub("\u2423", cmd))
 
@@ -2885,7 +2887,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
         toks = toks[:1]
     elif toks[0] in ("cmd", "powershell", "pwsh"):
         how, body = windows_shell_code(toks)
-        if any(re.match(r"^[-/]wo?(d|r[a-z]*)$", t, re.I) for t in toks):  # -WorkingDirectory
+        if any(re.match(r"^[-/\u2013-\u2015]wo?(d|r[a-z]*)$", t, re.I) for t in toks):  # -WorkingDirectory
             scan.dirs = [None]
         if how == "encoded":
             scan.floor("deny", "remote or decoded execution: `%s -EncodedCommand` hides what it runs" % toks[0])
@@ -3574,7 +3576,7 @@ def find_root(start):
     try:
         out = git(d, "rev-parse", "--show-toplevel")
         if out.returncode == 0 and out.stdout.strip():
-            return out.stdout.strip()
+            return out.stdout.rstrip("\r\n")  # a space at the end is part of the folder's name
     except Exception:
         pass
     p = d
@@ -3584,10 +3586,6 @@ def find_root(start):
         if os.path.dirname(p) == p:
             return d
         p = os.path.dirname(p)
-
-
-def front_matter(path):
-    return front_matter_text(_read(path))
 
 
 def front_matter_text(text):
@@ -3835,10 +3833,22 @@ def records_at(root, sha):
         return []
 
 
-def records_local(root):
+def files_in(root, *pattern):
+    """The files of a project that match a pattern; brackets in the project's own path are only letters."""
     import glob
-    return [(os.path.normpath(p), front_matter(p))
-            for p in sorted(glob.glob(os.path.join(root, "docs", "decisions", "*.md")))]
+    return sorted(glob.glob(os.path.join(glob.escape(root), *pattern)))
+
+
+def records_local(root):
+    """(the working tree's records like read_records, the names of those that can't be read)"""
+    out, unread = [], []
+    for p in files_in(root, "docs", "decisions", "*.md"):
+        text, status = _read_status(p)
+        if status == "ok":
+            out.append((os.path.normpath(p), front_matter_text(text)))
+        else:
+            unread.append(os.path.basename(p))
+    return out, unread
 
 
 def _as_list(v):
@@ -4447,7 +4457,6 @@ def preflight(root, ref=None):
     An approval counts only once this passes (the owner records
     `preflight: passed <date>` and the digests on the decision record)."""
     import datetime
-    import glob
     pol = Policy(root)
     sha = _rev(root, ref) if ref else pol.sha
     findings = []
@@ -4503,8 +4512,11 @@ def preflight(root, ref=None):
         for s in ("preinstall", "install", "postinstall", "prepare", "prepack"):
             if s in (pjd.get("scripts") or {}):
                 findings.append(("review", "package.json runs a %s script: %s" % (s, str(pjd["scripts"][s])[:80])))
-    for req in glob.glob(os.path.join(root, "requirements*.txt")):
-        for line in _read(req).splitlines():
+    for req in files_in(root, "requirements*.txt"):
+        text, status = _read_status(req)
+        if status != "ok":
+            findings.append(("deny", "%s can't be read; save it as UTF-8 text" % os.path.basename(req)))
+        for line in text.splitlines():
             s = line.split("#", 1)[0].strip()
             if not s or s.startswith("-"):
                 continue
@@ -4514,8 +4526,11 @@ def preflight(root, ref=None):
                 findings.append(("deny", "%s: %s is a mutable ref" % (os.path.basename(req), s)))
             elif "--hash=" not in line:
                 findings.append(("deny", "%s: %s has no --hash (integrity)" % (os.path.basename(req), s.split()[0])))
-    for comp in glob.glob(os.path.join(root, "*compose*.y*ml")):
-        for line in _read(comp).splitlines():
+    for comp in files_in(root, "*compose*.y*ml"):
+        text, status = _read_status(comp)
+        if status != "ok":
+            findings.append(("deny", "%s can't be read; save it as UTF-8 text" % os.path.basename(comp)))
+        for line in text.splitlines():
             m = re.match(r"""^\s*image\s*:\s*["']?([^"'\s]+)""", line)
             if m and "@sha256:" not in m.group(1):
                 findings.append(("deny", "%s: image %s is not pinned to a digest" % (os.path.basename(comp), m.group(1))))
@@ -4598,12 +4613,11 @@ def lookalike(a, b):
 
 def declared(root):
     """(ecosystem, normalized name) for every dependency the project declares."""
-    import glob
     names = set()
     for f, kind in (("package.json", "json"), ("pyproject.toml", "toml"), ("pubspec.yaml", "pubspec"),
                     ("Cargo.toml", "toml"), ("go.mod", "gomod"), ("composer.json", "json"), ("Gemfile", "gemfile")):
         names |= {(e, norm(n)) for e, n in deps_in(kind, _read(os.path.join(root, f)), f)}
-    for req in glob.glob(os.path.join(root, "requirements*.txt")):
+    for req in files_in(root, "requirements*.txt"):
         names |= {(e, norm(n)) for e, n in deps_in("requirements", _read(req), req)}
     return names
 
@@ -4709,7 +4723,10 @@ def judge(scan, root, pol, today):
         except Exception:
             scan.floor("ask", "a decision record at the base commit can't be read, so no approval counts. %s"
                               % how_to_fetch(pol.ref))
-    revoked = revoked_locally(records_local(root), today)
+    local, unread = records_local(root)
+    if unread and on_base:  # it may be a revocation
+        scan.floor("ask", "the decision record %s can't be read, so no approval counts. Save it as UTF-8 text" % unread[0])
+    revoked = revoked_locally(local, today)
     allow = {norm(x) for x in pol.trusted_list("lookalike_allow")}
     known = declared(root) | {(str(fm.get("ecosystem", "*")).lower(), norm(k)) for k, fm in on_base.items()}
     private = [p for t in pol.texts for p in policy_list(t, "private_packages")]
@@ -4729,7 +4746,7 @@ def judge(scan, root, pol, today):
                 scan.floor("ask", "lookalike package: %s is one edit away from %s (possible typosquat)" % (name, twin))
         if any(fnmatch.fnmatch(name.lower(), p.lower()) for p in private) and "registry" not in flags:
             scan.floor("ask", "dependency confusion: %s matches private_packages but no private registry is named" % name)
-        fm = on_base.get(name_key(eco, name)) if key not in revoked else None
+        fm = on_base.get(name_key(eco, name)) if key not in revoked and not unread else None
         problems = binding_problems(fm, eco, name, spec, flags, root, dirs, owners) if fm else None
         if "scripts" in flags:
             lifecycle_ok = (fm and not problems and fm["_state"] in LIFECYCLE_LEVELS

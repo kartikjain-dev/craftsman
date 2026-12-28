@@ -565,6 +565,9 @@ expect_silent "POLICY-BOM the package is approved before the record with a mark"
 record 0061-mark-rejected.md 0061 REJECTED ms
 { printf '%s' "$BOM"; cat "$PROJ/docs/decisions/0061-mark-rejected.md"; } > "$PROJ/marked"; mv "$PROJ/marked" "$PROJ/docs/decisions/0061-mark-rejected.md"
 expect "POLICY-BOM a local rejection with a byte order mark withdraws the approval" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')" warn "revoked by a local record"
+record 0062-other.md 0062 REJECTED ms; printf 'caf\xe9\n' >> "$PROJ/docs/decisions/0062-other.md"
+expect "POLICY-BOM a local record that is not UTF-8 may be a rejection, so no approval counts" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')" ask "0062-other.md can't be read"
+rm -f "$PROJ/docs/decisions/0062-other.md"
 publish; rm -f "$PROJ/docs/decisions/0061-mark-rejected.md"
 expect "POLICY-BOM a rejection with a byte order mark on the base branch withdraws the approval" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')" warn "ms"
 rm -f "$PROJ/docs/decisions/0060-mark.md"; publish
@@ -1238,6 +1241,27 @@ LC_ALL=en_US.ISO8859-1 expect "POLICY-STATE HOOK input is read as UTF-8 in a fol
 echo '{"dependencies": {"left-pad": "1.3.0"}}' > "$UMLAUT/package.json"  # the commands don't get the hook's UTF-8 mode
 pf="$(LC_ALL=en_US.ISO8859-1 "$PY" "$GUARD_PY" preflight "$UMLAUT")"
 case "$pf" in *"there is no package-lock.json"*) ok "POLICY-STATE HOOK input is read as UTF-8 in a folder with an umlaut: preflight" ;; *) fail "POLICY-STATE HOOK input is read as UTF-8 in a folder with an umlaut: preflight — got: $pf" ;; esac
+BRACKETS="$PROJ.[1]"; mkdir -p "$BRACKETS/docs/decisions"; git init -q "$BRACKETS"; echo 'flask==1.0' > "$BRACKETS/requirements.txt"
+pf="$("$PY" "$GUARD_PY" preflight "$BRACKETS")"
+case "$pf" in *"flask==1.0 has no --hash"*) ok "POLICY-STATE HOOK preflight reads a project with brackets in its path" ;; *) fail "POLICY-STATE HOOK preflight reads a project with brackets in its path — got: $pf" ;; esac
+printf 'flask==1.0 # caf\xe9\n' > "$BRACKETS/requirements.txt"; printf 'image: a:1 # caf\xe9\n' > "$BRACKETS/compose.yml"
+pf="$("$PY" "$GUARD_PY" preflight "$BRACKETS")"
+for f in requirements.txt compose.yml; do
+  case "$pf" in *"$f can't be read"*) ok "POLICY-STATE HOOK preflight reports a $f it can't read" ;; *) fail "POLICY-STATE HOOK preflight reports a $f it can't read — got: $pf" ;; esac
+done
+case "${OSTYPE:-}" in
+  msys*|cygwin*) ;;  # no folder name ends in a space there
+  *) mkdir -p "$PROJ.end /.craftsman"; git init -q "$PROJ.end "; echo 'mode: deny' > "$PROJ.end /.craftsman/integration-policy.yaml"
+     expect "POLICY-STATE HOOK the policy of a folder whose name ends in a space counts" "$(hook_json Bash "$PROJ.end " command 'npm install --ignore-scripts left-pad@1.3.0')" deny "left-pad" ;;
+esac
+EN=$'\xe2\x80\x93'; EM=$'\xe2\x80\x94'; BAR=$'\xe2\x80\x95'  # PowerShell takes these for a hyphen; npm doesn't
+for dash in "$EN" "$EM" "$BAR"; do  # expect sets d
+  expect "POLICY-STATE HOOK a PowerShell switch after another dash is seen: code" "$(json_bash "pwsh ${dash}NoProfile ${dash}c 'npm ci'")" deny "lifecycle scripts"
+  expect "POLICY-STATE HOOK a PowerShell switch after another dash is seen: encoded" "$(json_bash "powershell ${dash}enc bgBwAG0AIABjAGkA")" deny "hides what it runs"
+  expect "POLICY-STATE HOOK a parameter after another dash is seen in PowerShell" "$(hook_json PowerShell "$PROJ" command "Start-Process npm ${dash}ArgumentList 'ci'")" deny "lifecycle scripts"
+  expect "POLICY-STATE HOOK another dash doesn't make an npm option in PowerShell" "$(hook_json PowerShell "$PROJ" command "npm ci ${dash}${dash}ignore-scripts")" deny "lifecycle scripts"
+done
+expect "POLICY-STATE HOOK a PowerShell switch after two dashes is seen" "$(json_bash 'pwsh --enc bgBwAG0AIABjAGkA')" deny "hides what it runs"
 expect "POLICY-STATE HOOK an install in a nested PowerShell with a no-break space and a path is seen" "$(json_bash $'pwsh -c \'npm\xc2\xa0ci --prefix .\\app\'')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install after an escaped space and # is seen" "$(json_bash 'cat Notes\ #1.md && npm ci')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install with a tab written as an escape is seen" "$(json_bash "bash -c \$'npm\\tci'")" deny "lifecycle scripts"
