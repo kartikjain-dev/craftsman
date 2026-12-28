@@ -882,6 +882,8 @@ SILENT|sed read: range|sed -n 21,26p @P
 SILENT|sed read: quoted scripts|sed -n -e '1p' -e "/^mode/p" @P
 SILENT|sed read: substitution|sed -nE 's/^mode: //p' @P
 SILENT|sed read: full paths|/usr/bin/sed -n 1,5p ~/work/@P /srv/@P
+SILENT|sed read: sets|sed -nE '/^[a-z_]+:[[:space:]]*[^ #]/s/[ \t]+$//p' @P
+SILENT|sed read: input redirect|sed -n 1,5p < @P
 SILENT|sed read: errors into a pipe|sed -n 1,5p @P 2>&1 | head -3
 SILENT|sed read: errors dropped|cd sub && LC_ALL=C sed '/^#/d' @P 2>/dev/null
 DENY|sed read: glob|sed -n 1p * @P
@@ -893,8 +895,18 @@ DENY|sed read: substitution as a word|sed -n 1p $(cat x) @P
 DENY|sed read: backslash option|sed -n 1p \-i @P
 DENY|sed read: variable before it|env $x sed -n 1p @P
 DENY|sed read: PowerShell list|pwsh -c 'sed -n 1p @P,-i'
-DENY|sed read: PowerShell splat|pwsh -c 'sed -n 1p @a @P'
+DENY|sed read: PowerShell parentheses|pwsh -c 'sed -n 1p @P ("-i")'
+DENY|sed read: PowerShell block|pwsh -c 'sed -n 1p @P {-i}'
+DENY|sed read: PowerShell comment|pwsh -c 'sed -n 1p @P <# x #> -i'
+DENY|sed read: PowerShell find|pwsh -c 'find @D ("-delete")'
 DENY|sed read: another sed|./sed -n 1p @P
+DENY|sed read: another sed and the word sed|env -u sed ./sed -n 1p sed @P
+DENY|sed read: quoted name and the word sed|'sed' -n -e 1p ?i sed @P
+DENY|sed read: script with backslashes|sed '\,x\,/y,w z/p' @P
+DENY|sed read: delimiter in a set|sed 's/[/]/g;/w z/p' @P
+DENY|sed read: delimiter in a set after a pipe|cat @P | sed 's/[/]/g;/w z/p'
+DENY|sed read: delimiter after a closing bracket|sed 's/[]/]/g;/w z/p' @P
+DENY|sed read: delimiter in a negated set|sed 's/[^]/]/g;/w z/p' @P
 DENY|sed read: option at the end|sed -n 1p @P -i
 DENY|sed read: long option|sed --in s/a/b/ @P
 DENY|sed read: script file|sed -f x.sed @P

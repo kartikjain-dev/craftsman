@@ -220,11 +220,15 @@ QUIET_READER_OPTS = {
     "more": re.compile(r"^-[dlfpcsu]+$"),
     "view": re.compile(r"(?!)"),
 }
+# A [...] in a sed regex, where BSD sed takes the delimiter (%s) as a plain character and GNU sed ends the regex: one
+# that holds it is not accepted, nor a [ in no such set.
+_SED_SET = r"\[\^?(?!\^)(?:\[(?!%s):\w+:\]|\\[tn]|(?!%s)[^][\\\n])+\]"
 # One sed address: a line number, $ or /regex/.
-_SED_ADDR = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/)"
+_SED_ADDR = r"(?:\d+|\$|/(?:\\.|" + _SED_SET % ("/", "/") + r"|[^/\\\n\[])*/)"
 # Matched on a stripped part, with no two whitespace runs side by side: no backtracking blow-up on spaces.
 SED_SAFE = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:[pdqn=]?|"
-                      r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiI0-9]*)$", re.S)
+                      r"s(?P<d>[^\\\n\w\s\[\]])(?:\\.|" + _SED_SET % ("(?P=d)", "(?P=d)") + r"|(?!(?P=d))[^\\\[])*(?P=d)"
+                      r"(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiI0-9]*)$", re.S)
 SED_OPTS = re.compile(r"^(-[nErszu]+|--(quiet|silent|regexp-extended|separate|null-data|unbuffered))$")
 # What makes an awk program start a program or write a file: system(), getline, close/fflush, a pipe
 # (| or |&, not ||), a print redirect, or a gawk @ directive or indirect call.
@@ -2377,8 +2381,9 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             TARGET_SET.search(cmd):
         possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
     outer_reading = scan.reading
-    # `$'...'` reaches the parts already decoded as plain quotes, so a find written with one is never read.
-    exact = not re.search(r"\$['\"]", cmd)
+    # `$'...'` reaches the parts already decoded as plain quotes, and PowerShell splits words by rules of its own: a
+    # find or sed written so is never read.
+    exact = not powershell and not re.search(r"\$['\"]", cmd)
     loop_reads = for_loops_read(pipes, cmd, exact)
     git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
     if git_calls and any(sets_git_config(toks, assigns, git_calls & {"fetch", "pull", "push", "remote"})
@@ -2543,21 +2548,18 @@ def _find_words(text):
     return words if seen else None
 
 
-# The words of a sed that opens the policy itself. An allow-list, because a word the shell fills in (a glob, a
-# variable, `a,-i` in PowerShell) can become -i, which writes the file: one quoted piece, a plain word, or an output
-# redirect, whose target is the next word and is judged with the other writes.
-SED_COMMAND = re.compile(r"(?:/usr/bin/|/bin/)?g?sed")
-SED_WORD = re.compile(r"""'[^']*'|"[^"$`\\]*"|(?:~/)?[\w./-]+(?:,[\w./][\w./-]*)*|%s\d?(?:>>?|>&|&>)""" % OP)
+# A sed that opens the policy itself: its name, then quoted pieces and plain words. A word the shell fills in (a glob,
+# a variable) could become -i, which writes the file.
+SED_NAME = re.compile(r"(?:(?:/usr)?/bin/)?sed")
+SED_WORD = re.compile(r"""'[^']*'|"[^"$`\\]*"|(?:~/)?[\w.,/-]+""")
 
 
-def sed_reads(toks, text):
-    """A sed whose words are all as written in `text`. The caller judges its options and script (quiet) and what it
-    writes; without the text (a sed that xargs or find starts) its words can't be known."""
-    if toks[0] not in ("sed", "gsed"):
-        return False
-    words = RAW_WORD.findall(text or "")
-    at = next((k for k, w in enumerate(words) if SED_COMMAND.fullmatch(w)), None)
-    return at is not None and all(SED_WORD.fullmatch(w) for w in words[at + 1:])
+def sed_reads(toks, text, assigns):
+    """A sed whose words, as written in `text`, are exactly those in `toks`, which the caller judges: options and
+    script in quiet(), and the files it writes. Without the text (PowerShell, a sed that find starts) it is no read."""
+    words = split_redirects(RAW_WORD.findall(text or ""))[0][len(assigns):]
+    return bool(words and SED_NAME.fullmatch(words[0]) and all(SED_WORD.fullmatch(w) for w in words[1:])) and \
+        [w[1:-1] if w[0] in "'\"" else w for w in words[1:]] == toks[1:]
 
 
 def sorts_only(toks):
@@ -2871,7 +2873,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
     writes = bash_write_targets(toks, redirs, here)
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
-                 validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_reads(toks, text) or
+                 validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_reads(toks, text, assigns) or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
     if refs_policy and read_only and not scan.steady:
         scan.floor("deny", "policy tamper: another part of this command may change what `%s` runs (a variable, function, "

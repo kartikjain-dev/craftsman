@@ -24,9 +24,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   layout (`schema_version` 2) with a `failed` status, priority, impact, effort and the next step for each finding.
 
 ### Fixed
-- The dependency guard no longer refuses a plain `sed` that only prints from the policy file or the `.craftsman/`
-  folder, such as `sed -n 1,20p <file>`. It still refuses one that edits, writes or runs something, and one with a
-  glob, a variable or anything else the shell could turn into `-i`.
+- The dependency guard no longer refuses a plain `sed` in Bash that only prints from the policy file, the `.craftsman/`
+  folder or `docs/decisions/`, such as `sed -n 1,20p <file>`. One that edits, writes or runs something is still
+  refused, and so is one with a glob or a variable among its words.
+- The dependency guard refuses two more commands on the policy: a `sed` script with its delimiter inside `[...]`, which
+  BSD `sed` can read as a write to a file, and a `find` in PowerShell, whose words it can't follow.
 - On Windows, autopilot commands that ran at the same time could stop with "Access is denied" while saving the run,
   because another command had the run file open. They now try again for up to two seconds.
 
