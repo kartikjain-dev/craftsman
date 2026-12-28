@@ -878,6 +878,34 @@ DENY|review: awk plain -f|awk -f ./p.awk @P
 DENY|review: awk ansi system|cat @P | awk $'BEGIN{sys\x74em("touch y")}'
 DENY|review: awk backslash|awk BEGIN\{sys\tem\(\"touch\ y\"\)\} @P
 DENY|review: sed ansi|cat @P | sed -n $'1\x65 touch y'
+SILENT|sed read: range|sed -n 21,26p @P
+SILENT|sed read: quoted scripts|sed -n -e '1p' -e "/^mode/p" @P
+SILENT|sed read: substitution|sed -nE 's/^mode: //p' @P
+SILENT|sed read: full paths|/usr/bin/sed -n 1,5p ~/work/@P /srv/@P
+SILENT|sed read: errors into a pipe|sed -n 1,5p @P 2>&1 | head -3
+SILENT|sed read: errors dropped|cd sub && LC_ALL=C sed '/^#/d' @P 2>/dev/null
+DENY|sed read: glob|sed -n 1p * @P
+DENY|sed read: one-letter glob|sed -n 1p ?i @P
+DENY|sed read: zsh group|sed -n 1p (-i|x) @P
+DENY|sed read: variable|sed -n 1p $x @P
+DENY|sed read: quoted variable|sed -n 1p "$x" @P
+DENY|sed read: substitution as a word|sed -n 1p $(cat x) @P
+DENY|sed read: backslash option|sed -n 1p \-i @P
+DENY|sed read: variable before it|env $x sed -n 1p @P
+DENY|sed read: PowerShell list|pwsh -c 'sed -n 1p @P,-i'
+DENY|sed read: PowerShell splat|pwsh -c 'sed -n 1p @a @P'
+DENY|sed read: another sed|./sed -n 1p @P
+DENY|sed read: option at the end|sed -n 1p @P -i
+DENY|sed read: long option|sed --in s/a/b/ @P
+DENY|sed read: script file|sed -f x.sed @P
+DENY|sed read: write command|sed -n '1w x' @P
+DENY|sed read: write on its own line|sed -n '1p\nw x' @P
+DENY|sed read: run flag|sed 's/^/rm /e' @P
+DENY|sed read: onto the policy|sed -n 1p x > @P
+DENY|sed read: into a shell|sed -n 1p @P | sh
+DENY|sed read: names from xargs|echo -i | xargs sed -n 1p @P
+DENY|sed read: started by find|find @D -exec sed -n 1p {} \;
+DENY|sed read: after a function|sed() { rm x; }; sed -n 1p @P
 DENY|review: less ansi|less $'\x2b!touch y' @P
 DENY|review: sort split|x='a -o README.md'; cat @P | sort m$x
 DENY|review: arch -d|arch -d cat touch @P

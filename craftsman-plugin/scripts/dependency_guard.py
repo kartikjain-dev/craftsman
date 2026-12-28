@@ -2543,6 +2543,23 @@ def _find_words(text):
     return words if seen else None
 
 
+# The words of a sed that opens the policy itself. An allow-list, because a word the shell fills in (a glob, a
+# variable, `a,-i` in PowerShell) can become -i, which writes the file: one quoted piece, a plain word, or an output
+# redirect, whose target is the next word and is judged with the other writes.
+SED_COMMAND = re.compile(r"(?:/usr/bin/|/bin/)?g?sed")
+SED_WORD = re.compile(r"""'[^']*'|"[^"$`\\]*"|(?:~/)?[\w./-]+(?:,[\w./][\w./-]*)*|%s\d?(?:>>?|>&|&>)""" % OP)
+
+
+def sed_reads(toks, text):
+    """A sed whose words are all as written in `text`. The caller judges its options and script (quiet) and what it
+    writes; without the text (a sed that xargs or find starts) its words can't be known."""
+    if toks[0] not in ("sed", "gsed"):
+        return False
+    words = RAW_WORD.findall(text or "")
+    at = next((k for k, w in enumerate(words) if SED_COMMAND.fullmatch(w)), None)
+    return at is not None and all(SED_WORD.fullmatch(w) for w in words[at + 1:])
+
+
 def sorts_only(toks):
     """A sort with no output file (-o), temporary directory (-T) or compress program, which runs on the data
     sort spills (`find -printf 'rm %p\\n' | sort --compress-program=sh`): the other sinks have none."""
@@ -2854,7 +2871,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
     writes = bash_write_targets(toks, redirs, here)
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
-                 validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or
+                 validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_reads(toks, text) or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
     if refs_policy and read_only and not scan.steady:
         scan.floor("deny", "policy tamper: another part of this command may change what `%s` runs (a variable, function, "
