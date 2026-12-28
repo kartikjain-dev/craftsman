@@ -43,6 +43,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   approved. PowerShell takes a no-break space for a space, so an install written with one is now seen there. It also takes
   an en dash, an em dash or a horizontal bar for a hyphen, and two dashes for one in its own switches, so
   `pwsh –c 'npm ci'` and `pwsh --enc …` weren't checked; now they are.
+- The dependency guard didn't know every switch of PowerShell itself. After `-of Text`, `-if Text`, `-ea …` or `-i`, it
+  didn't see the code or the encoded command that followed. It took a quoted command that starts with a dash, such as
+  `powershell '-x; npm ci'`, for a switch. And it judged a package runner in the project's folder when
+  `-WorkingDirectory` named another one. All of these are now read.
 - The dependency guard read the call and Git's answers in the system's character set, which on Windows is often not
   UTF-8. It could miss a PowerShell command with a no-break space or a curly quote in it, and the policy of a project
   whose path has a letter such as `ö`. It could also refuse an ordinary call because of a character such as a closing
@@ -57,6 +61,10 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   ignored without a word, so a rejection in it didn't withdraw the approval. The guard now asks, and counts no approval
   until the file is saved as UTF-8. `preflight` now reports a requirements or compose file it can't read; before, it
   took the file for an empty one.
+- A new version of a package that a decision record rejects, or whose approval has expired, went into a manifest without
+  a word. The guard now treats it like a version outside an approval: the policy mode decides. An approval that came
+  after a rejection, or after one that expired, didn't count while the older record was still in the working tree. It now
+  counts once it is on the base branch.
 - In a project whose path has square brackets in it, such as `app[1]`, the guard didn't find the working tree's decision
   records, and `preflight` skipped the requirements and compose files. In one whose folder name ends in a space, it
   missed the project's policy. Both are now read.

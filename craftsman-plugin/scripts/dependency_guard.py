@@ -13,7 +13,7 @@ powershell -Command, Windows paths) before classifying anything.
 
 1. Notifications, judged by the policy mode (D5: warn by default). A package
    install, a dependency an edit adds, a version or source change of an
-   approved package, or a manifest written through Bash, when no fully bound
+   approved or rejected package, or a manifest written through Bash, when no fully bound
    approval covers it:
 
     off   nothing
@@ -1548,6 +1548,15 @@ def shell_code(toks):
     return "file", None
 
 
+# PowerShell takes an en dash, an em dash or a horizontal bar for a hyphen, and its own switches take two.
+PS_SWITCH = re.compile(r"\s*[-/\u2013-\u2015][-\u2013-\u2015]?([A-Za-z]*)")
+# Its own switches that take a value. Each can be cut short; the short names below aren't the start of one.
+PS_VALUES = ("executionpolicy", "windowstyle", "inputformat", "outputformat", "version", "workingdirectory",
+             "settingsfile", "psconsolefile", "custompipename", "configurationname", "configurationfile",
+             "encodedarguments", "token", "utctimestamp")
+PS_SHORT = {"ep", "wd", "of", "if", "ea"}
+
+
 def windows_shell_code(toks):
     """The same for `cmd /c ...` and `powershell -Command ...`. An
     -EncodedCommand is ("encoded", None): decoded code is never readable here."""
@@ -1557,25 +1566,35 @@ def windows_shell_code(toks):
             if re.match(r"^/+[ckr]$", a, re.I):
                 return "code", " ".join(args[i + 1:]).replace("^", "")
         return ("stdin", None) if not args else ("file", None)
-    i = 0
+    return powershell_call(args)[:2]
+
+
+def powershell_call(args):
+    """(how, body) of a `powershell` or `pwsh` call, and the folders its -WorkingDirectory names."""
+    folders, i = [], 0
     while i < len(args):
-        # PowerShell takes an en dash, an em dash or a horizontal bar for a hyphen, and a second one is allowed.
-        name = re.match(r"^[-/\u2013-\u2015][-\u2013-\u2015]?([A-Za-z]*)", args[i])
-        if not name:
-            return "code", " ".join(args[i:])  # Windows PowerShell runs it as a command
-        name, i = name.group(1).lower(), i + 1
+        found = PS_SWITCH.match(args[i])
+        if not found:
+            return "code", " ".join(args[i:]), folders  # Windows PowerShell runs it as a command
+        name, after, i = found.group(1).lower(), args[i][found.end():].strip(), i + 1
+        value = args[i] if i < len(args) else ""
+        if name and "encodedcommand".startswith(name) or name == "ec":
+            return "encoded", None, folders
+        if re.search(r"[\s;|&]", after):  # "-x; npm ci" in quotes is no switch, but a command as well
+            return "code", " ".join(args[i - 1:]) + "\n" + " ".join(args[i:]), folders
         if name and "command".startswith(name):
-            return ("stdin", None) if args[i:i + 1] == ["-"] else ("code", " ".join(args[i:]))
-        if name and ("encodedcommand".startswith(name) or name == "ec"):
-            return "encoded", None
+            return ("stdin", None, folders) if value == "-" else ("code", " ".join(args[i:]), folders)
         if name and "file".startswith(name):
-            return ("stdin", None) if args[i:i + 1] == ["-"] else ("file", None)
-        if name in ("ep", "wd") or name and any(
-                f.startswith(name) for f in ("executionpolicy", "windowstyle", "inputformat", "outputformat", "version",
-                                             "workingdirectory", "settingsfile", "psconsolefile", "custompipename",
-                                             "configurationname", "configurationfile")):
+            return ("stdin" if value == "-" else "file"), None, folders
+        if after or not (name in PS_SHORT or name and any(v.startswith(name) for v in PS_VALUES)):
+            continue
+        # -i is -InputFormat in Windows PowerShell and -Interactive, which takes no value, in pwsh.
+        switch = re.match(r"\s*[-/\u2013-\u2015]" if name in ("i", "in") else r"\s*[-\u2013-\u2015]", value)
+        if name == "wd" or name.startswith("wo"):
+            folders.append("" if switch else value)
+        if not switch:
             i += 1
-    return "stdin", None
+    return "stdin", None, folders
 
 
 def powershell_text(cmd):
@@ -2887,8 +2906,11 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
         toks = toks[:1]
     elif toks[0] in ("cmd", "powershell", "pwsh"):
         how, body = windows_shell_code(toks)
-        if any(re.match(r"^[-/\u2013-\u2015]wo?(d|r[a-z]*)$", t, re.I) for t in toks):  # -WorkingDirectory
+        folders = powershell_call(toks[1:])[2] if toks[0] != "cmd" else []
+        if folders:
             scan.dirs = [None]
+            scan.course = settle([x for d in scan.course for x in places(d, folders[0], scan.said)], scan.course,
+                                 keep=True) if len(folders) == 1 and folders[0] else [STRICT]
         if how == "encoded":
             scan.floor("deny", "remote or decoded execution: `%s -EncodedCommand` hides what it runs" % toks[0])
         elif how == "code":
@@ -3872,15 +3894,19 @@ def approvals_from(records, today):
     return approved
 
 
-def revoked_locally(records, today):
-    """Names a local (working-tree) record rejects, defers or expires: tightening
-    is always allowed, so it wins over the base branch."""
-    out = set()
-    for _, fm in records:
+def revoked_by(records, today, base=()):
+    """Names a record rejects, defers or expires. One in the working tree wins over
+    the base branch: tightening is always allowed. A later approval ends that only
+    when the same record is on the base branch."""
+    out, merged = set(), [(os.path.basename(path), fm) for path, fm in base]
+    for path, fm in records:
         state = str(fm.get("state", "")).upper()
+        names = {(str(fm.get("ecosystem")).lower(), norm(p)) for p in _as_list(fm.get("packages"))}
         if state in REVOKING_STATES or (state in APPROVED_STATES and not not_expired(fm.get("expires"), today)):
-            out |= {norm(p) for p in _as_list(fm.get("packages"))}
-    return out
+            out |= names
+        elif state in APPROVED_STATES and (os.path.basename(path), fm) in merged:
+            out -= names
+    return {name for _, name in out}
 
 
 def user_policy_paths():
@@ -4716,7 +4742,8 @@ def judge(scan, root, pol, today):
     private-package confusion and unapproved lifecycle scripts. Every invocation
     is judged: the same package can come with other flags, version or target."""
     import fnmatch
-    on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}
+    base = records_at(root, pol.sha) if pol.sha else []
+    on_base, rejected = approvals_from(base, today), revoked_by(base, today)
     if pol.sha and not on_base:
         try:
             read_records(root, pol.sha)
@@ -4726,7 +4753,7 @@ def judge(scan, root, pol, today):
     local, unread = records_local(root)
     if unread and on_base:  # it may be a revocation
         scan.floor("ask", "the decision record %s can't be read, so no approval counts. Save it as UTF-8 text" % unread[0])
-    revoked = revoked_locally(local, today)
+    revoked = revoked_by(local, today, base)
     allow = {norm(x) for x in pol.trusted_list("lookalike_allow")}
     known = declared(root) | {(str(fm.get("ecosystem", "*")).lower(), norm(k)) for k, fm in on_base.items()}
     private = [p for t in pol.texts for p in policy_list(t, "private_packages")]
@@ -4746,7 +4773,8 @@ def judge(scan, root, pol, today):
                 scan.floor("ask", "lookalike package: %s is one edit away from %s (possible typosquat)" % (name, twin))
         if any(fnmatch.fnmatch(name.lower(), p.lower()) for p in private) and "registry" not in flags:
             scan.floor("ask", "dependency confusion: %s matches private_packages but no private registry is named" % name)
-        fm = on_base.get(name_key(eco, name)) if key not in revoked and not unread else None
+        approval = on_base.get(name_key(eco, name))
+        fm = approval if key not in revoked and not unread else None
         problems = binding_problems(fm, eco, name, spec, flags, root, dirs, owners) if fm else None
         if "scripts" in flags:
             lifecycle_ok = (fm and not problems and fm["_state"] in LIFECYCLE_LEVELS
@@ -4759,9 +4787,10 @@ def judge(scan, root, pol, today):
                                    "— %s" % (name, why))
         note = next((f for f in flags if f.startswith(("source:", "version:"))), "")
         if not fm:
-            if "bump" in flags:
+            if "bump" in flags and not approval and key not in revoked | rejected:
                 continue  # a version change of a dependency no record governs: as before (D5)
-            why = " (revoked by a local record)" if key in revoked else ""
+            why = (" (revoked by a local record)" if key in revoked else " (no approval counts)" if approval
+                   else " (rejected or expired at the base commit)" if key in rejected else "")
             uncovered.append(name + why + (" [%s]" % note if note else ""))
             continue
         label = "%s (%s)" % (fm.get("id") or os.path.basename(fm["_path"]), fm["_state"])

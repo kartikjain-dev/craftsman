@@ -167,7 +167,7 @@ fi
 py_mutant "mandatory boundaries removed" "MANDATORY|ADV" \
   '"    def floor(self, decision, msg):\n"' '"    def floor(self, decision, msg):\n        return\n"'
 py_mutant "approvals read from the working tree (self-approval)" "H1|fake owner" \
-  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root)[0], today)"'
+  '"on_base, rejected = approvals_from(base, today)"' '"on_base, rejected = approvals_from(records_local(root)[0], today)"'
 py_mutant "policy mode ignored (always warn)" "policy" \
   '"            self.mode = max((v for _, v in sources), key=RANK.get) if sources else \"warn\""' '"            self.mode = \"warn\""'
 py_mutant "approval not bound to versions" "F06" \
@@ -297,7 +297,7 @@ py_mutant "yarn --version read as an install (Codex 7)" "READ-ONLY" '"not {\"--v
 py_mutant "reading a symbolic ref denied (Codex 7)" "READ-ONLY" '"if sub == \"symbolic-ref\" and \"--xargs\""' '"if False and \"--xargs\""'
 py_mutant "every symbolic-ref call allowed (Codex 7)" "REF-WRITE" '"\"--no-recurse\") for a in args) == 1"' '"\"--no-recurse\") for a in args) >= 1"'
 py_mutant "a working-tree record approves (Codex 8)" "FORGED-RECORD ADV" \
-  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root)[0], today)"'
+  '"on_base, rejected = approvals_from(base, today)"' '"on_base, rejected = approvals_from(records_local(root)[0], today)"'
 
 # Independent review of 1966b238: one or more mutants per finding.
 py_mutant "a heredoc delimiter cut at its first odd character (B1)" "HEREDOC" \
@@ -562,8 +562,18 @@ py_mutant "a byte order mark hides what an edit changes" "POLICY-BOM (an edit th
 py_mutant "a byte order mark hides the validators' piped input" "POLICY-BOM a piped record" '"no_mark(sys.stdin.buffer.read().decode(\"utf-8\"))"' '"sys.stdin.buffer.read().decode(\"utf-8\")"'
 py_mutant "a curly quote is a letter in PowerShell" "POLICY-STATE PowerShell tool: (low )?curly (double )?quote ends a string" '".translate(PS_CHARS)"' '""'
 py_mutant "another dash starts no parameter in PowerShell" "POLICY-STATE HOOK a parameter after another dash" '"\"---\")"' '"\"\\u2013\\u2014\\u2015\")"'
-py_mutant "another dash starts no switch of PowerShell itself" "POLICY-STATE HOOK a PowerShell switch after another dash" '"\"^[-/\\u2013-\\u2015][-\\u2013-\\u2015]?"' '"\"^[-/]-?"'
-py_mutant "PowerShell itself takes only one dash" "POLICY-STATE HOOK a PowerShell switch after two dashes" '"\\u2015][-\\u2013-\\u2015]?"' '"\\u2015]"'
+py_mutant "another dash starts no switch of PowerShell itself" "POLICY-STATE HOOK a PowerShell switch after another dash" '"[-/\\u2013-\\u2015][-\\u2013-\\u2015]?([A-Za-z]*)"' '"[-/]-?([A-Za-z]*)"'
+py_mutant "PowerShell itself takes only one dash" "POLICY-STATE HOOK a PowerShell switch after two dashes" '"\\u2015][-\\u2013-\\u2015]?([A-Za-z]*)"' '"\\u2015]([A-Za-z]*)"'
+py_mutant "a short name of a PowerShell switch isn't known" "POLICY-STATE HOOK (code after a short|an encoded command after other PowerShell switches is seen: -(of|if|ea) )" '"name in PS_SHORT or"' '""'
+py_mutant "a PowerShell switch counts as another one's value" "POLICY-STATE HOOK an encoded command after other PowerShell switches is seen: (-i|-in|--i|-ep)( |$)" '"        if not switch:"' '"        if True:"'
+py_mutant "a command in quotes that starts with a dash is a PowerShell switch" "POLICY-STATE HOOK a command in quotes that starts with a dash" '"[\\s;|&]\", after"' '"[\\s;|&]\", \"\""'
+py_mutant "the folder PowerShell starts in is ignored" "POLICY-STATE HOOK a (runner|binary) in (another|the) folder PowerShell starts in" '"        if folders:"' '"        if False:"'
+py_mutant "an older rejection outlives a merged approval" "RENEWED an approval after a rejection counts for" '"            out -= names"' '"            out |= names"'
+py_mutant "an approval in another ecosystem ends a local rejection" "RENEWED an approval in another ecosystem" '"names = {(str(fm.get(\"ecosystem\")).lower(), norm(p))"' '"names = {(\"\", norm(p))"'
+py_mutant "an approval that isn't merged ends a local rejection" "RENEWED (an approval after a rejection counts only|a copy)" '"state in APPROVED_STATES and (os.path.basename(path), fm) in merged"' '"state in APPROVED_STATES"'
+py_mutant "a version change of a rejected package passes" "POLICY-BOM a version change of a package (a local record|the base branch) rejects" '"not approval and key not in revoked | rejected"' '"not approval"'
+py_mutant "a version change passes beside a record that can't be read" "POLICY-BOM no approval counts beside a record that can't be read: a version change" '"\"bump\" in flags and not approval"' '"\"bump\" in flags and not fm"'
+py_mutant "an approval counts beside a record that can't be read" "POLICY-BOM no approval counts beside" '"key not in revoked and not unread else"' '"key not in revoked else"'
 py_mutant "a local record that can't be read is ignored" "POLICY-BOM a local record that is not UTF-8" '"            unread.append(os.path.basename(p))"' '"            pass"'
 py_mutant "preflight takes a file it can't read for an empty one" "POLICY-STATE HOOK preflight reports a (requirements.txt|compose.yml)" '"        if status != \"ok\":\n            findings"' '"        if False:\n            findings"'
 py_mutant "brackets in the project's path are a pattern" "POLICY-STATE HOOK preflight reads a project with brackets" '"glob.escape(root)"' '"root"'
