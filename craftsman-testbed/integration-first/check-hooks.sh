@@ -1262,10 +1262,11 @@ echo '{"dependencies": {"left-pad": "1.3.0"}}' > "$UMLAUT/package.json"  # the c
 pf="$(LC_ALL=en_US.ISO8859-1 "$PY" "$GUARD_PY" preflight "$UMLAUT")"
 case "$pf" in *"there is no package-lock.json"*) ok "POLICY-STATE HOOK input is read as UTF-8 in a folder with an umlaut: preflight" ;; *) fail "POLICY-STATE HOOK input is read as UTF-8 in a folder with an umlaut: preflight — got: $pf" ;; esac
 BRACKETS="$PROJ.[1]"; mkdir -p "$BRACKETS/docs/decisions"; git init -q "$BRACKETS"; echo 'flask==1.0' > "$BRACKETS/requirements.txt"
-pf="$("$PY" "$GUARD_PY" preflight "$BRACKETS")"
+# Git Bash doesn't turn an argument with brackets into a Windows path, so preflight gets the folder it runs in.
+pf="$(cd "$BRACKETS" && "$PY" "$GUARD_PY" preflight . | tr -d '\r\n')"
 case "$pf" in *"flask==1.0 has no --hash"*) ok "POLICY-STATE HOOK preflight reads a project with brackets in its path" ;; *) fail "POLICY-STATE HOOK preflight reads a project with brackets in its path — got: $pf" ;; esac
 printf 'flask==1.0 # caf\xe9\n' > "$BRACKETS/requirements.txt"; printf 'image: a:1 # caf\xe9\n' > "$BRACKETS/compose.yml"
-pf="$("$PY" "$GUARD_PY" preflight "$BRACKETS")"
+pf="$(cd "$BRACKETS" && "$PY" "$GUARD_PY" preflight . | tr -d '\r\n')"
 for f in requirements.txt compose.yml; do
   case "$pf" in *"$f can't be read"*) ok "POLICY-STATE HOOK preflight reports a $f it can't read" ;; *) fail "POLICY-STATE HOOK preflight reports a $f it can't read — got: $pf" ;; esac
 done
