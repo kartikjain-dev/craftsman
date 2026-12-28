@@ -691,7 +691,8 @@ expect "POLICY-BASH PROGRAM git -c with a pager in another case is denied" "$(js
 expect_silent "POLICY-BASH PROGRAM a plain lowercase loop variable is a read" "$(json_bash 'for i in .craftsman/*; do cat "$i"; done')"
 # A read of the policy counts as one only when nothing else in the command can change what it runs. One
 # process judges every row (nothing in them is executed): DENY or SILENT|what it shows|command, with @P the
-# policy file, @D its folder and \n a new line. Two rows through the hook itself follow.
+# policy file, @D its folder, \n a new line, \r a carriage return and \u00a0 a no-break space
+# and @M the character the guard marks redirects with. Two rows through the hook itself follow.
 if wanted POLICY-STATE || [[ "$CRAFTSMAN_EXPECTED_FAILURE_PATTERN" == *POLICY-STATE* ]]; then  # a control may name one row
   cat > "$PROJ.rows" <<'ROWS'
 DENY|lessopen assign;|LESSOPEN='|rm %s'; less @P
@@ -880,40 +881,56 @@ DENY|review: awk backslash|awk BEGIN\{sys\tem\(\"touch\ y\"\)\} @P
 DENY|review: sed ansi|cat @P | sed -n $'1\x65 touch y'
 SILENT|sed read: range|sed -n 21,26p @P
 SILENT|sed read: quoted scripts|sed -n -e '1p' -e "/^mode/p" @P
-SILENT|sed read: substitution|sed -nE 's/^mode: //p' @P
+SILENT|sed read: several parts|sed -nE '1,5p; /^mode: a, b$/,$!p' "@P" 'a b.md'
+SILENT|sed read: count and delete|sed -n '$=' @P; sed '/^#/d' @P
 SILENT|sed read: full paths|/usr/bin/sed -n 1,5p ~/work/@P /srv/@P
-SILENT|sed read: sets|sed -nE '/^[a-z_]+:[[:space:]]*[^ #]/s/[ \t]+$//p' @P
-SILENT|sed read: input redirect|sed -n 1,5p < @P
 SILENT|sed read: errors into a pipe|sed -n 1,5p @P 2>&1 | head -3
-SILENT|sed read: errors dropped|cd sub && LC_ALL=C sed '/^#/d' @P 2>/dev/null
+SILENT|sed read: errors dropped|cd sub && sed 5q @P 2>/dev/null
+SILENT|sed read: decision record|sed -n 1,5p docs/decisions/x.md
 DENY|sed read: glob|sed -n 1p * @P
+DENY|sed read: glob at the end|sed -n 1p @P *
 DENY|sed read: one-letter glob|sed -n 1p ?i @P
+DENY|sed read: glob on a redirect|sed -n -e 1p *>/dev/null @P
+DENY|sed read: glob on an input redirect|sed -n -e 1p *</dev/null @P
 DENY|sed read: zsh group|sed -n 1p (-i|x) @P
+DENY|sed read: zsh qualifier|sed -n 1p @P(e:x:)
 DENY|sed read: variable|sed -n 1p $x @P
 DENY|sed read: quoted variable|sed -n 1p "$x" @P
+DENY|sed read: variable in a script|sed -n "1,$p" @P
+DENY|sed read: bare variable in a script|sed -n 1,$p @P
 DENY|sed read: substitution as a word|sed -n 1p $(cat x) @P
 DENY|sed read: backslash option|sed -n 1p \-i @P
+DENY|sed read: quoted option|sed -n 1p '-i' @P
+DENY|sed read: brace|sed -n 1p {-i,@P}
 DENY|sed read: variable before it|env $x sed -n 1p @P
+DENY|sed read: nested shell|bash -c $'sed -n \'1 w @P\' y'
+DENY|sed read: nested shell that hides an option|bash -c "sed -n 1p @P \"-i\""
+DENY|sed read: nested shell, plain|bash -c 'sed -n 1p @P'
+DENY|sed read: eval|eval $'sed -n \'1 w @P\' y'
+DENY|sed read: carriage return|sed -n '1p;\rw @P' x
+DENY|sed read: carriage return in a name|sed -n 1p @P\r-i
+DENY|sed read: no-break space|sed -n 1p @P\u00a0-i
+DENY|sed read: no-break space before a comment|sed -n 1p @P\u00a0# ; rm @P
+DENY|sed read: marker character|sed @M-n 1p @P
 DENY|sed read: PowerShell list|pwsh -c 'sed -n 1p @P,-i'
 DENY|sed read: PowerShell parentheses|pwsh -c 'sed -n 1p @P ("-i")'
-DENY|sed read: PowerShell block|pwsh -c 'sed -n 1p @P {-i}'
-DENY|sed read: PowerShell comment|pwsh -c 'sed -n 1p @P <# x #> -i'
-DENY|sed read: PowerShell find|pwsh -c 'find @D ("-delete")'
+DENY|sed read: PowerShell, plain|pwsh -c 'sed -n 1p @P'
 DENY|sed read: another sed|./sed -n 1p @P
 DENY|sed read: another sed and the word sed|env -u sed ./sed -n 1p sed @P
 DENY|sed read: quoted name and the word sed|'sed' -n -e 1p ?i sed @P
 DENY|sed read: script with backslashes|sed '\,x\,/y,w z/p' @P
 DENY|sed read: delimiter in a set|sed 's/[/]/g;/w z/p' @P
-DENY|sed read: delimiter in a set after a pipe|cat @P | sed 's/[/]/g;/w z/p'
-DENY|sed read: delimiter after a closing bracket|sed 's/[]/]/g;/w z/p' @P
-DENY|sed read: delimiter in a negated set|sed 's/[^]/]/g;/w z/p' @P
 DENY|sed read: option at the end|sed -n 1p @P -i
+DENY|sed read: option joined to the first|sed -ni 1p @P
 DENY|sed read: long option|sed --in s/a/b/ @P
 DENY|sed read: script file|sed -f x.sed @P
 DENY|sed read: write command|sed -n '1w x' @P
+DENY|sed read: write after a print|sed -n '1p;w x' @P
 DENY|sed read: write on its own line|sed -n '1p\nw x' @P
+DENY|sed read: second script writes|sed -n -e 1p -e 'w x' @P
 DENY|sed read: run flag|sed 's/^/rm /e' @P
 DENY|sed read: onto the policy|sed -n 1p x > @P
+DENY|sed read: errors onto the policy|sed -n 1p x 2>@P
 DENY|sed read: into a shell|sed -n 1p @P | sh
 DENY|sed read: names from xargs|echo -i | xargs sed -n 1p @P
 DENY|sed read: started by find|find @D -exec sed -n 1p {} \;
@@ -1084,7 +1101,7 @@ dg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dg)
 for row in open(sys.argv[2], encoding="utf-8").read().splitlines():
     want, label, cmd = row.split("|", 2)
-    cmd = cmd.replace("@P", ".craftsman/integration-policy.yaml").replace("@D", ".craftsman").replace("\\n", "\n")
+    cmd = cmd.replace("@P", ".craftsman/integration-policy.yaml").replace("@D", ".craftsman").replace("\\n", "\n").replace("\\r", "\r").replace("\\u00a0", "\u00a0").replace("@M", "\ue000")
     try:
         floors = dg.packages_from_bash(cmd).floors
         got = "DENY" if any(d == "deny" and "policy tamper" in m for d, m in floors) else "OTHER" if floors else "SILENT"

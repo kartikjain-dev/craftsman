@@ -220,15 +220,11 @@ QUIET_READER_OPTS = {
     "more": re.compile(r"^-[dlfpcsu]+$"),
     "view": re.compile(r"(?!)"),
 }
-# A [...] in a sed regex, where BSD sed takes the delimiter (%s) as a plain character and GNU sed ends the regex: one
-# that holds it is not accepted, nor a [ in no such set.
-_SED_SET = r"\[\^?(?!\^)(?:\[(?!%s):\w+:\]|\\[tn]|(?!%s)[^][\\\n])+\]"
 # One sed address: a line number, $ or /regex/.
-_SED_ADDR = r"(?:\d+|\$|/(?:\\.|" + _SED_SET % ("/", "/") + r"|[^/\\\n\[])*/)"
+_SED_ADDR = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/)"
 # Matched on a stripped part, with no two whitespace runs side by side: no backtracking blow-up on spaces.
 SED_SAFE = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:[pdqn=]?|"
-                      r"s(?P<d>[^\\\n\w\s\[\]])(?:\\.|" + _SED_SET % ("(?P=d)", "(?P=d)") + r"|(?!(?P=d))[^\\\[])*(?P=d)"
-                      r"(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiI0-9]*)$", re.S)
+                      r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiI0-9]*)$", re.S)
 SED_OPTS = re.compile(r"^(-[nErszu]+|--(quiet|silent|regexp-extended|separate|null-data|unbuffered))$")
 # What makes an awk program start a program or write a file: system(), getline, close/fflush, a pipe
 # (| or |&, not ||), a print redirect, or a gawk @ directive or indirect call.
@@ -2313,8 +2309,23 @@ def for_loops_read(pipes, cmd, exact=True):
     return heads
 
 
+# A sed that only prints or deletes lines, matched on the whole command, so nothing in it is left to interpretation:
+# line numbers and /plain text/ with p, d, q or =, then plain file names, then errors dropped or sent along. No
+# backslash, bracket, glob, variable or other option: those can hide a write or an -i, and stay refused.
+_SED_AT = r"(?:\d+|\$|/[\w #:.,^$*-]+/)"
+_SED_DO = r"{0}(?:,{0})?!?[pdq=]".format(_SED_AT)
+_SED_DO = r"{0}(?:; ?{0})*".format(_SED_DO)
+_SED_SCRIPT = r"""[ \t]+(?:\d+(?:,\d+)?[pdq]|'%s'|"(?=[^"$!]*")%s")""" % (_SED_DO, _SED_DO)
+SED_PRINTS = re.compile(r"""(?:(?:/usr)?/bin/)?sed(?:[ \t]+-[nE]+)*(?:%s|(?:[ \t]+-e%s)+)"""
+                        r"""(?:[ \t]+(?:(?:~/)?[\w./][\w./-]*|'[\w./][\w ./-]*'|"[\w./][\w ./-]*"))+"""
+                        r"""(?:[ \t]+%s2>(?:[ \t]+/dev/null|&[ \t]+1))?""" % (_SED_SCRIPT, _SED_SCRIPT, OP), re.A)
+ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)  # separates words here (or is dropped), but not in a shell
+
+
 def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan = scan if scan is not None else Scan()
+    # Only the text of the tool call itself: a nested shell's has lost its quotes, and PowerShell splits words its own way.
+    as_typed = not depth and not powershell and not ODD_SPACE.search(cmd)
     if depth > MAX_DEPTH:
         scan.floor("deny", "nested too deeply to check: shells, eval or substitutions more than %d levels deep" % MAX_DEPTH)
         return scan
@@ -2381,9 +2392,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             TARGET_SET.search(cmd):
         possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
     outer_reading = scan.reading
-    # `$'...'` reaches the parts already decoded as plain quotes, and PowerShell splits words by rules of its own: a
-    # find or sed written so is never read.
-    exact = not powershell and not re.search(r"\$['\"]", cmd)
+    # `$'...'` reaches the parts already decoded as plain quotes, so a find written with one is never read.
+    exact = not re.search(r"\$['\"]", cmd)
     loop_reads = for_loops_read(pipes, cmd, exact)
     git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
     if git_calls and any(sets_git_config(toks, assigns, git_calls & {"fetch", "pull", "push", "remote"})
@@ -2441,7 +2451,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 packages_from_bash(body, scan, depth + 1, powershell)
             if toks or redirs:
                 scan.reading = loop_reads.get((i, n), False)
-                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, exact and text)
+                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, exact and text,
+                         as_typed and bool(SED_PRINTS.fullmatch(text)))
             if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
                 moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
                 new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
@@ -2546,20 +2557,6 @@ def _find_words(text):
         elif os.path.basename(word).lower() in FIND_CMDS:
             seen = True
     return words if seen else None
-
-
-# A sed that opens the policy itself: its name, then quoted pieces and plain words. A word the shell fills in (a glob,
-# a variable) could become -i, which writes the file.
-SED_NAME = re.compile(r"(?:(?:/usr)?/bin/)?sed")
-SED_WORD = re.compile(r"""'[^']*'|"[^"$`\\]*"|(?:~/)?[\w.,/-]+""")
-
-
-def sed_reads(toks, text, assigns):
-    """A sed whose words, as written in `text`, are exactly those in `toks`, which the caller judges: options and
-    script in quiet(), and the files it writes. Without the text (PowerShell, a sed that find starts) it is no read."""
-    words = split_redirects(RAW_WORD.findall(text or ""))[0][len(assigns):]
-    return bool(words and SED_NAME.fullmatch(words[0]) and all(SED_WORD.fullmatch(w) for w in words[1:])) and \
-        [w[1:-1] if w[0] in "'\"" else w for w in words[1:]] == toks[1:]
 
 
 def sorts_only(toks):
@@ -2789,7 +2786,7 @@ def loop_rounds(pipes):
     return rounds
 
 
-def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=None):
+def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=None, sed_prints=False):
     """One simple command (already tokenized, prefix stripped)."""
     if depth > MAX_DEPTH:
         scan.floor("deny", "nested too deeply to check: wrappers more than %d levels deep" % MAX_DEPTH)
@@ -2873,7 +2870,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
     writes = bash_write_targets(toks, redirs, here)
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
-                 validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_reads(toks, text, assigns) or
+                 validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_prints or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
     if refs_policy and read_only and not scan.steady:
         scan.floor("deny", "policy tamper: another part of this command may change what `%s` runs (a variable, function, "
