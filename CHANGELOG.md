@@ -41,9 +41,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   stricter answer counts. An install option with a carriage return after it, such as `--ignore-scripts` at the end of a
   line with Windows line endings, no longer counts as that option, and a package with one after it no longer counts as
   approved. PowerShell takes a no-break space for a space, so an install written with one is now seen there.
-- On Windows, the dependency guard read the call and Git's answers in the system's character set instead of UTF-8. It
-  could miss a PowerShell command with a no-break space or a curly quote in it, and the policy of a project whose path
-  has a letter such as `ö`.
+- The dependency guard read the call and Git's answers in the system's character set, which on Windows is often not
+  UTF-8. It could miss a PowerShell command with a no-break space or a curly quote in it, and the policy of a project
+  whose path has a letter such as `ö`. It could also refuse an ordinary call because of a character such as a closing
+  curly quote.
+- A byte order mark, which some Windows tools write at the start of a file, hid the first line from the dependency guard.
+  A `mode: deny` there was ignored, a rejected decision record didn't withdraw the approval, and an edit to a
+  `package.json` or another manifest with a mark wasn't checked for new packages.
 - The dependency guard also took a `#` for the start of a comment after an escaped space (`cat Notes\ #1.md`), after
   `$((1))` or after `b=(1)`, where it goes on with the word. What followed on that line wasn't checked. The guard now
   judges it as a command too.

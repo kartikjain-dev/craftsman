@@ -124,7 +124,8 @@ if [ -f "$helper" ]; then
     command -v "$pybin" >/dev/null 2>&1 || continue
     # Imported, not run as a script, so Python reuses its cached bytecode. The
     # scripts dir is appended to sys.path: the standard library still wins.
-    run_limited "$pybin" -I -S -c 'import sys; sys.path.append(sys.argv[1]); import dependency_guard; dependency_guard.entry([])' "${helper%/*}"
+    # UTF-8 mode, so a path means the same to Python and to the disk whatever the locale.
+    run_limited "$pybin" -I -X utf8 -S -c 'import sys; sys.path.append(sys.argv[1]); import dependency_guard; dependency_guard.entry([])' "${helper%/*}"
     if [ "$rc" = 0 ]; then
       case "$out" in
         "") exit 0 ;;

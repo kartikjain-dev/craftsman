@@ -3493,6 +3493,11 @@ def source_of(spec):
     return "registry"
 
 
+def no_mark(text):
+    """`text` without the byte order mark some Windows tools write first: it hides the first line's key."""
+    return text.lstrip("\ufeff")
+
+
 def before_and_after(tool, ti, path):
     """The manifest text before and after the call. Falls back to the edit's own
     old/new strings when the file can't be read or the edit doesn't apply."""
@@ -3502,7 +3507,7 @@ def before_and_after(tool, ti, path):
     except OSError:
         old = None
     if tool == "Write":
-        return old or "", ti.get("content") or ""
+        return no_mark(old or ""), no_mark(ti.get("content") or "")
     edits = ti.get("edits") if tool == "MultiEdit" else [ti]
     edits = [e for e in (edits or []) if isinstance(e, dict)]
     if old is not None:
@@ -3515,9 +3520,9 @@ def before_and_after(tool, ti, path):
                 applied = False
                 break
         if applied:
-            return old, new
-    return ("\n".join(e.get("old_string") or "" for e in edits),
-            "\n".join(e.get("new_string") or "" for e in edits))
+            return no_mark(old), no_mark(new)
+    return ("\n".join(no_mark(e.get("old_string") or "") for e in edits),
+            "\n".join(no_mark(e.get("new_string") or "") for e in edits))
 
 
 # --------------------------------------------------------------------------
@@ -3535,7 +3540,7 @@ def _read_status(path):
     except OSError:
         return "", "unreadable"
     try:
-        text = data.decode("utf-8")
+        text = no_mark(data.decode("utf-8"))
     except UnicodeDecodeError:
         return "", "unreadable"
     return ("", "unreadable") if "\x00" in text else (text, "ok")
@@ -3788,7 +3793,7 @@ def show_at_status(root, sha, rel):
         text = None if is_dir else git_object(root, "blob", oid)
         if text is None or b"\0" in text:
             return "", "unreadable"
-        return text.decode("utf-8").replace("\r\n", "\n"), "ok"
+        return no_mark(text.decode("utf-8")).replace("\r\n", "\n"), "ok"
     except Exception:
         return "", "unreadable"
 
@@ -4966,7 +4971,7 @@ def cli(argv):
         print(cli.__doc__)
         return 2
     # Flags may come before or after the file (`validate-decision --strict FILE`, as the skill writes it).
-    text = sys.stdin.read() if files[0] == "-" else _read(files[0])
+    text = no_mark(sys.stdin.buffer.read().decode("utf-8", "replace")) if files[0] == "-" else _read(files[0])
     if cmd == "validate-l1":
         errs = validate_l1(text)
     elif cmd == "validate-report":

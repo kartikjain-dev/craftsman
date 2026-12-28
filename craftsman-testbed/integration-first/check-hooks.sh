@@ -135,7 +135,7 @@ caught() { # <id> <the check that failed, or nothing>
 # CRAFTSMAN_FAST_JUDGE=1, which negative-controls.sh sets for its broken guards: then the same process runs it.
 # A check that starts the hook itself, with its own PATH or settings, always does.
 if "$PY" -c 'import os; os.fork' 2>/dev/null && mkfifo "$ROOT/ask" "$ROOT/answer" 2>/dev/null; then
-  "$PY" -I -S "$HERE/fast_judge.py" "$(dirname "$GUARD")/../scripts" "${CRAFTSMAN_VARIANTS:-}" < "$ROOT/ask" > "$ROOT/answer" &
+  "$PY" -I -X utf8 -S "$HERE/fast_judge.py" "$(dirname "$GUARD")/../scripts" "${CRAFTSMAN_VARIANTS:-}" < "$ROOT/ask" > "$ROOT/answer" &
   JUDGE=$!; disown "$JUDGE"; trap 'kill "$JUDGE" 2>/dev/null; rm -rf "$ROOT"' EXIT
   exec 8> "$ROOT/ask" 9< "$ROOT/answer"
   ask() { # <word>...: sets answer
@@ -539,6 +539,23 @@ rmdir "$PROJ/.craftsman/integration-policy.yaml"; printf 'mode: d\xffny\n' > "$P
 expect "POLICY-UNREADABLE a policy file that is not UTF-8 asks" "$(json_bash 'npm i --ignore-scripts express')" ask "unreadable"
 printf 'mode: warn\nmode: off\n' > "$PROJ/.craftsman/integration-policy.yaml"
 expect "POLICY-UNREADABLE a policy that sets mode twice is malformed" "$(json_bash 'npm i --ignore-scripts express')" ask "malformed"
+# A byte order mark, as some Windows tools write it, doesn't hide the first line: reading, at the base, and in an edit.
+BOM=$'\xef\xbb\xbf'; printf '%smode: deny\n' "$BOM" > "$PROJ/.craftsman/integration-policy.yaml"
+expect "POLICY-BOM a policy file with a byte order mark keeps its mode" "$(json_bash 'npm i --ignore-scripts express')" deny "express"
+expect "POLICY-BOM lowering the mode of such a file is a denied downgrade" "$(json_write .craftsman/integration-policy.yaml "${BOM}mode: warn")" deny "policy downgrade"
+nopolicy
+RECORD=$'---\nid: 0098\nstate: APPROVED_SPIKE\npackages: [left-pad]\n---\n'
+expect "POLICY-BOM an approved state after a byte order mark is self-approval" "$(json_write docs/decisions/0098-mark.md "$BOM$RECORD")" deny "self-approval"
+expect "POLICY-BOM a new package in a manifest with a byte order mark is seen" \
+  "$(json_write new-app/package.json "$BOM"'{"dependencies": {"left-pad": "1.3.0"}}')" warn "left-pad"
+record 0060-mark.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
+expect_silent "POLICY-BOM the package is approved before the record with a mark" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')"
+record 0061-mark-rejected.md 0061 REJECTED ms
+{ printf '%s' "$BOM"; cat "$PROJ/docs/decisions/0061-mark-rejected.md"; } > "$PROJ/marked"; mv "$PROJ/marked" "$PROJ/docs/decisions/0061-mark-rejected.md"
+expect "POLICY-BOM a local rejection with a byte order mark withdraws the approval" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')" warn "revoked by a local record"
+publish; rm -f "$PROJ/docs/decisions/0061-mark-rejected.md"
+expect "POLICY-BOM a rejection with a byte order mark on the base branch withdraws the approval" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')" warn "ms"
+rm -f "$PROJ/docs/decisions/0060-mark.md"; publish
 policy ask
 expect "POLICY-DELETE emptying the policy file is a denied downgrade" "$(json_write .craftsman/integration-policy.yaml '')" deny "policy downgrade"
 expect "POLICY-DELETE deleting the mode key is a denied downgrade" "$(json_edit .craftsman/integration-policy.yaml 'mode: ask' 'private_packages: []')" deny "removes the mode"
