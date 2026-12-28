@@ -387,6 +387,25 @@ class LaunchTests(unittest.TestCase):
                 self.assertEqual((found["status"], found["evidence"]), (
                     "failed", [".claude-plugin/marketplace.json: plugins[0] source contains .."]))
 
+    def test_plugin_source_is_a_path(self):
+        market = ".claude-plugin/marketplace.json"
+        for folder in ("c#", "a%20b", "a&amp;b"):
+            files = {market: json.dumps({"name": "m", "plugins": [{"name": "p", "source": "./" + folder}]})}
+            with self.subTest(folder=folder):
+                self.assertEqual(self.one("plugin_manifest", files)[0], "failed")
+                files[folder + "/.claude-plugin/plugin.json"] = json.dumps({"name": "p"})
+                self.assertEqual(self.one("plugin_manifest", files)[0], "observed")
+        broken = json.dumps({"name": "m", "plugins": [{"name": "p", "source": "./\ud800"}]})
+        self.assertEqual(self.one("plugin_manifest", {market: broken})[0], "failed")
+
+    def test_windows_folder_link_is_not_followed(self):
+        kind = runpy.run_path(str(AUDIT))["kind"]
+        folder = mock.Mock(st_mode=0o040755, st_reparse_tag=0)
+        with mock.patch("os.lstat", return_value=folder):
+            self.assertEqual(kind("docs"), "folder")
+            folder.st_reparse_tag = 0xA0000003
+            self.assertEqual(kind("docs"), "unknown")
+
     def test_long_plugin_list_is_not_read_whole(self):
         entries = [{"name": "p", "source": "./p"}] * 201 + [{"name": "p", "source": "./none"}]
         files = {".claude-plugin/marketplace.json": json.dumps({"name": "m", "plugins": entries}),

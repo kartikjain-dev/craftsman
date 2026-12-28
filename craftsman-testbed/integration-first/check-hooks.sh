@@ -1198,7 +1198,8 @@ fi
 expect "POLICY-STATE HOOK an install after a no-break space and # is seen" "$(json_bash $'echo a\xc2\xa0# ; npm install left-pad')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK a package after a no-break space and # is seen" "$(json_bash $'echo a\xc2\xa0# ; npm install --ignore-scripts left-pad@1.3.0')" ask "left-pad"
 expect "POLICY-STATE HOOK a no-break space glued to --ignore-scripts makes it another option" "$(json_bash $'npm ci --ignore-scripts\xc2\xa0')" deny "lifecycle scripts"
-expect "POLICY-STATE HOOK a carriage return after --ignore-scripts makes it another option" "$(json_bash $'npm ci --ignore-scripts\r')" deny "lifecycle scripts"
+CR="$(json_bash 'npm ci --ignore-scripts@CR')"  # written as JSON writes it: Git Bash on Windows drops a real one here
+expect "POLICY-STATE HOOK a carriage return after --ignore-scripts makes it another option" "${CR%%@CR*}"'\r'"${CR#*@CR}" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install in a nested PowerShell with a no-break space and a path is seen" "$(json_bash $'pwsh -c \'npm\xc2\xa0ci --prefix .\\app\'')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install after an escaped space and # is seen" "$(json_bash 'cat Notes\ #1.md && npm ci')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install with a tab written as an escape is seen" "$(json_bash "bash -c \$'npm\\tci'")" deny "lifecycle scripts"
