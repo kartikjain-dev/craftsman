@@ -3627,9 +3627,11 @@ def _git_env():
 
 
 def git(root, *args, **kw):
+    """Text answers are decoded as file names are, so a path Git prints is one Python finds on the disk."""
     import subprocess
+    names = {"encoding": sys.getfilesystemencoding(), "errors": sys.getfilesystemencodeerrors()}
     return subprocess.run(["git", "--no-replace-objects", "-C", root] + list(args), capture_output=True,
-                          encoding="utf-8" if kw.get("text", True) else None, timeout=3, env=_git_env())
+                          timeout=3, env=_git_env(), **(names if kw.get("text", True) else {}))
 
 
 class _Batch:
@@ -4971,7 +4973,11 @@ def cli(argv):
         print(cli.__doc__)
         return 2
     # Flags may come before or after the file (`validate-decision --strict FILE`, as the skill writes it).
-    text = no_mark(sys.stdin.buffer.read().decode("utf-8", "replace")) if files[0] == "-" else _read(files[0])
+    try:
+        text = no_mark(sys.stdin.buffer.read().decode("utf-8")) if files[0] == "-" else _read(files[0])
+    except UnicodeDecodeError:
+        print(json.dumps({"ok": False, "problems": ["the input is not UTF-8"]}))
+        return 1
     if cmd == "validate-l1":
         errs = validate_l1(text)
     elif cmd == "validate-report":

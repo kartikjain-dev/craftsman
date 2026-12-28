@@ -548,6 +548,18 @@ RECORD=$'---\nid: 0098\nstate: APPROVED_SPIKE\npackages: [left-pad]\n---\n'
 expect "POLICY-BOM an approved state after a byte order mark is self-approval" "$(json_write docs/decisions/0098-mark.md "$BOM$RECORD")" deny "self-approval"
 expect "POLICY-BOM a new package in a manifest with a byte order mark is seen" \
   "$(json_write new-app/package.json "$BOM"'{"dependencies": {"left-pad": "1.3.0"}}')" warn "left-pad"
+mkdir -p "$PROJ/marked"; printf '%s{"dependencies": {"ms": "2.1.3"}}\n' "$BOM" > "$PROJ/marked/package.json"
+expect "POLICY-BOM a package an edit adds to such a manifest is seen" \
+  "$(json_edit marked/package.json '"ms": "2.1.3"' '"ms": "2.1.3", "left-pad": "1.3.0"')" warn "left-pad"
+printf '%s%s' "$BOM" "${RECORD/APPROVED_SPIKE/AWAITING_OWNER_DECISION}" > "$PROJ/docs/decisions/0098-mark.md"
+expect "POLICY-BOM an edit that approves such a record is self-approval" \
+  "$(json_edit docs/decisions/0098-mark.md AWAITING_OWNER_DECISION APPROVED_SPIKE)" deny "self-approval"
+rm -rf "$PROJ/marked" "$PROJ/docs/decisions/0098-mark.md"
+record 0060-mark.md 0060 APPROVED_IMPLEMENTATION ms
+piped="$({ printf '%s' "$BOM"; cat "$PROJ/docs/decisions/0060-mark.md"; } | "$PY" "$GUARD_PY" validate-decision -)"
+case "$piped" in '{"ok": true'*) ok "POLICY-BOM a piped record with a byte order mark validates" ;; *) fail "POLICY-BOM a piped record with a byte order mark — got: $piped" ;; esac
+piped="$(printf 'bad \xff\n' | "$PY" "$GUARD_PY" validate-decision -)"
+case "$piped" in *"not UTF-8"*) ok "POLICY-BOM piped input that is not UTF-8 is reported" ;; *) fail "POLICY-BOM piped input that is not UTF-8 — got: $piped" ;; esac
 record 0060-mark.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
 expect_silent "POLICY-BOM the package is approved before the record with a mark" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')"
 record 0061-mark-rejected.md 0061 REJECTED ms
@@ -1223,6 +1235,9 @@ LC_ALL=en_US.ISO8859-1 expect "POLICY-STATE HOOK input is read as UTF-8 whatever
 UMLAUT="$PROJ.J${OE}rg"; mkdir -p "$UMLAUT/.craftsman"; git init -q "$UMLAUT"; echo 'mode: deny' > "$UMLAUT/.craftsman/integration-policy.yaml"
 RAW="$(hook_json Bash "$PROJ.J@OErg" command 'npm install --ignore-scripts left-pad@1.3.0')"
 LC_ALL=en_US.ISO8859-1 expect "POLICY-STATE HOOK input is read as UTF-8 in a folder with an umlaut" "${RAW/@OE/$OE}" deny "left-pad"
+echo '{"dependencies": {"left-pad": "1.3.0"}}' > "$UMLAUT/package.json"  # the commands don't get the hook's UTF-8 mode
+pf="$(LC_ALL=en_US.ISO8859-1 "$PY" "$GUARD_PY" preflight "$UMLAUT")"
+case "$pf" in *"there is no package-lock.json"*) ok "POLICY-STATE HOOK input is read as UTF-8 in a folder with an umlaut: preflight" ;; *) fail "POLICY-STATE HOOK input is read as UTF-8 in a folder with an umlaut: preflight — got: $pf" ;; esac
 expect "POLICY-STATE HOOK an install in a nested PowerShell with a no-break space and a path is seen" "$(json_bash $'pwsh -c \'npm\xc2\xa0ci --prefix .\\app\'')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install after an escaped space and # is seen" "$(json_bash 'cat Notes\ #1.md && npm ci')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install with a tab written as an escape is seen" "$(json_bash "bash -c \$'npm\\tci'")" deny "lifecycle scripts"

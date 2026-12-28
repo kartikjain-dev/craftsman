@@ -46,8 +46,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   whose path has a letter such as `ö`. It could also refuse an ordinary call because of a character such as a closing
   curly quote.
 - A byte order mark, which some Windows tools write at the start of a file, hid the first line from the dependency guard.
-  A `mode: deny` there was ignored, a rejected decision record didn't withdraw the approval, and an edit to a
-  `package.json` or another manifest with a mark wasn't checked for new packages.
+  A `mode: deny` there was ignored. A decision record with a mark counted for nothing: a rejection didn't withdraw the
+  approval, and writing an approved one wasn't refused. An edit to a manifest with a mark could add a package or an
+  install script without a check. The guard now reads such files as they are written, including what loosens it, such as
+  `mode: off` or an approval. Before you update, look for policy files and for decision records on the base branch that
+  start with a mark and that you didn't approve.
 - The dependency guard also took a `#` for the start of a comment after an escaped space (`cat Notes\ #1.md`), after
   `$((1))` or after `b=(1)`, where it goes on with the word. What followed on that line wasn't checked. The guard now
   judges it as a command too.
