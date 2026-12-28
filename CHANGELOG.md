@@ -9,6 +9,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-28
+
 ### Added
 - `open-source-launch` has checklists for GitHub Pages and page metadata, submissions and announcements, contributor
   onboarding, a private campaign record, and the tools considered for demos, links and benchmarks.
@@ -22,6 +24,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   basic mistakes in a plugin manifest, and the site's metadata, sitemap and robots rules. It still makes no network
   call, runs nothing and writes nothing, and it names files and lines without quoting them. Its report has a new
   layout (`schema_version` 2) with a `failed` status, priority, impact, effort and the next step for each finding.
+  Scripts that read the report need updating.
 
 ### Fixed
 - The dependency guard no longer refuses a plain `sed` in Bash that only prints the policy file, a file in `.craftsman/`
