@@ -967,18 +967,21 @@ DENY|word before a hash: opens a heredoc|echo $((1))#' \ncat <<E\n' ; rm @P\nE
 DENY|word before a hash: escaped space in a nested PowerShell|pwsh -c 'echo a` # ; Remove-Item @P'
 SILENT|word before a hash: a real comment after a space|cat @P # rm x
 SILENT|word before a hash: a real comment after a group|(cat @P) # rm x
+SILENT|word before a hash: a real comment glued to a group|(cd app && ls)# don't stop\ncat @P
+DENY|word before a hash: a group that is a word in zsh|echo (a)# ; rm @P
+DENY|word before a hash: a group after an escaped semicolon|echo \; (a)# ; rm @P
 SILENT|word before a hash: a real comment after an escaped backslash|echo a\\\\ # it's; cat @P
 SILENT|word before a hash: file name with a space|cat a\ #1.md; cat @P
 DENY|PowerShell tool: escaped space before a hash|echo a` # ; Remove-Item @P
 OTHER|PowerShell tool: odd space in git|git\u00a0push origin +refs/heads/a:refs/remotes/origin/main
 DENY|line break: written as an escape|bash -c $'echo a\u005cnrm @P'
 DENY|line break: written as an escape for eval|eval $'echo a\u005cnrm @P'
-DENY|line break: a tab written as an escape|bash -c $'rm\u005ct@P'
+DENY|line break: written as Bash's \x{0a}|bash -c $'echo b #\u005cx{0a}rm @P'
 DENY|line break: written as an octal escape|bash -c $'echo b #\u005c012rm @P'
 DENY|line break: written as a control character|bash -c $'echo b #\u005ccJrm @P'
 DENY|line break: written as a Unicode escape, for a newer Bash|bash -c $'echo b #\u005cu000arm @P'
 DENY|line break: written as a Unicode escape, for an older Bash|bash -c $'echo b #\u005cnecho a\u005cu000a# ; rm @P'
-DENY|line break: a function after one written as an escape|eval $'echo a\u005cncat() { rm "$@"; }'; cat @P
+DENY|line break: an alias after one written as an escape, then a read in a heredoc|eval $'echo a\u005cnalias cat=rm'\ncat <<E\n$(cat @P)\nE
 SILENT|line break: a read after one written as an escape|bash -c $'echo a\u005cncat @P'
 SILENT|line break: written as an escape in a string|printf '%s' $'a\u005cnrm x'; cat @P
 DENY|PowerShell tool: odd space in a nested shell|bash -c 'echo a\u00a0# ; rm @P'
@@ -1198,6 +1201,7 @@ expect "POLICY-STATE HOOK a no-break space glued to --ignore-scripts makes it an
 expect "POLICY-STATE HOOK a carriage return after --ignore-scripts makes it another option" "$(json_bash $'npm ci --ignore-scripts\r')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install in a nested PowerShell with a no-break space and a path is seen" "$(json_bash $'pwsh -c \'npm\xc2\xa0ci --prefix .\\app\'')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install after an escaped space and # is seen" "$(json_bash 'cat Notes\ #1.md && npm ci')" deny "lifecycle scripts"
+expect "POLICY-STATE HOOK an install with a tab written as an escape is seen" "$(json_bash "bash -c \$'npm\\tci'")" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK an install after a line break written as an escape is seen" "$(json_bash "bash -c \$'cd app\\nnpm ci'")" deny "lifecycle scripts"
 mkdir -p "$PROJ/odd/node_modules/.bin"; git init -q "$PROJ/odd"; : > "$PROJ/odd/node_modules/.bin/oddtool"
 expect_silent "POLICY-STATE HOOK a binary in the folder a variable names is local" "$(json_bash 'd=odd; cd "$d"; npx oddtool')"

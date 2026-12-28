@@ -553,7 +553,7 @@ CASE_HEAD = re.compile(r"^(case\s+\S+\s+in)\s+\S", re.S)
 
 # The escapes of $'...' a reading decodes: none, "all", or "old" for a shell without \u and \U (Bash 3.2, as on macOS).
 ESCAPES = [""]
-ANSI_C = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|C-.|.)", re.S)
+ANSI_C = re.compile(r"\\(x\{0*[0-9A-Fa-f]{1,2}\}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|C-.|.)", re.S)
 ANSI_LETTERS = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
 
 
@@ -563,7 +563,7 @@ def ansi_c(m):
     if code[0] in "uU" and ESCAPES[0] == "old":
         return m.group(0)
     if code[0] in "xuU01234567" and code not in ("x", "u", "U"):
-        value = int(code[1:], 16) if code[0] in "xuU" else int(code, 8) & 255
+        value = int(code[1:].strip("{}"), 16) if code[0] in "xuU" else int(code, 8) & 255
         char = chr(value) if 0 < value < 0xD800 else m.group(0)
     elif code[0] in "cC" and len(code) > 1:
         char = chr(ord(code[-1]) & 31 or 1)
@@ -2343,19 +2343,21 @@ SED_PRINTS = re.compile(r"""(?:(?:/usr)?/bin/)?sed(?:[ \t]+-[nE]+)*(?:%s|(?:[ \t
                         r"""(?:[ \t]+%s2>(?:[ \t]+/dev/null|&[ \t]+1))?""" % (_SED_SCRIPT, _SED_SCRIPT, OP), re.A)
 # Python takes these for spaces (or, the marker, drops it), but bash, zsh and sh read them as part of a word.
 ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)
-# A # here looks like the start of a comment, but goes on with the word: after `a\ `, `$((1))` or `b=(1)`.
-WORD_HASH = re.compile(r"((?:\)|(?<!\\)(?:\\\\)*\\[ \t])(?:\\\n)*)#")
+# A # here looks like the start of a comment, but goes on with the word: after `a\ `, `$((1))` or `b=(1)`. After a
+# subshell where a command starts, `(cd a && ls)#`, it is a comment; zsh reads `echo (a)#` as a word.
+WORD_HASH = re.compile(r"((?:^|\n|(?<!\\);|&&|\|\|)[ \t]*\([^()'\"\\`#]*\)#)|((?:\)|(?<!\\)(?:\\\\)*\\[ \t])(?:\\\n)*)#")
 # PowerShell does split words at an odd space, but a lone carriage return ends the line and curly quotes are quotes.
 PS_SPACE = re.compile(r"[^\S \t\r\n\x1c-\x1f]")
 PS_QUOTES = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e", "''''" + '"""')
 
 
+@functools.lru_cache(maxsize=256)
 def as_shell_reads(cmd, powershell):
     """The command with a character this parser and the shell read alike in place of each one they don't."""
     if powershell:
         cmd = PS_SPACE.sub(" ", re.sub(r"\r(?!\n)", "\n", cmd)).translate(PS_QUOTES)
         return re.sub("`[ \t]#", "\u2423", cmd).replace(OP, "\u2423")
-    return WORD_HASH.sub("\\1\u2423", ODD_SPACE.sub("\u2423", cmd))
+    return WORD_HASH.sub(lambda m: m.group(1) or m.group(2) + "\u2423", ODD_SPACE.sub("\u2423", cmd))
 
 
 def read_again(cmd, scan, depth, powershell, escapes):
@@ -2800,9 +2802,13 @@ def steady(text, nested, toks, assigns, redirs, depth):
     return cmd in STEADY_WORDS | FILTERS or reads_only(toks, text) or harmless(text)
 
 
-@functools.lru_cache(maxsize=4096)
 def steady_line(cmd, depth):
     """Every command of a whole text is steady()."""
+    return steady_text(cmd, depth, ESCAPES[0])
+
+
+@functools.lru_cache(maxsize=4096)
+def steady_text(cmd, depth, escapes):
     if depth > MAX_DEPTH or re.search(r"(?<![\w-])case\s", cmd) and not re.search(r"(?<![\w-])esac(?![\w-])", cmd):
         return False  # the ) of a case pattern was taken for the end of a $(...)
     state, (cmd, docs) = {}, split_heredocs(cmd)

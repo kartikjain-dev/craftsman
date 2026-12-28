@@ -246,6 +246,10 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   sandbox's write rules.
 - **A glob that doesn't spell out the policy's folder** (`rm -r .cr*`): the text names nothing the guard
   protects. Control: the sandbox's write rules.
+- **Some text for a nested shell**: a word with two backslashes in it is taken for a Windows path
+  (`bash -c "cat Notes\\ #1.md; rm <policy>"`), and `\$'…'` inside double quotes isn't decoded
+  (`bash -c "bash -c \$'…\\n…'"`). A command after either can go unchecked. Control: the sandbox's
+  write rules.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,
