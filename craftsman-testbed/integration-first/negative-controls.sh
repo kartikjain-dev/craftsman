@@ -553,6 +553,8 @@ py_mutant "any word is a file name for a sed" "POLICY-STATE sed read: (glob|one-
 py_mutant "an odd space is a space to the shell too" "POLICY-STATE (odd space: no-break space before a comment|sed read: no-break space before a comment)" '"    if again != typed or escaped:"' '"    if escaped:"'
 py_mutant "a carriage return is a space to the shell" "POLICY-STATE odd space: carriage return before a comment" '"[^\\S \\t\\n]|"' '"[^\\S \\t\\n\\r]|"'
 py_mutant "the marker character is only dropped" "POLICY-STATE (odd space|sed read): marker character" '"[^\\S \\t\\n]|\" + OP"' '"[^\\S \\t\\n]\""'
+py_mutant "the hook input is read in a Windows character set" "POLICY-STATE HOOK input is read as UTF-8" '"read().decode(\"utf-8\")"' '"read().decode(\"latin-1\")"'
+py_mutant "Git's answers are read in a Windows character set" "POLICY-STATE HOOK input is read as UTF-8 in a folder" '"encoding=\"utf-8\" if kw"' '"encoding=\"latin-1\" if kw"'
 py_mutant "a curly quote is a letter in PowerShell" "POLICY-STATE PowerShell tool: (low )?curly (double )?quote ends a string" '".translate(PS_QUOTES)"' '""'
 py_mutant "a carriage return doesn't end a line in PowerShell" "POLICY-STATE PowerShell tool: carriage return ends a comment" '"re.sub(r\"\\r(?!\\n)\", \"\\n\", cmd)"' '"cmd"'
 py_mutant "a backslash turns the line breaks of a nested shell into spaces" "POLICY-STATE line break: (nested shell|eval) with a backslash" '"else w.group(), text)"' '"else w.group(), \" \".join(text.split()))"'

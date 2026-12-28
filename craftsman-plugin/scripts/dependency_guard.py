@@ -3624,7 +3624,7 @@ def _git_env():
 def git(root, *args, **kw):
     import subprocess
     return subprocess.run(["git", "--no-replace-objects", "-C", root] + list(args), capture_output=True,
-                          text=kw.get("text", True), timeout=3, env=_git_env())
+                          encoding="utf-8" if kw.get("text", True) else None, timeout=3, env=_git_env())
 
 
 class _Batch:
@@ -4819,9 +4819,8 @@ def watchdog(seconds):
 
 
 def main():
-    raw = sys.stdin.read()
     try:
-        d = json.loads(raw)
+        d = json.loads(sys.stdin.buffer.read().decode("utf-8"))  # sys.stdin has the system's encoding on Windows
     except Exception:
         respond("deny", "craftsman dependency guard: the hook input is not valid JSON, so this call can't be "
                         "checked; it fails closed. Report this to the owner.")
