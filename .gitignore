@@ -20,6 +20,9 @@ __pycache__/
 .env
 .env.*
 !.env.example
+*.env.local
+application-local.properties
+application-secrets.properties
 *.pem
 *.p12
 *.jks

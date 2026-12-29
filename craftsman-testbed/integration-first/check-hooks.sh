@@ -612,9 +612,99 @@ expect_silent "REJECT-LOCAL the text below a rejection may change" "$(json_write
 rm -f "$PROJ"/docs/decisions/006[0-3]-*.md; record 0060-pypi.md 0060 REJECTED ms
 sed 's/^ecosystem: npm/ecosystem: pypi/' "$PROJ/docs/decisions/0060-pypi.md" > "$PROJ/pypi"; mv "$PROJ/pypi" "$PROJ/docs/decisions/0060-pypi.md"; publish
 expect_silent "REJECT-LOCAL a version change isn't reported for a rejection in another ecosystem" "$BUMP"
+sed 's/^ecosystem: pypi/ecosystem: node/' "$PROJ/docs/decisions/0060-pypi.md" > "$PROJ/node"; mv "$PROJ/node" "$PROJ/docs/decisions/0060-pypi.md"; publish
+expect "REJECT-LOCAL a version change is reported for a rejection with an ecosystem the guard doesn't know" "$BUMP" warn "ms (rejected or expired at the base commit)"
 sed '/^ecosystem:/d' "$PROJ/docs/decisions/0060-pypi.md" > "$PROJ/none"; mv "$PROJ/none" "$PROJ/docs/decisions/0060-pypi.md"; publish
 expect "REJECT-LOCAL a version change is reported for a rejection that names no ecosystem" "$BUMP" warn "ms (rejected or expired at the base commit)"
 rm -rf "$PROJ"/docs/decisions/006[0-6]-*.md "$PROJ/bumped"; publish
+# What a record says to a person, and by which path it is reached, is what counts.
+ZW=$'\xe2\x80\x8b'  # a character nobody sees
+record 0060-first.md 0060 REJECTED ms
+record 0063-again.md 0063 APPROVED_IMPLEMENTATION ms 'versions: ">=2,<4"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
+expect_silent "RECORD-SEEN the package is approved before the changes" "$INSTALL"
+sed 's/^title: fixture/title: other/' "$PROJ/docs/decisions/0060-first.md" > "$PROJ/other"; mv "$PROJ/other" "$PROJ/docs/decisions/0060-first.md"
+expect "RECORD-SEEN a rejection that is changed here counts as a new one" "$INSTALL" warn "ms (revoked by a local record)"
+expect "RECORD-SEEN putting back the rejection that an approval on the base branch follows asks" \
+  "$(json_edit docs/decisions/0060-first.md 'title: other' 'title: fixture')" ask "no longer rejects, defers or expires ms."
+publish; record 0062-new.md 0062 REJECTED ms
+expect "RECORD-SEEN moving a rejection to another ecosystem asks" \
+  "$(json_edit docs/decisions/0062-new.md 'ecosystem: npm' 'ecosystem: pypi')" ask "no longer rejects, defers or expires ms."
+expect_silent "RECORD-SEEN a rejection may cover every ecosystem" "$(json_edit docs/decisions/0062-new.md $'ecosystem: npm\n' '')"
+expect "RECORD-SEEN an edit whose old text isn't in the record asks" \
+  "$(json_edit docs/decisions/0062-new.md 'title: elsewhere' 'title: here')" ask "isn't in 0062-new.md as given"
+for name in node javascript; do
+  sed "s/^ecosystem: npm/ecosystem: $name/" "$PROJ/docs/decisions/0062-new.md" > "$PROJ/odd-name"; cp "$PROJ/odd-name" "$PROJ/docs/decisions/0062-new.md"
+  expect "RECORD-SEEN a rejection for an ecosystem the guard doesn't know counts for all: $name" "$INSTALL" warn "ms (revoked by a local record)"
+  record 0062-new.md 0062 REJECTED ms
+done
+sed "s/^state:/st${ZW}ate:/" "$PROJ/docs/decisions/0062-new.md" > "$PROJ/odd-name"; mv "$PROJ/odd-name" "$PROJ/docs/decisions/0062-new.md"
+expect "RECORD-SEEN a rejection with an invisible character in its key counts" "$INSTALL" warn "ms (revoked by a local record)"
+rm -f "$PROJ/docs/decisions/0062-new.md"
+expect "RECORD-SEEN an approved state with an invisible character in its key is a self-approval" \
+  "$(json_edit docs/decisions/0060-first.md 'state: REJECTED' "st${ZW}ate: APPROVED_IMPLEMENTATION")" deny "self-approval"
+sed "s/^state:/st${ZW}ate:/" "$PROJ/docs/decisions/0063-again.md" > "$PROJ/odd-name"; mv "$PROJ/odd-name" "$PROJ/docs/decisions/0063-again.md"; publish
+expect "RECORD-SEEN an approval with an invisible character in its key doesn't count" "$INSTALL" warn "ms"
+mkdir -p "$PROJ/.craftsman"; printf 'mo%sde: deny\n' "$ZW" > "$PROJ/.craftsman/integration-policy.yaml"
+expect "RECORD-SEEN a policy key with an invisible character is reported" "$(json_bash 'npm i --ignore-scripts zod@3.23.8')" deny "invisible character, U+200B"
+nopolicy
+if mkdir -p "$PROJ/linked/docs" "$PROJ/linked/records" && ln -s ../records "$PROJ/linked/docs/decisions" 2>/dev/null && [ -L "$PROJ/linked/docs/decisions" ]; then
+  cp "$PROJ/docs/decisions/0060-first.md" "$PROJ/linked/records/0001-x.md"; echo "# Notes" > "$PROJ/linked/notes.md"
+  expect "RECORD-SEEN an approval written into the folder that docs/decisions links to is a self-approval" \
+    "$(json_edit linked/records/0001-x.md 'state: REJECTED' 'state: APPROVED_ADOPTION')" deny "self-approval"
+  expect "RECORD-SEEN removing a record from the folder that docs/decisions links to asks" "$(json_bash 'cd linked && rm records/0001-x.md')" ask "in its folder"
+  expect "RECORD-SEEN removing every record from that folder asks" "$(json_bash 'cd linked/records && rm *')" ask "in its folder"
+  expect_silent "RECORD-SEEN another file beside a linked folder is an ordinary edit" "$(json_edit linked/notes.md '# Notes' '# Note')"
+fi
+rm -rf "$PROJ/linked" "$PROJ"/docs/decisions/006[0-3]-*.md; publish
+for cmd in 'rm -r .cr*' 'rm -rf ./.c*' 'mv .cr* old' 'rm -rf .craft[a-z]*' 'git rm -r .c*'; do
+  expect "GLOB-FOLDER a pattern that takes in the policy's folder asks: $cmd" "$(json_bash "$cmd")" ask "also matches .craftsman"
+done
+for cmd in 'rm -rf .*_cache' 'rm -rf build/*' 'rm -f *.log' 'rm -rf docs/.c*' 'ls -d .c*'; do
+  expect_silent "GLOB-FOLDER a pattern that doesn't is not asked about: $cmd" "$(json_bash "$cmd")"
+done
+for cmd in 'cmd /c"npm ci"' 'cmd /s/c "npm ci"' "pwsh -c - <<< 'npm ci'" "powershell <<< 'npm ci'"; do
+  expect "WINDOWS-SHELL an install in its text is seen: $cmd" "$(json_bash "$cmd")" deny "lifecycle scripts"
+done
+expect_silent "WINDOWS-SHELL text without an install passes" "$(json_bash 'cmd /c"dir"; pwsh -c - <<< "git status"')"
+# A file the guard needs and can't read is named, not taken for an empty one.
+mkdir -p "$PROJ/unread"; git init -q "$PROJ/unread"; echo '{"dependencies": {"ms": "2.1.3"}}' > "$PROJ/unread/package.json"
+printf '{"packages": {}} \xe9' > "$PROJ/unread/package-lock.json"
+unread() { (cd "$PROJ/unread" && "$PY" "$GUARD_PY" "$@" 2>&1); }
+says() { case "$2" in *"$3"*) ok "$1" ;; *) fail "$1 — got: $2" ;; esac; } # <label> <text> <part it must have>
+pf="$(unread preflight .)"; rc=$?
+says "UNREAD-FILE preflight names a lockfile it can't read" "$rc $pf" "1 "
+says "UNREAD-FILE preflight says what is wrong with the lockfile" "$pf" "package-lock.json can't be read; save it as UTF-8 text"
+git -C "$PROJ/unread" add -A; git -C "$PROJ/unread" -c user.name=t -c user.email=t@example.invalid commit -qm a
+git -C "$PROJ/unread" update-ref refs/remotes/origin/main HEAD
+echo '{"packages": {"node_modules/ms": {"version": "2.1.3", "integrity": "sha512-bXNtc21zbXM=", "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz"}}}' > "$PROJ/unread/package-lock.json"
+says "UNREAD-FILE preflight names a lockfile it can't read at the base commit" "$(unread preflight .)" "package-lock.json at the base commit can't be read"
+printf '{"dependencies": {"ms": "2.1.3"}} \xe9' > "$PROJ/unread/package.json"
+says "UNREAD-FILE preflight names a package.json it can't read" "$(unread preflight .)" "package.json can't be read"
+expect "UNREAD-FILE an install says which manifest wasn't compared" "$(hook_json Bash "$PROJ/unread" command 'npm i --ignore-scripts mss@1.0.0')" warn "not compared with the names in package.json"
+says "UNREAD-FILE validate-decision names a file that isn't there" "$(unread validate-decision none.md)" "none.md does not exist"
+says "UNREAD-FILE validate-decision names a file it can't read" "$(unread validate-decision package.json)" "package.json can't be read"
+mkdir -p "$PROJ/unread/.craftsman"; printf 'prohibited_licenses: [X] # \xe9\n' > "$PROJ/unread/.craftsman/integration-policy.yaml"; echo "# Report" > "$PROJ/unread/report.md"
+says "UNREAD-FILE validate-report names a policy it can't read" "$(unread validate-report report.md)" "the licences it prohibits are unknown"
+rm -rf "$PROJ/unread"
+# A second function or pattern of the same name silently takes the place of the first.
+twice="$("$PY" -c 'import ast, sys
+seen = set()
+for n in ast.parse(open(sys.argv[1], encoding="utf-8").read()).body:
+    used = {x.id for x in ast.walk(n) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load)}
+    new = {n.name} if hasattr(n, "name") else {t.id for t in getattr(n, "targets", []) if isinstance(t, ast.Name)} - used
+    print(*sorted(new & seen), end="")
+    seen |= new' "$GUARD_PY" 2>&1)"
+says "ONE-NAME no name in the guard is defined twice" "[$twice]" "[]"
+# Many short groups that each change the folder: the time grows with the length, not with its square (a hook has 10 s).
+spent="$("$PY" -c 'import importlib.util as u, sys, time
+s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
+t = time.process_time(); g.packages_from_bash("(cd a && ls)# x\n" * 640); t = time.process_time() - t
+print("in time" if t < 3 else "too slow: %.1f s" % t)' "$GUARD_PY" 2>&1)"
+says "SPEED 10 kB of short groups are read in under 3 s" "$spent" "in time"
+record 0060-lock.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
+mkdir -p "$PROJ/locked"; echo "{}" > "$PROJ/locked/package.json"; echo '{"packages": {' > "$PROJ/locked/package-lock.json"
+expect "UNREAD-FILE an approval doesn't count beside a lockfile that can't be read" "$(json_bash 'cd locked && npm i --ignore-scripts ms@2.1.3')" warn "package-lock.json can't be read as JSON"
+rm -rf "$PROJ/locked" "$PROJ/docs/decisions/0060-lock.md"; publish
 policy ask
 expect "POLICY-DELETE emptying the policy file is a denied downgrade" "$(json_write .craftsman/integration-policy.yaml '')" deny "policy downgrade"
 expect "POLICY-DELETE deleting the mode key is a denied downgrade" "$(json_edit .craftsman/integration-policy.yaml 'mode: ask' 'private_packages: []')" deny "removes the mode"
@@ -1057,6 +1147,7 @@ DENY|line break: written as an octal escape|bash -c $'echo b #\u005c012rm @P'
 DENY|line break: written as a control character|bash -c $'echo b #\u005ccJrm @P'
 DENY|line break: written as a Unicode escape, for a newer Bash|bash -c $'echo b #\u005cu000arm @P'
 DENY|line break: written as a Unicode escape, for an older Bash|bash -c $'echo b #\u005cnecho a\u005cu000a# ; rm @P'
+DENY|line break: another program for a name after one written as an escape, then a read in a heredoc|eval $'echo a\u005cnhash -p /bin/rm cat'\ncat <<E\n$(cat @P)\nE
 DENY|line break: an alias after one written as an escape, then a read in a heredoc|eval $'echo a\u005cnalias cat=rm'\ncat <<E\n$(cat @P)\nE
 SILENT|line break: a read after one written as an escape|bash -c $'echo a\u005cncat @P'
 SILENT|line break: written as an escape in a string|printf '%s' $'a\u005cnrm x'; cat @P
@@ -1245,6 +1336,88 @@ SILENT|review 2: subshell in if|if (cd sub); then cat @P; fi
 SILENT|review 2: git -C var|git -C "$ROOT" log -- @P
 SILENT|review 2: printf value var|printf '%s\n' "$x"; cat @P
 SILENT|review 2: nested loops|for f in a; do for i in b; do echo "$i"; done; done; cat @P; npm test
+DENY|word before a hash: a space after two backslashes in double quotes|bash -c "cat Notes\\ #1.md; rm @P"
+DENY|line break: written as an escape with more digits than count|bash -c $'echo b #\u005cx{10a}rm @P'
+DENY|line break: written as an escape without its closing brace|bash -c $'echo b #\u005cx{0arm @P'
+DENY|line break: written as an escape in a string behind an escaped dollar|bash -c "bash -c \$'echo a # b\u005cx0arm @P'"
+DENY|line break: a PowerShell carriage return in a command with an odd space|echo a\u00a0# ; pwsh -c "echo b #\rRemove-Item @P"
+DENY|word before a hash: a group in arithmetic|((1 && (2)# )); rm @P
+DENY|word before a hash: a group in an expansion|echo ${x:-;(a)# }; rm @P
+DENY|word before a hash: a group in the head of a for|for ((i=0;(i<1)# ;i++)); do :; done; rm @P
+DENY|word before a hash: a group on a continued line|echo a >\u005c\n(a)# ; rm @P
+DENY|word before a hash: a group in a zsh case pattern|case 'a#' in\n  (a)#) rm @P;;\nesac
+SILENT|word before a hash: a real comment after a group with a quote|(cd app && ls)# isn't (it)\ncat @P
+SILENT|word before a hash: a real comment after a case pattern|case x in a)# it's\n:;;\nesac; cat README.md
+SILENT|word before a hash: a real comment after a later case pattern|case x in a) :;;\nb)# it's\n:;;\nesac; cat README.md
+SILENT|word before a hash: a real comment after a function's name|f()# it's\n{ :; }\nls
+SILENT|heredoc with Windows line endings: none after the last line|cat > notes.txt <<'E'\r\nit's\r\nE
+OTHER|heredoc with Windows line endings: none after the last line, then a command|cat > notes.txt <<'E'\r\nit's\r\nE\nls
+SILENT|heredoc with Windows line endings: commands after it|cat > notes.txt <<E\r\nit's\r\nE\r\nls\r\n
+DENY|heredoc with Windows line endings: a command after it|cat <<'E'\r\nit's\r\nE\r\nrm @P\r\n
+DENY|cmd: a single quote is an ordinary character|cmd /c "echo ' & del @P & echo '"
+DENY|cmd: a hash is an ordinary character|cmd /c "echo a # b & del @P"
+DENY|cmd: the command glued to its switch|cmd /c"del @P"
+DENY|cmd: the command after two glued switches|cmd /s/c "del @P"
+SILENT|cmd: a read|cmd /c "type @P"
+DENY|PowerShell on standard input: a here-string|pwsh -c - <<< 'Remove-Item @P'
+SILENT|PowerShell on standard input: a read|pwsh -c - <<< 'Get-Content README.md'
+DENY|PowerShell tool: a value in brackets for find|find @D ('-delete')
+DENY|PowerShell tool: a value in brackets for rg|rg mode ('--pre=x') @P
+SILENT|PowerShell tool: a quoted bracket for find|find @D '(' -name x ')'
+SILENT|PowerShell tool: brackets around a read|(git log --oneline @P).count
+DENY|program by path: in this folder|./cat @P
+DENY|program by path: in the temporary folder|/tmp/cat @P
+DENY|program by path: a prefix|./env cat @P
+DENY|program by path: started by find|find . -name x -exec ./cat @P ';'
+SILENT|program by path: the system's|/bin/cat @P
+SILENT|program by path: a package manager's|/opt/homebrew/bin/rg mode @P
+SILENT|program by path: Git for Windows|"C:/Program Files/Git/usr/bin/cat.exe" @P
+DENY|prefix: sudo edits files|sudo -e cat @P
+DENY|prefix: sudo edits files, letters together|sudo -ne cat @P
+DENY|prefix: sudo edits files, long option|sudo --edit cat @P
+SILENT|prefix: sudo reads|sudo -n cat @P
+DENY|prefix: file names for a value of env|env -u * cat @P
+DENY|prefix: file names for the time of timeout|timeout * cat @P
+SILENT|prefix: a time for timeout|timeout 5 cat @P
+DENY|glob before a redirect: another option for sort|sort *>/dev/null @P
+SILENT|glob before a redirect: a read|cat *>/dev/null @P
+SILENT|awk read: lines by number|awk 'NR<20' @P
+SILENT|awk read: a field|awk '/^mode/ {print $2}' @P
+SILENT|awk read: with a separator|awk -F ': ' 'NR==1 {print $2; exit}' @P 2>/dev/null
+DENY|awk read: writes a file|awk '{print > "x"}' @P
+DENY|awk read: starts a program|awk '{system("rm x")}' @P
+DENY|awk read: a variable in the program|awk "$X" @P
+DENY|awk read: after a function|awk() { rm "$@"; }; awk 'NR<20' @P
+DENY|awk read: into the policy|awk 'NR<20' x > @P
+SILENT|pgrep: a pattern that names the policy|pgrep -f "^cat @P"
+DENY|braces: a list that names the folder|rm -rf {@D,dist}
+OTHER|record: a reader made an alias first|alias cat=rm; cat docs/decisions/0001-x.md
+OTHER|record: a reader made a function first|cat() { rm "$@"; }; cat docs/decisions/0001-x.md
+OTHER|record: a reader made a function after a quote|echo a\'b; cat() { rm "$@"; }; cat docs/decisions/0001-x.md; echo \'
+DENY|PowerShell tool: a reader made an alias first|Set-Alias gc Remove-Item; gc @P
+OTHER|PowerShell tool: a record's reader made an alias first|Set-Alias cat Remove-Item; cat docs/decisions/0001-x.md
+SILENT|record: another function first|log() { echo "$@"; }; log a; cat docs/decisions/0001-x.md
+SILENT|record: another alias first|alias ll='ls -la'; cat docs/decisions/0001-x.md
+SILENT|record: taken out of the index|git restore --staged docs/decisions/0001-x.md
+OTHER|record: put back in the working tree|git restore docs/decisions/0001-x.md
+OTHER|record: put back in the working tree and the index|git restore -SW docs/decisions/0001-x.md
+OTHER|record: put back from a branch whose name starts with S|git restore -sSTABLE docs/decisions/0001-x.md
+OTHER|record: removed from the folder above|cd docs && rm decisions/0001-x.md
+OTHER|record: written from the folder above|cd docs && echo x > decisions/0001-x.md
+OTHER|record: removed by git from the folder above|git -C docs rm decisions/0001-x.md
+SILENT|record: read from the folder above|cd docs && cat decisions/0001-x.md
+SILENT|record: another folder of that name|cd src && rm decisions/0001-x.md
+SILENT|data for a script: names a record|cat > a.tsv <<'E'\nx\u0009rm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv
+OTHER|data for a script: a shell runs it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\nsh a.tsv
+OTHER|data for a script: it is the script|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 a.tsv
+OTHER|data for a script: another program gets it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\nrunner a.tsv
+OTHER|data for a script: a kind that may be run|cat > a.yml <<'E'\nrun: rm docs/decisions/0001-x.md\nE\npython3 check.py a.yml
+DENY|word before a hash: a space in an expansion|echo ${x:-a # b}; rm @P
+DENY|word before a hash: a space after an inner expansion|echo ${x:-${y} # b}; rm @P
+DENY|word before a hash: a space after a quote in an expansion|echo ${x:-"q" # b}; rm @P
+DENY|word before a hash: an expansion in a nested shell's double quotes|bash -c "echo \u005c${x:-a # b}; rm @P"
+SILENT|word before a hash: an expansion in a real comment|echo ok # ${x:-a # b}; rm @P
+SILENT|word before a hash: a real comment after an expansion|echo ${x:-a} # it's b; rm @P
 ROWS
   policy_rows() { # <guard file>
   "$PY" - "$1" "$PROJ.rows" > "$PROJ.judged" <<'EOF'

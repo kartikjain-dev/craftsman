@@ -63,6 +63,7 @@ import functools
 import itertools
 import json
 import os
+import posixpath
 import re
 import shlex
 import sys
@@ -209,7 +210,7 @@ READ_ONLY_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep
                   "stat", "file", "diff", "cmp", "sha256sum", "sha1sum", "shasum", "md5sum", "md5",
                   "test", "[", "[[", "realpath", "readlink", "dirname", "basename", "bat", "view", "nl",
                   "jq", "yq", "echo", "printf", "get-content", "gc", "type", "select-string", "sls", "test-path",
-                  "get-item", "gi", "get-childitem", "gci", "dir", "get-filehash", "write-output", "write-host"}
+                  "get-item", "gi", "get-childitem", "gci", "dir", "get-filehash", "write-output", "write-host", "pgrep"}
 # The only environment a quiet reader or filter may be given: locale and display settings. Anything else
 # (LESSOPEN, PAGER, BAT_OPTS, LD_PRELOAD, RIPGREP_CONFIG_PATH ...) can name a program for it to start.
 # zsh evaluates COLUMNS and LINES as arithmetic, which can assign: numbers only.
@@ -340,6 +341,8 @@ GIT_HOOKS = """applypatch-msg pre-applypatch post-applypatch pre-commit pre-merg
     p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit""".split()
 HOOKS_DIR = re.compile(r"(^|[\\/=])([\w.-]*hooks|\.husky(?:[\\/]+_)?)[. ]*(?:[\\/]+\.?)*$", re.I)  # macOS and Windows ignore case and trailing dots
 CODE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua"}  # run by an interpreter of their own
+CODE_RUNNERS = {"python", "python3", "py", "node", "ruby", "perl", "php"}
+DATA_EXT = {".json", ".jsonl", ".ndjson", ".tsv"}  # what a script of one's own is given to read
 # Files that are read, not run, unless a command below or a shell gets them.
 DOC_EXT = {".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc", ".html", ".css", ".csv", ".log", ".svg"}
 RUNS_ANY_FILE = {"make", "gmake", "just", "at", "batch", "parallel", "crontab", "ssh", "act"}
@@ -445,24 +448,30 @@ def _heredoc_word(cmd, i):
     return None if odd or "\n" in word else word, quoted, i
 
 
+CR = "\u240d"  # a carriage return in the second reading of a Bash command: part of a word, as Bash takes it
+
+
 def _heredoc_end(cmd, i, dash, word, quoted, nested):
     """(start, end, certain?) of the line that closes a heredoc whose body starts
     at i, or None when none does. Not certain: a shell may or may not stop at
     that line (a CR, a line continuation), and something follows it."""
     join = "" if quoted else r"(?:\\\n)*"
-    name = word.rstrip("\r")
+    name = word.rstrip("\r" + CR)
+    if CR in word and re.compile("^\t*%s$" % re.escape(word), re.M).search(cmd, i):
+        name = word  # where a CR is part of the word, a line that has it too ends the text
     close = re.compile("^%s%s%s%s" % ("\t*" if dash else "", join.join([""] + [re.escape(c) for c in name]), join,
-                                      r"(?:\r?$|(?=\)))" if nested and name else r"\r?$"), re.M)
+                                      r"(?:[\r%s]?$|(?=\)))" % CR if nested and name else r"[\r%s]?$" % CR), re.M)
     m = close.search(cmd, i)
     if not m:
         return None
     before = cmd[i:max(i, m.start() - 1)]
     joined = not quoted and (len(before) - len(before.rstrip("\\"))) % 2
-    certain = (m.group(0).lstrip("\t") if dash else m.group(0)) == word and not joined and \
-        (cmd[m.end():m.end() + 1] != ")" or not close.search(cmd, m.end()))
-    return m.start(), m.end(), certain or not cmd[m.end():].strip()
+    line, rest = m.group(0).lstrip("\t") if dash else m.group(0), cmd[m.end():]
+    certain = line == word and not joined and (rest[:1] != ")" or not close.search(cmd, m.end()))
+    return m.start(), m.end(), certain or not rest.strip()
 
 
+@functools.lru_cache(maxsize=512)
 def split_heredocs(cmd):
     """(command text without heredoc bodies, [(text of the line that opens it,
     delimiter quoted?, body)]). A body is data to the parser: one apostrophe in
@@ -552,18 +561,22 @@ CASE_HEAD = re.compile(r"^(case\s+\S+\s+in)\s+\S", re.S)
 
 
 # The escapes of $'...' a reading decodes: none, "all", or "old" for a shell without \u and \U (Bash 3.2, as on macOS).
+# "exact" and "exact-old" also take no backslash for a Windows separator, and \x{...} the way Bash does: any number of
+# digits, of which the last two count, with or without the closing brace.
 ESCAPES = [""]
 ANSI_C = re.compile(r"\\(x\{0*[0-9A-Fa-f]{1,2}\}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|C-.|.)", re.S)
+ANSI_C_EXACT = re.compile(ANSI_C.pattern.replace(r"x\{0*[0-9A-Fa-f]{1,2}\}", r"x\{[0-9A-Fa-f]+\}?"), re.S)
 ANSI_LETTERS = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
 
 
 def ansi_c(m):
     """What one escape in a $'...' string stands for, as it is written inside plain quotes."""
     code = m.group(1)
-    if code[0] in "uU" and ESCAPES[0] == "old":
+    if code[0] in "uU" and ESCAPES[0].endswith("old"):
         return m.group(0)
     if code[0] in "xuU01234567" and code not in ("x", "u", "U"):
         value = int(code[1:].strip("{}"), 16) if code[0] in "xuU" else int(code, 8) & 255
+        value = value & 255 if code[0] == "x" else value
         char = chr(value) if 0 < value < 0xD800 else m.group(0)
     elif code[0] in "cC" and len(code) > 1:
         char = chr(ord(code[-1]) & 31 or 1)
@@ -668,7 +681,8 @@ def shell_parts(cmd, powershell=False, state=None):
             if m:  # ANSI-C quoting: \' does not close it
                 if re.search(r"\\[xuUcC0-7M]", m.group(1)):
                     odd.add(len(pipelines))
-                cur.append("'%s'" % (ANSI_C.sub(ansi_c, m.group(1)) if ESCAPES[0] else m.group(1).replace("\\'", "")))
+                cur.append("'%s'" % ((ANSI_C_EXACT if ESCAPES[0].startswith("exact") else ANSI_C).sub(ansi_c, m.group(1)) if ESCAPES[0]
+                                     else m.group(1).replace("\\'", "")))
                 i = m.end()
                 continue
         if c in "<>" and cmd[i + 1:i + 2] == "(":
@@ -773,12 +787,22 @@ def shell_parts(cmd, powershell=False, state=None):
 
 
 WINPATH = re.compile(r"^(?:[A-Za-z]:\\|\.{1,2}\\|[^\s\\]*\\[^\s\\]*\\)")
+QUOTED = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)
+DOLLAR_ESCAPE = re.compile(r"\\(.)", re.S)
 
 
 def tokens_of(text):
     """shlex tokens of one simple command (quote-aware). Windows paths keep their
     separators; a lone backslash escape (n\\px) is unescaped like the shell does."""
-    if "\\" in text:  # the spaces stay as they are: a new line inside quotes separates commands of a nested shell
+    return list(_tokens(text, ESCAPES[0].startswith("exact")))
+
+
+@functools.lru_cache(maxsize=4096)
+def _tokens(text, exact):
+    if "\\" in text and exact:  # every backslash as the shell takes it: \$ and \` are escapes in double quotes too
+        text = QUOTED.sub(lambda m: DOLLAR_ESCAPE.sub(lambda e: e.group(1) if e.group(1) in "$`" else e.group(0), m.group(0))
+                          if m.group(0)[0] == '"' else m.group(0), text)
+    elif "\\" in text:  # the spaces stay as they are: a new line inside quotes separates commands of a nested shell
         text = re.sub(r"\S+", lambda w: w.group().replace("\\", "/") if WINPATH.match(w.group()) else w.group(), text)
     try:
         toks = shlex.split(text, comments=False)
@@ -799,6 +823,34 @@ def cmd_name(tok):
     base = re.split(r"[\\/]", tok)[-1].lower()
     base = re.sub(r"\.(exe|cmd|bat|ps1|com)$", "", base)
     return re.sub(r"^(python3|pip3)\.\d+$", r"\1", base)
+
+
+# The folders a system, a package manager or a language's own installer puts programs in.
+SYSTEM_PROGRAM = re.compile(
+    r"^(?:(?:/usr|/usr/local|/opt/homebrew|/opt/local|/home/[\w.-]+/\.linuxbrew|/snap|/run/current-system/sw"
+    r"|/nix/var/nix/profiles/default|/mingw64|/ucrt64|/clang64|/Library/Developer/CommandLineTools/usr"
+    r"|/Applications/Xcode[\w.-]*\.app/Contents/Developer/usr)?/s?bin"
+    r"|(?:/opt/homebrew|/usr/local|/home/[\w.-]+/\.linuxbrew)/(?:opt|Cellar)/[\w@.+/-]+/(?:bin|gnubin)"
+    r"|/nix/store/[\w.+-]+/bin|/usr/lib(?:exec)?/git-core"
+    r"|(?:~|\$HOME|\$\{HOME\}|/Users/[\w.-]+|/home/[\w.-]+)/(?:\.cargo|\.local|\.nix-profile|go)/bin"
+    r"|(?:[a-z]:|/[a-z])/(?:windows/system32(?:/[\w.]+)*|program files/(?:git/(?:(?:usr|mingw64)/)?bin|powershell/\d+)))/[^/]+$",
+    re.I)
+
+
+def stray(tok):
+    """A program given by a path outside the folders programs are installed in: ./cat need not be cat."""
+    tok = tok.replace("\\", "/")
+    return "/" in tok and not SYSTEM_PROGRAM.match(re.sub(r"^//+", "/", posixpath.normpath(tok)))
+
+
+def runs_stray(text, nested):
+    """Does this command, or a prefix in front of it, come from such a path?"""
+    told = []
+    for body in nested:  # judged on its own
+        text = text.replace(body, "", 1)
+    if "/" in text or "\\" in text:
+        strip_prefix(split_redirects(tokens_of(text))[0], told)
+    return bool(told)
 
 
 def split_redirects(toks):
@@ -823,15 +875,18 @@ def short_value(flag, takes):
     return "", ""
 
 
-def strip_prefix(toks):
-    """Drop env assignments, sudo/env/xargs and shell keywords (and their flags)."""
+def strip_prefix(toks, told=None):
+    """Drop env assignments, sudo/env/xargs and shell keywords (and their flags). `told` gets the programs
+    that a stray() path names."""
     toks = list(toks)
     assigns = []
+    told = [] if told is None else told
     while toks and (ASSIGNMENT.match(toks[0]) or cmd_name(toks[0]) in PREFIX_WORDS):
         word = toks.pop(0)
         if ASSIGNMENT.match(word):
             assigns.append(word)
             continue
+        told += [word] if stray(word) else []
         word = cmd_name(word)
         word = "start-process" if word in ("start", "saps") else word
         takes_value = PREFIX_VALUE_FLAGS.get(word, set())
@@ -860,6 +915,10 @@ def strip_prefix(toks):
                 name, value = next((f for f in takes_value if f.startswith(flag.lower())), ""), ""
             if toks and not value and (name or flag) in takes_value:
                 value = toks.pop(0)
+            if re.search(r"[*?\[]", flag + value):  # the shell fills in file names: `env -u * cat x` runs one of them
+                assigns.append("--unsure")
+            if word == "sudo" and re.match(r"^(--e|-[A-Za-z]*e)", flag.split(name[1:] or "=", 1)[0]):
+                assigns.append("--edits")  # sudoedit: the words that follow are files
             if word == "arch" and flag == "-e":
                 assigns.append(value)
             if word == "xargs" and re.match(r"^(-[IJi]|--rep)", name or flag):
@@ -886,9 +945,10 @@ def strip_prefix(toks):
                     toks += [x for x in re.split(r"[,\s]+", t) if x]
         while word == "env" and toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
             assigns.append(toks.pop(0))
-        if word in ("timeout", "gtimeout") and toks:
-            toks.pop(0)  # the duration
+        if word in ("timeout", "gtimeout") and toks and re.search(r"[*?\[]", toks.pop(0)):  # the duration
+            assigns.append("--unsure")
     if toks:
+        told += [toks[0]] if stray(toks[0]) else []
         toks[0] = cmd_name(toks[0])
     return canonical(toks), assigns
 
@@ -946,6 +1006,7 @@ LOOP_FIRST = re.compile(r"^(?:(?:\{|then|else|do|if|!)\s+)*(?:for|while|until|se
 FUNCTION = re.compile(r"(?:^|[;&|{\n])\s*[\w-]+\s*\(\s*\)")
 
 
+@functools.lru_cache(maxsize=8192)
 def resolve_dir(base, path):
     """`path` as `cd` or a --prefix flag sees it from `base`, links resolved;
     None when the text doesn't settle it."""
@@ -1322,6 +1383,7 @@ class Scan:
         self.judged = set()  # commands behind a wrapper already judged: (words, environment, dirs)
         self.reading = False  # every command in the text being read only reads
         self.steady = True  # nothing so far in the call can change what a later command word runs
+        self.defined = set()  # names this call gives a function or an alias
         self.sources = []  # (variable, value): registries named through the environment
 
     def floor(self, decision, msg):
@@ -1565,6 +1627,9 @@ def windows_shell_code(toks):
         for i, a in enumerate(args):
             if re.match(r"^/+[ckr]$", a, re.I):
                 return "code", " ".join(args[i + 1:]).replace("^", "")
+            glued = re.match(r"^/+(?:[a-z](?::\w+)?/+)*[ckr](.*)$", a, re.I | re.S)
+            if glued:  # /c"dir", /s/c dir
+                return "glued", " ".join([glued.group(1)] + args[i + 1:]).replace("^", "")
         return ("stdin", None) if not args else ("file", None)
     return powershell_call(args)[:2]
 
@@ -1618,6 +1683,9 @@ def split_here_strings(cmd):
         i = end + 3
 
 
+# A program with a risky option next to a value PowerShell works out first: find x ('-delete').
+PS_BUILT = re.compile(r"(?<![\w./-])(?:(?:g?find|rg|ag|bat|git|less|more|view|jq|yq|[gmn]?awk|g?sed)(?:\.exe)?(?=\s)[^\n;|&(){}]*[({@]"
+                      r"|g?sort(?:\.exe)?(?=\s)[^\n;|&(){}]*\()", re.I)
 PS_RUNS_TEXT = re.compile(r"\b(iex|invoke-expression)\b|\[scriptblock\]::create|\binvokescript\b", re.I)
 PS_FETCHES = re.compile(r"\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod|start-bitstransfer)\b"
                         r"|\.download(string|data|file)\b|frombase64string", re.I)
@@ -2180,6 +2248,11 @@ def may_run(head, everything):
     carriers = {v for v in re.findall(r"\$\{?(\w+)", said) if any(names_file(b, held.get(v, ())) for b in literal) or any(
         may_meet(name_shape(w), b) for w in [*spellings(said, "$" + v), *(x for x in held.get(v, ()) if re.search(r"[*?]", x))]
         if OUTSIDE not in w and w != FILLED for b in shapes)}
+    # Data for a script (`python3 check.py cases.tsv`) is only read when nothing in the call but such scripts could run it.
+    data = {b for b in bases - docs if os.path.splitext(b)[1].lower() in DATA_EXT}
+    if not all(toks[0] in CODE_RUNNERS and os.path.splitext((toks + [""])[1])[1].lower() in CODE_EXT
+               for p in everything for _, toks, _ in p if toks and toks[0] not in COPIES | NEVER_RUN):
+        data = set()
     grown = None
     while grown != len(carriers):  # n=$(basename "$f")
         grown = len(carriers)
@@ -2217,7 +2290,7 @@ def may_run(head, everything):
         if any(toks[0] in RUNS_ANY_FILE for _, toks in risky) and {b.lower() for b in loose} & {"makefile", "gnumakefile", "justfile"}:
             return True
         words = [w for _, toks, redirs in p for w in toks + [t for _, t in redirs]] + [text for text, _, _ in p]
-        if any(names_file(b, words) for b in bases - docs):
+        if any(names_file(b, words) for b in bases - docs - data):
             return True
         # A document runs only when it is the command, or a shell or make gets it.
         for text, toks in risky:
@@ -2361,11 +2434,52 @@ _SED_SCRIPT = r"""[ \t]+(?:\d+(?:,\d+)?[pdq]|'%s'|"(?=[^"$!]*")%s")""" % (_SED_D
 SED_PRINTS = re.compile(r"""(?:(?:/usr)?/bin/)?sed(?:[ \t]+-[nE]+)*(?:%s|(?:[ \t]+-e%s)+)"""
                         r"""(?:[ \t]+(?:(?:~/)?[\w./][\w./-]*|'[\w./][\w ./-]*'|"[\w./][\w ./-]*"))+"""
                         r"""(?:[ \t]+%s2>(?:[ \t]+/dev/null|&[ \t]+1))?""" % (_SED_SCRIPT, _SED_SCRIPT, OP), re.A)
+# An awk whose program is one quoted text, with no option but -F and -v; runs_program() judges the program.
+AWK_FORM = re.compile(r"""(?:(?:/usr)?/bin/)?[gmn]?awk(?:[ \t]+-[Fv][ \t]*(?:'[^']*'|"[^"$`\\!]*"|[\w:,=.;-]+))*"""
+                      r"""[ \t]+(?:'[^']*'|"[^"$`\\!]*")"""
+                      r"""(?:[ \t]+(?:(?:~/)?[\w./][\w./-]*|'[\w./][\w ./-]*'|"[\w./][\w ./-]*"))+"""
+                      r"""(?:[ \t]+%s2>(?:[ \t]+/dev/null|&[ \t]+1))?""" % OP, re.A)
 # Python takes these for spaces (or, the marker, drops it), but bash, zsh and sh read them as part of a word.
 ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)
 # A # here looks like the start of a comment, but goes on with the word: after `a\ `, `$((1))` or `b=(1)`. After a
-# subshell where a command starts, `(cd a && ls)#`, it is a comment; zsh reads `echo (a)#` as a word.
-WORD_HASH = re.compile(r"((?:^|\n|(?<!\\);|&&|\|\|)[ \t]*\([^()'\"\\`#]*\)#)|((?:\)|(?<!\\)(?:\\\\)*\\[ \t])(?:\\\n)*)#")
+# subshell where a command starts, `(cd a && ls)#`, after the `()` of a function and after a case pattern it is a comment;
+# zsh reads `echo (a)#` as a word.
+WORD_HASH = re.compile(r"((?:^|(?<!\\)\n|(?<!\\);|&&|\|\|)[ \t]*(?:(?P<group>\([^()'\"\\`#]*\))|(?:function[ \t]+)?[\w-]+[ \t]*\([ \t]*\)|"
+                       r"case[ \t]+[^\s;&|()'\"\\`#]+[ \t]+in\s+[^()'\"\\`#;\n]*\))#)|"
+                       r"((?<=;;)\s*[^()'\"\\`#;\n]*\)#)|"
+                       r"((?:\)|(?<!\\)(?:\\\\)*\\[ \t])(?:\\\n)*)#")
+# What may hold a ( ) or a ; that starts no command, open and closed.
+HOLDS = re.compile(r"\$(?:\\\n)*[{(\[]|\((?:\\\n)*\(|[<>=]\(|`")
+HOLDS_CLOSED = re.compile(r"\$\{[^{}'\"\\`]*\}|\$\[[^\[\]'\"\\`]*\]|\(\([^()'\"\\`]*\)\)|[$<>=]\([^()'\"\\`]*\)|`[^`'\"\\]*`")
+
+
+# ${...} outside quotes: a # in it, also one after a space, is text.
+WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|\{[^{}'"\\]*\})*\}""", re.S)
+
+
+def word_hashes(cmd):
+    """The command with each # that goes on with a word marked. One that may be either, because an expansion,
+    arithmetic or an array is still open before it or a zsh case pattern goes on after it, counts as part of the word."""
+    cmd = WHOLE_EXPANSION.sub(lambda m: re.sub(r"(?<=\s)#", "\u2423#", m.group()), cmd)
+    at, doubt, cases = 0, False, False
+
+    def mark(m):
+        nonlocal at, doubt, cases
+        if m.group(4):
+            return m.group(4) + "\u2423#"
+        before, at = cmd[at:m.start()], m.start()
+        cases = cases or "case" in before
+        size = None
+        while not doubt and size != len(before):  # the innermost closed ones go first
+            size, before = len(before), HOLDS_CLOSED.sub("", before)
+        doubt = doubt or HOLDS.search(before) is not None
+        end = cmd.find(")", m.end()) if cases and m.group("group") else -1
+        if doubt or end >= 0 and "\n" not in cmd[m.end():end]:
+            return m.group(0)[:-1] + "\u2423#"
+        return m.group(0)
+    return WORD_HASH.sub(mark, cmd)
+
+
 # PowerShell does split words at an odd space, but a lone carriage return ends the line, curly quotes are quotes, and
 # an en dash, an em dash or a horizontal bar starts a parameter.
 PS_SPACE = re.compile(r"[^\S \t\r\n\x1c-\x1f]")
@@ -2376,9 +2490,12 @@ PS_CHARS = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u2013\u2014
 def as_shell_reads(cmd, powershell):
     """The command with a character this parser and the shell read alike in place of each one they don't."""
     if powershell:
-        cmd = PS_SPACE.sub(" ", re.sub(r"\r(?!\n)", "\n", cmd)).translate(PS_CHARS)
+        # A character the second reading of a Bash command around it has marked is itself again.
+        cmd = re.sub(r"\r(?!\n)", "\n", cmd.replace(CR, "\r").replace("\u2423", " "))
+        cmd = PS_SPACE.sub(" ", cmd).translate(PS_CHARS)
         return re.sub("`[ \t]#", "\u2423", cmd).replace(OP, "\u2423")
-    return WORD_HASH.sub(lambda m: m.group(1) or m.group(2) + "\u2423", ODD_SPACE.sub("\u2423", cmd))
+    # Bash has no `*>`: that is a word with a glob in it, and then a redirect.
+    return word_hashes(ODD_SPACE.sub(lambda m: CR if m.group() == "\r" else "\u2423", re.sub(r"\*(?=>)", "* ", cmd)))
 
 
 def read_again(cmd, scan, depth, powershell, escapes):
@@ -2404,7 +2521,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     if depth > MAX_DEPTH:
         scan.floor("deny", "nested too deeply to check: shells, eval or substitutions more than %d levels deep" % MAX_DEPTH)
         return scan
-    typed, cmd = cmd, cmd.replace(OP, "")
+    typed, cmd, built = cmd, cmd.replace(OP, ""), False
     scan.said = scan.said or ("" if powershell else cmd)
     outer_steady = scan.steady
     if not powershell and "<<" in cmd:  # a heredoc's body is judged first, by all of the command around it
@@ -2414,6 +2531,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         for body in bodies:
             packages_from_bash(body, scan, depth + 1, powershell)
         cmd = powershell_text(cmd)
+        built = PS_BUILT.search(re.sub(r"'[^']*'|\"[^\"]*\"", "''", cmd)) is not None
         if PS_RUNS_TEXT.search(cmd) and PS_FETCHES.search(cmd):
             scan.floor("deny", "remote or decoded execution: this PowerShell command downloads or decodes text and "
                                "runs it (Invoke-Expression or a script block)")
@@ -2460,6 +2578,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     entry_course = scan.course
     rows = courses_along(pipes, state, scan.course, scan.start, powershell, scan.said)
     words = [(text, toks) for parsed in pipes for text, _, toks, _, _ in parsed if toks]
+    scan.defined |= defines(cmd, [toks for _, toks in words])
     if any(toks[0] in CD_CMDS for _, toks in words) and (
             "CDPATH" in cmd or FUNCTION.search(cmd) or any(LOOP_FIRST.match(text) for text, _ in words)) or \
             any(toks[0] in ("ln", "mklink", "junction", "mount", "new-item", "ni") for _, toks in words) or \
@@ -2475,7 +2594,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                          for parsed in pipes for _, _, toks, assigns, _ in parsed):
         scan.floor("ask", "approval-source change: GIT_CONFIG_* variables can point origin, and so every owner "
                           "approval, somewhere else")
-    scan.steady = outer_steady and (powershell or not state["open"])
+    scan.steady = outer_steady and not built and (powershell or not state["open"])
+    strays = [any(runs_stray(*part[:2]) for part in parsed) for parsed in pipes]
     calm = [powershell or i not in state["odd"] and all(steady(*part, depth) for part in parsed) for i, parsed in enumerate(pipes)]
     if not powershell and docs and pipes:  # the nth body is expanded by the pipeline with the nth <<
         opens = [i for i, parsed in enumerate(pipes) for part in parsed for _ in re.findall(re.escape(OP) + r"<<(?!<)", part[0])]
@@ -2486,7 +2606,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         kinds = []
         # This pipeline counts too: its own environment and substitutions come before what it runs. So does the rest of
         # a loop it opens, which comes before the loop's next round.
-        scan.steady = scan.steady and all(calm[i:rounds.get(i, i) + 1])
+        settled = scan.steady = scan.steady and all(calm[i:rounds.get(i, i) + 1])
+        scan.steady = settled and not any(strays[i:rounds.get(i, i) + 1])
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
         scan.dirs = here = here if after else possible
         read_only_pipe = all(not toks or (toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or
@@ -2527,7 +2648,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             if toks or redirs:
                 scan.reading = loop_reads.get((i, n), False)
                 classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, exact and text,
-                         as_typed and bool(SED_PRINTS.fullmatch(text)))
+                         as_typed and bool(SED_PRINTS.fullmatch(text) or toks and AWK_FORM.fullmatch(text) and not runs_program(toks)))
             if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
                 moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
                 new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
@@ -2535,14 +2656,21 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None][None in possible:])
                 here = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
         fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
+        scan.steady = settled
     scan.dirs, scan.course, scan.reading, scan.steady = entry_dirs, entry_course, outer_reading, outer_steady
     if state["open"] and depth == 0:
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
-    again, escaped = as_shell_reads(typed, powershell), not ESCAPES[0] and not powershell and "$'" in typed and "\\" in typed
+    first = not ESCAPES[0] and not powershell and "\\" in typed
+    again, escaped = as_shell_reads(typed, powershell), first and "$'" in typed
+    old = escaped and re.search(r"\\[uU]", typed)
     if again != typed or escaped:
         read_again(again, scan, depth, powershell, ESCAPES[0] or ("all" if escaped else ""))
-        if escaped and re.search(r"\\[uU]", typed):
+        if old:
             read_again(again, scan, depth, powershell, "old")
+    if escaped or first and ("\\${" in typed or any(WINPATH.match(w) for w in re.findall(r"\S+", typed))):
+        read_again(again, scan, depth, powershell, "exact")
+        if old:
+            read_again(again, scan, depth, powershell, "exact-old")
     return scan
 
 
@@ -2870,6 +2998,89 @@ def loop_rounds(pipes):
     return rounds
 
 
+NAMED_FUNCTION = re.compile(r"(?:^|[;&|{(\n]|\b(?:then|do|else)\b)\s*(?:function\s+(?:\w+:)?([\w.-]+)|([\w.-]+)\s*\(\s*\))", re.I)
+
+
+def defines(cmd, commands):
+    """The names this text gives a function or an alias."""
+    bare = re.sub(r"\\.|'[^']*'|\"[^\"]*\"", "''", cmd)
+    out = {a or b for a, b in NAMED_FUNCTION.findall(bare)} | set(re.findall(r"\b(?:alias|function):[\\/]?([\w.-]+)", bare, re.I))
+    for toks in commands:
+        if toks[0] == "alias":
+            out |= {t.partition("=")[0] for t in toks[1:] if "=" in t}
+        elif toks[0] in ("set-alias", "new-alias", "sal", "nal"):
+            named = [v for t, v in zip(toks[1:], toks[2:]) if re.match(r"^-n(a(me?)?)?$", t, re.I)]
+            out |= set(named or [t for before, t in zip(toks, toks[1:]) if t[0] != "-" and before[0] != "-"][:1])
+    return {name.lower() for name in out}
+
+
+def brace_words(word):
+    """The words a shell makes of one with {a,b} in it, itself when it has none."""
+    out = [word]
+    while len(out) <= 64 and not re.search(r"[\s\"']", word):
+        found = next(((i, m) for i, w in enumerate(out) for m in [re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", w)] if m), None)
+        if not found:
+            break
+        i, m = found
+        out[i:i + 1] = [out[i][:m.start()] + part + out[i][m.end():] for part in m.group(1).split(",")]
+    return out
+
+
+REMOVES = {"rm", "rmdir", "unlink", "shred", "truncate", "mv", "chmod", "chown", "chgrp", "touch", "remove-item", "ri", "rd", "del",
+           "erase", "move-item", "mi", "move", "rename-item", "rni", "ren"}
+
+
+def takes_policy_folder(word, dirs):
+    """Does a glob in this word take in the policy's folder where the command runs (`rm -r .cr*`)?"""
+    import fnmatch
+    for w in brace_words(word):
+        parts = re.split(r"[\\/]+", w)
+        k = next((k for k, part in enumerate(parts) if re.search(r"[*?\[]", part)), None)
+        if k is None or not parts[k].startswith(".") or not fnmatch.fnmatchcase(".craftsman", parts[k].replace("[^", "[!")):
+            continue
+        lead = "/".join(parts[:k] + [""])
+        if "$" not in lead and any(d and d != STRICT and os.path.exists(os.path.join(d, os.path.expanduser(lead), ".craftsman"))
+                                   for d in dirs):
+            return True
+    return False
+
+
+@functools.lru_cache(maxsize=1024)
+def records_folder(folder):
+    """The docs/decisions that is this folder, or a link to it, in one of the folders above it; else None."""
+    real = up = os.path.realpath(folder)
+    while True:
+        found = os.path.join(up, "docs", "decisions")
+        if os.path.realpath(found) == real:
+            return found
+        if os.path.dirname(up) == up:
+            return None
+        up = os.path.dirname(up)
+
+
+def reaches_records(word, dirs):
+    """Does a word that doesn't spell out docs/decisions lead there from one of these folders: to a record, a glob
+    or the folder itself?"""
+    for d in dirs:
+        if not d or d == STRICT or not word:
+            continue
+        path = os.path.join(d, os.path.expanduser(word))
+        if records_folder(path):
+            return True
+        folder, name = os.path.split(path)
+        if re.search(r"\.md[. ]*$|[*?\[$`{]", name, re.I) and records_folder(folder):
+            return True
+    return False
+
+
+def index_only(args):
+    """`git restore` with these arguments leaves the working tree alone."""
+    flags = args[:args.index("--")] if "--" in args else args
+    letters = "".join(a[1:].split("s", 1)[0] for a in flags if re.match(r"^-[A-Za-z0-9]", a))  # -s takes a value
+    return ("S" in letters or any(a.startswith("--st") for a in flags)) and \
+        "W" not in letters and not any(a.startswith("--w") for a in flags)
+
+
 def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=None, sed_prints=False):
     """One simple command (already tokenized, prefix stripped)."""
     if depth > MAX_DEPTH:
@@ -2913,9 +3124,15 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
                                  keep=True) if len(folders) == 1 and folders[0] else [STRICT]
         if how == "encoded":
             scan.floor("deny", "remote or decoded execution: `%s -EncodedCommand` hides what it runs" % toks[0])
-        elif how == "code":
+        elif how in ("code", "glued"):
             packages_from_bash(body, scan, depth + 1, powershell=True)
-            toks = toks[:1]
+            plain = re.sub(r"'|(?<!\S)#", "\u00b4", body)  # cmd knows neither: `echo ' & del x & echo '` runs del
+            if toks[0] == "cmd" and plain != body:
+                packages_from_bash(plain, scan, depth + 1, powershell=True)
+            toks = toks[:1] if how == "code" else toks
+        for op, said in redirs:
+            if op == "<<<" and how == "stdin":
+                packages_from_bash(said, scan, depth + 1, powershell=True)
     elif toks[0] in ("find", "fd", "gfind"):  # find ... -exec CMD {} ;
         for i, t in enumerate(toks):
             if t in FIND_EXEC and toks[i + 1:]:
@@ -2930,6 +3147,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
             outer, scan.dirs, scan.course = (scan.dirs, scan.course), moved, led
             packages_from_bash(words[0], scan, depth + 1)
             scan.dirs, scan.course = outer
+    led = scan.course
     scan.dirs, scan.course = here, course
     sub = check_git(toks, scan, assigns, depth) if toks[0] == "git" else ""
     if toks[0] == "gh":
@@ -2952,16 +3170,18 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     in_name = r"(^|[^\w-])integration-policy" if toks[0] in ("git", "gh") else "integration-policy"  # not in a branch's name
 
     def on_policy(words):
-        return any(re.search(in_name, t.lower()) or re.search(r"(^|[^\w.-])\.craftsman(/|$)", canon(t)) for t in words)
+        return any(re.search(in_name, t.lower()) or re.search(r"(^|[^\w.-])\.craftsman(/|$)", canon(t))
+                   for word in words for t in brace_words(word))
     refs_policy = on_policy(named + settings)
-    refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in named)
+    refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for word in named for t in brace_words(word))
     writes = bash_write_targets(toks, redirs, here)
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
                  validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_prints or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
-    if refs_policy and read_only and not scan.steady:
+    if refs_policy and read_only and (not scan.steady or toks[0] in scan.defined):
         scan.floor("deny", "policy tamper: another part of this command may change what `%s` runs (a variable, function, "
-                           "alias or anything this guard doesn't know to be harmless). Read the policy in a command of "
+                           "alias, a program outside the system's own folders or anything this guard doesn't know to be "
+                           "harmless). Read the policy in a command of "
                            "its own, with a plain reader such as cat or grep" % " ".join(toks)[:120])
     if refs_policy and not read_only:
         scan.floor("deny", "policy tamper: `%s` touches the integration policy and may write or delete it. "
@@ -2976,10 +3196,26 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
                               "draft AWAITING_OWNER_DECISION)" % os.path.basename(target))
         elif manifest_kind(target):
             scan.pkgs.append(("bash-write", "%s (written through Bash)" % os.path.basename(target), "", set(), ()))
-    staging = toks[0] == "git" and sub in ("add", "commit", "stage", "restore", "reset")
+    staging = toks[0] == "git" and (sub in ("add", "commit", "stage", "reset") or
+                                    sub == "restore" and index_only(git_subcommand(toks)[1]))
     if refs_decisions and not read_only and not staging and not any(is_decision_record(t) for t in writes):
         scan.floor("ask", "decision record changed through Bash (`%s`); only the owner approves"
                    % " ".join(toks)[:100])
+    elif refs_decisions and read_only and toks[0] in scan.defined:
+        scan.floor("ask", "decision record given to `%s`, which this command defines itself (a function or an alias), so "
+                          "the guard can't tell what it does; only the owner approves" % toks[0])
+    if toks[0] in REMOVES or sub in ("rm", "mv", "restore", "checkout") or writes:
+        if sub:  # git -C docs rm ...
+            for t, v in zip(before_sub, toks[1:]):
+                led = settle([x for d in led for x in places(d, v, scan.said)], [None]) if t == "-C" else led
+        operand = [] if staging else [t for t in (git_subcommand(toks)[1] if sub else toks[1:] if toks[0] in REMOVES else [])
+                                      if not t.startswith("-")]
+        if not refs_policy and any(takes_policy_folder(t, led) for t in (operand if sub in ("", "rm", "mv") else [])):
+            scan.floor("ask", "policy folder: a pattern in `%s` also matches .craftsman, which holds the integration policy. Name "
+                              "the files instead" % " ".join(toks)[:100])
+        if not refs_decisions and any(reaches_records(t, led) for t in operand + writes):
+            scan.floor("ask", "decision record changed through Bash (`%s`, in its folder); only the owner approves"
+                       % " ".join(toks)[:100])
     runner = next(((p, e) for p, e in RUNNERS if toks[: len(p)] == p), None)
     if runner:
         parse_runner(toks, runner, scan, depth, assigns)
@@ -3517,21 +3753,26 @@ def source_of(spec):
     return "registry"
 
 
+# Characters a reader doesn't see: in front of or inside a key they hide it from the guard.
+INVISIBLE = re.compile("[\x01-\x08\x0e-\x1b\x7f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
+                       "\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\U000e0000-\U000e0fff]")
+
+
 def no_mark(text):
     """`text` without the byte order mark some Windows tools write first: it hides the first line's key."""
     return text.lstrip("\ufeff")
 
 
 def before_and_after(tool, ti, path):
-    """The manifest text before and after the call. Falls back to the edit's own
-    old/new strings when the file can't be read or the edit doesn't apply."""
+    """(text before, text after, exact) of the file. Falls back to the edit's own old/new strings when
+    the file can't be read or the edit doesn't apply; `exact` is False in the second case."""
     try:
         with open(path, encoding="utf-8") as f:
             old = f.read()
     except OSError:
         old = None
     if tool == "Write":
-        return no_mark(old or ""), no_mark(ti.get("content") or "")
+        return no_mark(old or ""), no_mark(ti.get("content") or ""), True
     edits = ti.get("edits") if tool == "MultiEdit" else [ti]
     edits = [e for e in (edits or []) if isinstance(e, dict)]
     if old is not None:
@@ -3544,9 +3785,9 @@ def before_and_after(tool, ti, path):
                 applied = False
                 break
         if applied:
-            return no_mark(old), no_mark(new)
+            return no_mark(old), no_mark(new), True
     return ("\n".join(no_mark(e.get("old_string") or "") for e in edits),
-            "\n".join(no_mark(e.get("new_string") or "") for e in edits))
+            "\n".join(no_mark(e.get("new_string") or "") for e in edits), not old)
 
 
 # --------------------------------------------------------------------------
@@ -3568,10 +3809,6 @@ def _read_status(path):
     except UnicodeDecodeError:
         return "", "unreadable"
     return ("", "unreadable") if "\x00" in text else (text, "ok")
-
-
-def _read(path):
-    return _read_status(path)[0]
 
 
 def norm(name):
@@ -3611,6 +3848,13 @@ def find_root(start):
 
 
 def front_matter_text(text):
+    """A record's front matter as a person sees it. An approval counts only as written: a character nobody
+    sees never makes one."""
+    seen = front_matter(INVISIBLE.sub("", text))
+    return front_matter(text) if str(seen.get("state", "")).upper() in APPROVED_STATES else seen
+
+
+def front_matter(text):
     if not text.startswith("---"):
         return {}
     parts = text.split("---", 2)
@@ -3894,6 +4138,15 @@ def approvals_from(records, today):
     return approved
 
 
+ECOSYSTEMS = {"npm", "pypi", "cargo", "go", "gem", "pub", "composer", "nuget", "maven", "mcp", "image", "brew"}
+
+
+def ecosystems(fm):
+    """What a record's `ecosystem` names. A spelling the guard doesn't know (python, node) could be any: "*"."""
+    named = {norm(e) for e in _as_list(fm.get("ecosystem"))}
+    return named if named and named <= ECOSYSTEMS else {"*"}
+
+
 def revoked_by(records, today, base=()):
     """(ecosystem or "*", name) of each package a record rejects, defers or lets expire.
     A record that is on the base branch as it is doesn't count here: approvals_from
@@ -3904,7 +4157,7 @@ def revoked_by(records, today, base=()):
         state = str(fm.get("state", "")).upper()
         revokes = state in REVOKING_STATES or (state in APPROVED_STATES and not not_expired(fm.get("expires"), today))
         if revokes and (os.path.basename(path), fm) not in merged:
-            out |= {(norm(fm.get("ecosystem") or "*"), norm(p)) for p in _as_list(fm.get("packages"))}
+            out |= {(eco, norm(p)) for p in _as_list(fm.get("packages")) for eco in ecosystems(fm)}
     return out
 
 
@@ -3940,6 +4193,10 @@ def policy_scalar(text, key):
 
 def policy_malformed(text):
     """Why a policy file can't be trusted to mean what it seems to, or None."""
+    for number, line in enumerate(text.splitlines(), 1):
+        hidden = INVISIBLE.search(re.split("[#:]", line, 1)[0])
+        if hidden:
+            return "line %d has an invisible character, U+%04X, so it doesn't say what it seems to" % (number, ord(hidden.group()))
     modes = [l for l in text.splitlines() if re.match(r"^mode\s*:", l)]
     if len(modes) > 1:
         return "it sets mode more than once"
@@ -4024,6 +4281,7 @@ class Policy:
             if any(src == u for u, _, _ in user):
                 self.user.append(text)
             m = mode_in(text)
+            m = mode_in(INVISIBLE.sub("", text)) if m is None else m
             if m is not None:
                 sources.append((src, m))
         unknown = [(src, v) for src, v in sources if v not in MODES]
@@ -4375,13 +4633,20 @@ def integrity_for(fm, name, version):
     return None
 
 
+UNREAD = "a lockfile that can't be read"
+
+
 def lock_entries(root, eco, name, version, where):
     """The integrity (or None) of name@version in each npm lockfile that governs
     `where`: its own and, for workspaces, those above it up to the root."""
     out, parts = [], [] if where == "." else where.split("/")
     for n in range(len(parts), -1, -1) if eco == "npm" else ():
         for lock in ("npm-shrinkwrap.json", "package-lock.json"):
-            meta = (_lock_packages(_read(os.path.join(root, *(parts[:n] + [lock])))) or {}).get("node_modules/" + name)
+            found, status = _read_status(os.path.join(root, *(parts[:n] + [lock])))
+            locked = None if status == "unreadable" else _lock_packages(found)
+            if locked is None:
+                out.append(UNREAD)
+            meta = (locked or {}).get("node_modules/" + name)
             if meta and str(meta.get("version")) == version:
                 out.append(meta.get("integrity"))
     return out
@@ -4449,7 +4714,9 @@ def binding_problems(fm, eco, name, spec, flags, root, dirs, owners):
         elif not DIGEST.match(dig):
             errs.append("integrity %r is not a digest" % dig[:40])
         for lock_dig in [x for where in places if where for x in lock_entries(root, eco, name, v, where)]:
-            if not lock_dig:
+            if lock_dig == UNREAD:
+                errs.append("package-lock.json can't be read as JSON in UTF-8, so its integrity can't be compared")
+            elif not lock_dig:
                 errs.append("package-lock.json has no integrity for %s@%s" % (name, v))
             elif dig and lock_dig != dig:
                 errs.append("package-lock.json integrity for %s@%s differs from the approved digest" % (name, v))
@@ -4489,8 +4756,12 @@ def preflight(root, ref=None):
     approved = approvals_from(records_at(root, sha), today) if sha else {}
     lock = os.path.join(root, "package-lock.json")
     pj = os.path.join(root, "package.json")
+    (pj_text, pj_status), (lock_text, lock_status) = _read_status(pj), _read_status(lock)
+    for f, status in ((pj, pj_status), (lock, lock_status)):
+        if status == "unreadable":
+            findings.append(("deny", "%s can't be read; save it as UTF-8 text" % os.path.basename(f)))
     try:
-        pjd = json.loads(_read(pj)) if os.path.exists(pj) else {}
+        pjd = json.loads(pj_text) if pj_status == "ok" else {}
     except Exception:
         pjd = {}
         findings.append(("deny", "package.json does not parse"))
@@ -4499,8 +4770,11 @@ def preflight(root, ref=None):
         findings.append(("deny", "package.json declares dependencies but there is no package-lock.json, so no "
                                  "integrity can be checked"))
     if os.path.exists(lock):
-        new = _lock_packages(_read(lock))
-        old = _lock_packages(show_at(root, sha, "package-lock.json")) if sha else {}
+        new = _lock_packages(lock_text)
+        old_text, old_status = show_at_status(root, sha, "package-lock.json") if sha else ("", "missing")
+        old = _lock_packages(old_text)
+        if old_status == "unreadable" or old is None:
+            findings.append(("review", "package-lock.json at the base commit can't be read, so every package counts as new"))
         if new is None:
             findings.append(("deny", "package-lock.json does not parse"))
             new = {}
@@ -4636,14 +4910,20 @@ def lookalike(a, b):
     return any(l[:i] + l[i + 1:] == s for i in range(len(l)))
 
 
-def declared(root):
-    """(ecosystem, normalized name) for every dependency the project declares."""
+def declared(root, unread):
+    """(ecosystem, normalized name) for every dependency the project declares. `unread` gets the manifests
+    that can't be read."""
     names = set()
+
+    def read(f):
+        found, status = _read_status(f)
+        unread.extend([os.path.basename(f)] if status == "unreadable" else [])
+        return found
     for f, kind in (("package.json", "json"), ("pyproject.toml", "toml"), ("pubspec.yaml", "pubspec"),
                     ("Cargo.toml", "toml"), ("go.mod", "gomod"), ("composer.json", "json"), ("Gemfile", "gemfile")):
-        names |= {(e, norm(n)) for e, n in deps_in(kind, _read(os.path.join(root, f)), f)}
+        names |= {(e, norm(n)) for e, n in deps_in(kind, read(os.path.join(root, f)), f)}
     for req in files_in(root, "requirements*.txt"):
-        names |= {(e, norm(n)) for e, n in deps_in("requirements", _read(req), req)}
+        names |= {(e, norm(n)) for e, n in deps_in("requirements", read(req), req)}
     return names
 
 
@@ -4668,11 +4948,16 @@ def manifest_spec(eco, name, raw):
     return raw
 
 
+def no_longer(before, after):
+    """The names that one set of (ecosystem or "*", name) held and the other doesn't, or holds for less."""
+    return {n for e, n in before if not after & {(e, n), ("*", n)}}
+
+
 def scan_edit(tool, ti, path, scan, pol, today):
     """Fill `scan` for an Edit/Write/MultiEdit. Returns False when the file is
     none of ours (not a manifest, policy file or decision record)."""
     if is_policy_file(path):
-        old, new = before_and_after(tool, ti, path)
+        old, new, _ = before_and_after(tool, ti, path)
         new_mode = mode_in(new)
         new_eff = "warn" if new_mode is None else new_mode
         old_mode = mode_in(old)
@@ -4685,25 +4970,34 @@ def scan_edit(tool, ti, path, scan, pol, today):
             scan.floor("ask", "policy change: %s (only the owner changes the integration policy)" % os.path.basename(path))
         return True
     if is_decision_record(path):
-        old, new = before_and_after(tool, ti, path)
-        ofm, nfm = front_matter_text(old), front_matter_text(new)
-        new_state = str(nfm.get("state", "")).upper()
-        if new_state in APPROVED_STATES and new_state != str(ofm.get("state", "")).upper():
-            scan.floor("deny", "self-approval: this edit writes an approved state (%s) into %s. Only the owner "
-                               "approves, by hand; draft it as AWAITING_OWNER_DECISION" % (nfm.get("state"), os.path.basename(path)))
-        elif new_state in APPROVED_STATES and ofm != nfm:  # an approved record's other fields: the owner's call
-            scan.floor("ask", "approved decision record changed: this edit changes the front matter of %s, which is "
-                              "already %s. Only the owner changes an approval" % (os.path.basename(path), nfm.get("state")))
-        else:
-            before, after = ({n for _, n in revoked_by([(path, fm)], today)} for fm in (ofm, nfm))
-            if before - after:
-                scan.floor("ask", "rejection taken back: after this edit %s no longer rejects, defers or expires %s. "
-                                  "Only the owner decides that" % (os.path.basename(path), ", ".join(sorted(before - after))))
+        old, new, exact = before_and_after(tool, ti, path)
+        name = os.path.basename(path)
+        if not exact:
+            scan.floor("ask", "decision record changed: the text this edit replaces isn't in %s as given, so the guard can't tell "
+                              "what the record says afterwards. Only the owner approves" % name)
+        base = records_at(find_root(scan.dirs[0]), pol.sha) if pol.sha else []
+        readings = [tuple(front_matter(t) for t in (old, new)), tuple(front_matter(INVISIBLE.sub("", t)) for t in (old, new))]
+        for ofm, nfm in readings[:1] if readings[0] == readings[1] else readings:  # as written, and as a person sees it
+            new_state = str(nfm.get("state", "")).upper()
+            if new_state in APPROVED_STATES and new_state != str(ofm.get("state", "")).upper():
+                scan.floor("deny", "self-approval: this edit writes an approved state (%s) into %s. Only the owner "
+                                   "approves, by hand; draft it as AWAITING_OWNER_DECISION" % (nfm.get("state"), name))
+            elif new_state in APPROVED_STATES and ofm != nfm:  # an approved record's other fields: the owner's call
+                scan.floor("ask", "approved decision record changed: this edit changes the front matter of %s, which is "
+                                  "already %s. Only the owner changes an approval" % (name, nfm.get("state")))
+            else:
+                lost = no_longer(*(revoked_by([(path, fm)], today) for fm in (ofm, nfm)))
+                # Back to what the base branch says: there an approval may come after it, and count again.
+                lost |= no_longer(*(revoked_by([(path, fm)], today, base) for fm in (ofm, nfm))) & \
+                    {norm(p) for p in approvals_from(base, today)}
+                if lost:
+                    scan.floor("ask", "rejection taken back: after this edit %s no longer rejects, defers or expires %s. "
+                                      "Only the owner decides that" % (name, ", ".join(sorted(lost))))
         return True
     kind = manifest_kind(path)
     if not kind:
         return False
-    old, new = before_and_after(tool, ti, path)
+    old, new, _ = before_and_after(tool, ti, path)
     olds = {(e, name_key(e, n)): (n, v) for (e, n), v in dep_specs(kind, old, path).items()}
     for (e, n), v in sorted(dep_specs(kind, new, path).items()):
         prev = olds.get((e, name_key(e, n)))
@@ -4760,7 +5054,8 @@ def judge(scan, root, pol, today):
     revoked = revoked_by(local, today, base)
     withdrawn = {n for _, n in revoked}
     allow = {norm(x) for x in pol.trusted_list("lookalike_allow")}
-    known = declared(root) | {(str(fm.get("ecosystem", "*")).lower(), norm(k)) for k, fm in on_base.items()}
+    unseen = []
+    known = declared(root, unseen) | {(str(fm.get("ecosystem", "*")).lower(), norm(k)) for k, fm in on_base.items()}
     private = [p for t in pol.texts for p in policy_list(t, "private_packages")]
     owners = pol.trusted_list("owners")
     uncovered, covered, seen = [], [], set()
@@ -4797,6 +5092,8 @@ def judge(scan, root, pol, today):
                 continue  # a version change of a dependency no record governs: as before (D5)
             why = (" (revoked by a local record)" if key in withdrawn else " (no approval counts)" if approval
                    else " (rejected or expired at the base commit)" if this & rejected else "")
+            if unseen and "bump" not in flags and "changed" not in flags:
+                why += " (not compared with the names in %s, which can't be read; save it as UTF-8 text)" % unseen[0]
             uncovered.append(name + why + (" [%s]" % note if note else ""))
             continue
         label = "%s (%s)" % (fm.get("id") or os.path.basename(fm["_path"]), fm["_state"])
@@ -4920,6 +5217,8 @@ def main():
         if not protected(path):
             # A link or a Windows short name (INTEGR~1.YAM) to a protected file is that file.
             path = os.path.realpath(path)
+            linked = records_folder(os.path.dirname(path)) if path.lower().endswith(".md") else None
+            path = os.path.join(linked, os.path.basename(path)) if linked else path  # docs/decisions is itself a link
             if not protected(path):
                 return  # an ordinary source edit: none of the guard's business
         what, start = "edit", re.split(r"[\\/](?=[^\\/]*$)", path)[0] if re.search(r"[\\/]", path) else cwd
@@ -5026,16 +5325,22 @@ def cli(argv):
         return 2
     # Flags may come before or after the file (`validate-decision --strict FILE`, as the skill writes it).
     try:
-        text = no_mark(sys.stdin.buffer.read().decode("utf-8")) if files[0] == "-" else _read(files[0])
+        text, status = (no_mark(sys.stdin.buffer.read().decode("utf-8")), "ok") if files[0] == "-" else _read_status(files[0])
+        if status != "ok":
+            print(json.dumps({"ok": False, "problems": ["%s %s" % (files[0], "does not exist" if status == "missing" else
+                                                                   "can't be read; save it as UTF-8 text")]}))
+            return 1
     except UnicodeDecodeError:
         print(json.dumps({"ok": False, "problems": ["the input is not UTF-8"]}))
         return 1
     if cmd == "validate-l1":
         errs = validate_l1(text)
     elif cmd == "validate-report":
-        texts = [_read(p) or "" for p in user_policy_paths() +
+        texts = [(p,) + _read_status(p) for p in user_policy_paths() +
                  [os.path.join(find_root(os.getcwd()), ".craftsman", "integration-policy.yaml")]]
-        errs = validate_report(text, [lic for t in texts for lic in policy_list(t, "prohibited_licenses")])
+        errs = ["%s can't be read, so the licences it prohibits are unknown; save it as UTF-8 text" % p
+                for p, _, status in texts if status == "unreadable"]
+        errs += validate_report(text, [lic for _, t, _ in texts for lic in policy_list(t, "prohibited_licenses")])
     elif cmd == "validate-decision":
         errs = validate_decision(front_matter_text(text), strict="--strict" in argv)
     else:

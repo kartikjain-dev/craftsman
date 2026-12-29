@@ -412,6 +412,15 @@ class LaunchTests(unittest.TestCase):
                  "p/.claude-plugin/plugin.json": json.dumps({"name": "p"})}
         self.assertEqual(self.one("plugin_manifest", files)[0], "unknown")
 
+    def test_one_audit_reads_a_limited_total(self):
+        flow = ("- uses: a/b@%s\n# " % SHA).ljust(LARGE - 1, "x")  # the most that one file may have
+        root = self.project({".github/workflows/%02d.yml" % n: flow for n in range(33)})
+        self.assertEqual(self.audit(root)[1]["workflow_pins"]["status"], "unknown")
+        (root / ".github/workflows/32.yml").unlink()
+        audit = runpy.run_path(str(AUDIT))["audit"]
+        for _ in range(2):  # each audit starts to count again
+            self.assertEqual({f["id"]: f["status"] for f in audit(root)["findings"]}["workflow_pins"], "observed")
+
     def test_site_metadata(self):
         def status(key, files):
             return self.one(key, files)[0]
