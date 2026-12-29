@@ -210,7 +210,9 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 **(c) Not enforced by the hook — needs a host control:**
 - **Variables, aliases, functions, script files and other encodings** (`$CMD`, `alias i='npm i'`,
   `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), a program or subcommand that a substitution or a variable
-  names or stands before (`$(which npm) ci`, `npm $ARGS ci`), an install after `X+=1` or `X[0]=1`, or one that `echo`
+  names or stands before (`$(which npm) ci`, `npm $ARGS ci`), an install after `X+=1` or `X[0]=1`, after arithmetic with
+  text attached (`T=$((60 * 5))s npm ci`) or before the subcommand, or after a substitution that is escaped in double
+  quotes for another shell (`bash -c "npm --prefix \$(cat f) ci"`), or one that `echo`
   or `printf` pipes to a shell, `npm pkg set`, vendored copies,
   unrecognised installers and wrappers it doesn't know (`su -c`, `parallel`, `watch`, `docker exec`,
   `npm run` scripts …), and a subshell in double quotes that starts like arithmetic (`"$((cmd) )"`).
@@ -262,16 +264,18 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   sandbox's write rules.
 - **A list in braces** (`{dist,.craftsman}`) counts as naming the policy or a record only for a command that removes,
   moves, puts back or writes what it is given: not for a loop (`for d in {dist,.craftsman}; do rm -r "$d"; done`),
-  another program (`rsync --delete`, a script), one after a pipe (`ls -d {a,.craftsman} | xargs rm -r`), an array, or a
+  another program (`rsync --delete`, a script, `git rm` or `sh -c` after `find … -exec`), one after a pipe
+  (`ls -d {a,.craftsman} | xargs rm -r`), an array, or a
   list that also holds the command (`{rm,-r,.craftsman}`). Reading such a list everywhere stops harmless commands. The
   guard reads only a part of the lists in a word when they make more than 64 words (`{a,b}{c,d}…`) or thousands of
   copies of a long one, or when a list has a `$(…)`, a quoted brace or a `${…}` with a space in it. Control: the
   sandbox's write rules.
 - **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`), or from
   that folder with a command that 7(a) doesn't list (`cd docs && git clean -fd decisions`, `find decisions … -delete`,
-  `prettier --write decisions/*.md`): the command doesn't name the records. A rejection that isn't merged yet can be
-  lost this way; approvals come from the base commit, so none can be gained. Control: merge the rejection; the
-  sandbox's write rules.
+  `prettier --write decisions/*.md`), or from one the text doesn't settle
+  (`cd "$(git rev-parse --show-toplevel)/docs" && rm decisions/x.md`): the command doesn't name the records. A
+  rejection that isn't merged yet can be lost this way; approvals come from the base commit, so none can be gained.
+  Control: merge the rejection; the sandbox's write rules.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,

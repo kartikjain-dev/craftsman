@@ -1776,6 +1776,18 @@ def simple_part(text, nested):
     return simple(text)
 
 
+SUBSTITUTED = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|/dev/fd/63")
+
+
+def given_to(text, nested, toks, redirs):
+    """The substitutions whose output a command gets, as a word or as its input. One in an assignment before it only
+    sets a variable: `T=$(curl ...) node a.js` runs a.js. The first reading counts those too, as it always has."""
+    if not ONE_WORD[0] or text.startswith(OP):
+        return nested
+    count = sum(len(SUBSTITUTED.findall(w)) for w in toks[1:] + [target for _, target in redirs])
+    return nested[-count:] if count else []
+
+
 def _has_fetch_or_decode(body, depth):
     if depth > MAX_DEPTH:
         return True
@@ -2488,7 +2500,6 @@ WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"
 def word_hashes(cmd):
     """The command with each # that goes on with a word marked. One that may be either, because an expansion,
     arithmetic or an array is still open before it or a zsh case pattern goes on after it, counts as part of the word."""
-    cmd = WHOLE_EXPANSION.sub(lambda m: re.sub(r"(?<=\s)#", "\u2423#", m.group()), cmd)
     at, doubt, cases = 0, False, False
 
     def mark(m):
@@ -2672,7 +2683,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 scan.floor("deny", "remote or decoded execution: a shell runs piped code in a command that also "
                                    "downloads or decodes something")
             if nested and (toks and toks[0] in INTERPRETERS or re.match(r"""^["']?(\$\(|`)""", text)) and \
-                    any(_has_fetch_or_decode(b, depth + 1) for b in nested):
+                    any(_has_fetch_or_decode(b, depth + 1) for b in given_to(text, nested, toks, redirs)):
                 scan.floor("deny", "remote or decoded execution: `%s` runs code from a download or a decoder "
                                    "(command or process substitution)" % (toks or ["$("])[0])
             if toks and uploads(toks, redirs, n > 0):

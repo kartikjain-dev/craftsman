@@ -32,7 +32,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   characters, and it reads a command glued to the switch (`cmd /c"npm ci"`) and one that PowerShell gets as a
   here-string.
 - The dependency guard missed a program that stands after a substitution or an expansion with a space in it, such as
-  `TOKEN=$(cat .token) npm ci` or `npm --prefix $(git rev-parse --show-toplevel) ci`. It now sees it.
+  `TOKEN=$(cat .token) npm ci` or `npm --prefix $(git rev-parse --show-toplevel) ci`. It now sees it, except after
+  arithmetic with text attached and some substitutions escaped for another shell, which `security.md` lists.
 - Reading the policy file counts as harmless only with the real reader. The guard now refuses one given by another path
   (`./cat <policy>`), and one behind `sudo -e` or behind a pattern the shell fills in (`env -u * cat <policy>`). In
   PowerShell it now also refuses one that the same command makes an alias or a function, and a value in brackets for a
