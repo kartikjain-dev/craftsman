@@ -79,8 +79,8 @@ class ProjectCode(unittest.TestCase):
                 if re.search(r'(?<!command -v )"\$pybin" ', line):
                     with self.subTest(hook=hook.name, line=line.strip()[:80]):
                         self.assertNotRegex(line, r'(?<!command -v )"\$pybin" (?!-I |>)')
-                        if "import sys\"" not in line and hook.name != GUARD:
-                            self.assertIn('"$pybin" -I -X utf8 ', line)
+                        if "import sys\"" not in line and (hook.name != GUARD or "entry(" in line):
+                            self.assertIn('"$pybin" -I -X utf8 ', line)  # paths and text are UTF-8 in any locale
 
     @unittest.skipIf(WINDOWS, "needs a POSIX bash")
     def test_a_failed_guard_does_not_import_a_module_from_the_project(self):

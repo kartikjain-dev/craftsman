@@ -13,7 +13,7 @@ powershell -Command, Windows paths) before classifying anything.
 
 1. Notifications, judged by the policy mode (D5: warn by default). A package
    install, a dependency an edit adds, a version or source change of an
-   approved package, or a manifest written through Bash, when no fully bound
+   approved or rejected package, or a manifest written through Bash, when no fully bound
    approval covers it:
 
     off   nothing
@@ -1548,6 +1548,15 @@ def shell_code(toks):
     return "file", None
 
 
+# PowerShell takes an en dash, an em dash or a horizontal bar for a hyphen, and its own switches take two.
+PS_SWITCH = re.compile(r"\s*[-/\u2013-\u2015][-\u2013-\u2015]?([A-Za-z]*)")
+# Its own switches that take a value. Each can be cut short; the short names below aren't the start of one.
+PS_VALUES = ("executionpolicy", "windowstyle", "inputformat", "outputformat", "version", "workingdirectory",
+             "settingsfile", "psconsolefile", "custompipename", "configurationname", "configurationfile",
+             "encodedarguments", "token", "utctimestamp")
+PS_SHORT = {"ep", "wd", "of", "if", "ea"}
+
+
 def windows_shell_code(toks):
     """The same for `cmd /c ...` and `powershell -Command ...`. An
     -EncodedCommand is ("encoded", None): decoded code is never readable here."""
@@ -1557,24 +1566,35 @@ def windows_shell_code(toks):
             if re.match(r"^/+[ckr]$", a, re.I):
                 return "code", " ".join(args[i + 1:]).replace("^", "")
         return ("stdin", None) if not args else ("file", None)
-    i = 0
+    return powershell_call(args)[:2]
+
+
+def powershell_call(args):
+    """(how, body) of a `powershell` or `pwsh` call, and the folders its -WorkingDirectory names."""
+    folders, i = [], 0
     while i < len(args):
-        name = re.match(r"^[-/]([A-Za-z]*)", args[i])
-        if not name:
-            return "code", " ".join(args[i:])  # Windows PowerShell runs it as a command
-        name, i = name.group(1).lower(), i + 1
+        found = PS_SWITCH.match(args[i])
+        if not found:
+            return "code", " ".join(args[i:]), folders  # Windows PowerShell runs it as a command
+        name, after, i = found.group(1).lower(), args[i][found.end():].strip(), i + 1
+        value = args[i] if i < len(args) else ""
+        if name and "encodedcommand".startswith(name) or name == "ec":
+            return "encoded", None, folders
+        if re.search(r"[\s;|&]", after):  # "-x; npm ci" in quotes is no switch, but a command as well
+            return "code", " ".join(args[i - 1:]) + "\n" + " ".join(args[i:]), folders
         if name and "command".startswith(name):
-            return ("stdin", None) if args[i:i + 1] == ["-"] else ("code", " ".join(args[i:]))
-        if name and ("encodedcommand".startswith(name) or name == "ec"):
-            return "encoded", None
+            return ("stdin", None, folders) if value == "-" else ("code", " ".join(args[i:]), folders)
         if name and "file".startswith(name):
-            return ("stdin", None) if args[i:i + 1] == ["-"] else ("file", None)
-        if name in ("ep", "wd") or name and any(
-                f.startswith(name) for f in ("executionpolicy", "windowstyle", "inputformat", "outputformat", "version",
-                                             "workingdirectory", "settingsfile", "psconsolefile", "custompipename",
-                                             "configurationname", "configurationfile")):
+            return ("stdin" if value == "-" else "file"), None, folders
+        if after or not (name in PS_SHORT or name and any(v.startswith(name) for v in PS_VALUES)):
+            continue
+        # -i is -InputFormat in Windows PowerShell and -Interactive, which takes no value, in pwsh.
+        switch = re.match(r"\s*[-/\u2013-\u2015]" if name in ("i", "in") else r"\s*[-\u2013-\u2015]", value)
+        if name == "wd" or name.startswith("wo"):
+            folders.append("" if switch else value)
+        if not switch:
             i += 1
-    return "stdin", None
+    return "stdin", None, folders
 
 
 def powershell_text(cmd):
@@ -2346,16 +2366,17 @@ ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)
 # A # here looks like the start of a comment, but goes on with the word: after `a\ `, `$((1))` or `b=(1)`. After a
 # subshell where a command starts, `(cd a && ls)#`, it is a comment; zsh reads `echo (a)#` as a word.
 WORD_HASH = re.compile(r"((?:^|\n|(?<!\\);|&&|\|\|)[ \t]*\([^()'\"\\`#]*\)#)|((?:\)|(?<!\\)(?:\\\\)*\\[ \t])(?:\\\n)*)#")
-# PowerShell does split words at an odd space, but a lone carriage return ends the line and curly quotes are quotes.
+# PowerShell does split words at an odd space, but a lone carriage return ends the line, curly quotes are quotes, and
+# an en dash, an em dash or a horizontal bar starts a parameter.
 PS_SPACE = re.compile(r"[^\S \t\r\n\x1c-\x1f]")
-PS_QUOTES = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e", "''''" + '"""')
+PS_CHARS = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u2013\u2014\u2015", "''''" + '"""' + "---")
 
 
 @functools.lru_cache(maxsize=256)
 def as_shell_reads(cmd, powershell):
     """The command with a character this parser and the shell read alike in place of each one they don't."""
     if powershell:
-        cmd = PS_SPACE.sub(" ", re.sub(r"\r(?!\n)", "\n", cmd)).translate(PS_QUOTES)
+        cmd = PS_SPACE.sub(" ", re.sub(r"\r(?!\n)", "\n", cmd)).translate(PS_CHARS)
         return re.sub("`[ \t]#", "\u2423", cmd).replace(OP, "\u2423")
     return WORD_HASH.sub(lambda m: m.group(1) or m.group(2) + "\u2423", ODD_SPACE.sub("\u2423", cmd))
 
@@ -2885,8 +2906,11 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
         toks = toks[:1]
     elif toks[0] in ("cmd", "powershell", "pwsh"):
         how, body = windows_shell_code(toks)
-        if any(re.match(r"^[-/]wo?(d|r[a-z]*)$", t, re.I) for t in toks):  # -WorkingDirectory
+        folders = powershell_call(toks[1:])[2] if toks[0] != "cmd" else []
+        if folders:
             scan.dirs = [None]
+            scan.course = settle([x for d in scan.course for x in places(d, folders[0], scan.said)], scan.course,
+                                 keep=True) if len(folders) == 1 and folders[0] else [STRICT]
         if how == "encoded":
             scan.floor("deny", "remote or decoded execution: `%s -EncodedCommand` hides what it runs" % toks[0])
         elif how == "code":
@@ -3493,6 +3517,11 @@ def source_of(spec):
     return "registry"
 
 
+def no_mark(text):
+    """`text` without the byte order mark some Windows tools write first: it hides the first line's key."""
+    return text.lstrip("\ufeff")
+
+
 def before_and_after(tool, ti, path):
     """The manifest text before and after the call. Falls back to the edit's own
     old/new strings when the file can't be read or the edit doesn't apply."""
@@ -3502,7 +3531,7 @@ def before_and_after(tool, ti, path):
     except OSError:
         old = None
     if tool == "Write":
-        return old or "", ti.get("content") or ""
+        return no_mark(old or ""), no_mark(ti.get("content") or "")
     edits = ti.get("edits") if tool == "MultiEdit" else [ti]
     edits = [e for e in (edits or []) if isinstance(e, dict)]
     if old is not None:
@@ -3515,9 +3544,9 @@ def before_and_after(tool, ti, path):
                 applied = False
                 break
         if applied:
-            return old, new
-    return ("\n".join(e.get("old_string") or "" for e in edits),
-            "\n".join(e.get("new_string") or "" for e in edits))
+            return no_mark(old), no_mark(new)
+    return ("\n".join(no_mark(e.get("old_string") or "") for e in edits),
+            "\n".join(no_mark(e.get("new_string") or "") for e in edits))
 
 
 # --------------------------------------------------------------------------
@@ -3535,7 +3564,7 @@ def _read_status(path):
     except OSError:
         return "", "unreadable"
     try:
-        text = data.decode("utf-8")
+        text = no_mark(data.decode("utf-8"))
     except UnicodeDecodeError:
         return "", "unreadable"
     return ("", "unreadable") if "\x00" in text else (text, "ok")
@@ -3569,7 +3598,7 @@ def find_root(start):
     try:
         out = git(d, "rev-parse", "--show-toplevel")
         if out.returncode == 0 and out.stdout.strip():
-            return out.stdout.strip()
+            return out.stdout.rstrip("\r\n")  # a space at the end is part of the folder's name
     except Exception:
         pass
     p = d
@@ -3579,10 +3608,6 @@ def find_root(start):
         if os.path.dirname(p) == p:
             return d
         p = os.path.dirname(p)
-
-
-def front_matter(path):
-    return front_matter_text(_read(path))
 
 
 def front_matter_text(text):
@@ -3622,9 +3647,11 @@ def _git_env():
 
 
 def git(root, *args, **kw):
+    """Text answers are decoded as file names are, so a path Git prints is one Python finds on the disk."""
     import subprocess
+    names = {"encoding": sys.getfilesystemencoding(), "errors": sys.getfilesystemencodeerrors()}
     return subprocess.run(["git", "--no-replace-objects", "-C", root] + list(args), capture_output=True,
-                          text=kw.get("text", True), timeout=3, env=_git_env())
+                          timeout=3, env=_git_env(), **(names if kw.get("text", True) else {}))
 
 
 class _Batch:
@@ -3788,7 +3815,7 @@ def show_at_status(root, sha, rel):
         text = None if is_dir else git_object(root, "blob", oid)
         if text is None or b"\0" in text:
             return "", "unreadable"
-        return text.decode("utf-8").replace("\r\n", "\n"), "ok"
+        return no_mark(text.decode("utf-8")).replace("\r\n", "\n"), "ok"
     except Exception:
         return "", "unreadable"
 
@@ -3828,10 +3855,22 @@ def records_at(root, sha):
         return []
 
 
-def records_local(root):
+def files_in(root, *pattern):
+    """The files of a project that match a pattern; brackets in the project's own path are only letters."""
     import glob
-    return [(os.path.normpath(p), front_matter(p))
-            for p in sorted(glob.glob(os.path.join(root, "docs", "decisions", "*.md")))]
+    return sorted(glob.glob(os.path.join(glob.escape(root), *pattern)))
+
+
+def records_local(root):
+    """(the working tree's records like read_records, the names of those that can't be read)"""
+    out, unread = [], []
+    for p in files_in(root, "docs", "decisions", "*.md"):
+        text, status = _read_status(p)
+        if status == "ok":
+            out.append((os.path.normpath(p), front_matter_text(text)))
+        else:
+            unread.append(os.path.basename(p))
+    return out, unread
 
 
 def _as_list(v):
@@ -3855,14 +3894,17 @@ def approvals_from(records, today):
     return approved
 
 
-def revoked_locally(records, today):
-    """Names a local (working-tree) record rejects, defers or expires: tightening
-    is always allowed, so it wins over the base branch."""
-    out = set()
-    for _, fm in records:
+def revoked_by(records, today, base=()):
+    """(ecosystem or "*", name) of each package a record rejects, defers or lets expire.
+    A record that is on the base branch as it is doesn't count here: approvals_from
+    reads those in their order. Any other one in the working tree wins over the base
+    branch, whatever its file name: tightening is always allowed."""
+    out, merged = set(), [(os.path.basename(path), fm) for path, fm in base]
+    for path, fm in records:
         state = str(fm.get("state", "")).upper()
-        if state in REVOKING_STATES or (state in APPROVED_STATES and not not_expired(fm.get("expires"), today)):
-            out |= {norm(p) for p in _as_list(fm.get("packages"))}
+        revokes = state in REVOKING_STATES or (state in APPROVED_STATES and not not_expired(fm.get("expires"), today))
+        if revokes and (os.path.basename(path), fm) not in merged:
+            out |= {(norm(fm.get("ecosystem") or "*"), norm(p)) for p in _as_list(fm.get("packages"))}
     return out
 
 
@@ -4440,7 +4482,6 @@ def preflight(root, ref=None):
     An approval counts only once this passes (the owner records
     `preflight: passed <date>` and the digests on the decision record)."""
     import datetime
-    import glob
     pol = Policy(root)
     sha = _rev(root, ref) if ref else pol.sha
     findings = []
@@ -4496,8 +4537,11 @@ def preflight(root, ref=None):
         for s in ("preinstall", "install", "postinstall", "prepare", "prepack"):
             if s in (pjd.get("scripts") or {}):
                 findings.append(("review", "package.json runs a %s script: %s" % (s, str(pjd["scripts"][s])[:80])))
-    for req in glob.glob(os.path.join(root, "requirements*.txt")):
-        for line in _read(req).splitlines():
+    for req in files_in(root, "requirements*.txt"):
+        text, status = _read_status(req)
+        if status != "ok":
+            findings.append(("deny", "%s can't be read; save it as UTF-8 text" % os.path.basename(req)))
+        for line in text.splitlines():
             s = line.split("#", 1)[0].strip()
             if not s or s.startswith("-"):
                 continue
@@ -4507,8 +4551,11 @@ def preflight(root, ref=None):
                 findings.append(("deny", "%s: %s is a mutable ref" % (os.path.basename(req), s)))
             elif "--hash=" not in line:
                 findings.append(("deny", "%s: %s has no --hash (integrity)" % (os.path.basename(req), s.split()[0])))
-    for comp in glob.glob(os.path.join(root, "*compose*.y*ml")):
-        for line in _read(comp).splitlines():
+    for comp in files_in(root, "*compose*.y*ml"):
+        text, status = _read_status(comp)
+        if status != "ok":
+            findings.append(("deny", "%s can't be read; save it as UTF-8 text" % os.path.basename(comp)))
+        for line in text.splitlines():
             m = re.match(r"""^\s*image\s*:\s*["']?([^"'\s]+)""", line)
             if m and "@sha256:" not in m.group(1):
                 findings.append(("deny", "%s: image %s is not pinned to a digest" % (os.path.basename(comp), m.group(1))))
@@ -4591,12 +4638,11 @@ def lookalike(a, b):
 
 def declared(root):
     """(ecosystem, normalized name) for every dependency the project declares."""
-    import glob
     names = set()
     for f, kind in (("package.json", "json"), ("pyproject.toml", "toml"), ("pubspec.yaml", "pubspec"),
                     ("Cargo.toml", "toml"), ("go.mod", "gomod"), ("composer.json", "json"), ("Gemfile", "gemfile")):
         names |= {(e, norm(n)) for e, n in deps_in(kind, _read(os.path.join(root, f)), f)}
-    for req in glob.glob(os.path.join(root, "requirements*.txt")):
+    for req in files_in(root, "requirements*.txt"):
         names |= {(e, norm(n)) for e, n in deps_in("requirements", _read(req), req)}
     return names
 
@@ -4622,7 +4668,7 @@ def manifest_spec(eco, name, raw):
     return raw
 
 
-def scan_edit(tool, ti, path, scan, pol):
+def scan_edit(tool, ti, path, scan, pol, today):
     """Fill `scan` for an Edit/Write/MultiEdit. Returns False when the file is
     none of ours (not a manifest, policy file or decision record)."""
     if is_policy_file(path):
@@ -4648,6 +4694,11 @@ def scan_edit(tool, ti, path, scan, pol):
         elif new_state in APPROVED_STATES and ofm != nfm:  # an approved record's other fields: the owner's call
             scan.floor("ask", "approved decision record changed: this edit changes the front matter of %s, which is "
                               "already %s. Only the owner changes an approval" % (os.path.basename(path), nfm.get("state")))
+        else:
+            before, after = ({n for _, n in revoked_by([(path, fm)], today)} for fm in (ofm, nfm))
+            if before - after:
+                scan.floor("ask", "rejection taken back: after this edit %s no longer rejects, defers or expires %s. "
+                                  "Only the owner decides that" % (os.path.basename(path), ", ".join(sorted(before - after))))
         return True
     kind = manifest_kind(path)
     if not kind:
@@ -4695,14 +4746,19 @@ def judge(scan, root, pol, today):
     private-package confusion and unapproved lifecycle scripts. Every invocation
     is judged: the same package can come with other flags, version or target."""
     import fnmatch
-    on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}
+    base = records_at(root, pol.sha) if pol.sha else []
+    on_base, rejected = approvals_from(base, today), revoked_by(base, today)
     if pol.sha and not on_base:
         try:
             read_records(root, pol.sha)
         except Exception:
             scan.floor("ask", "a decision record at the base commit can't be read, so no approval counts. %s"
                               % how_to_fetch(pol.ref))
-    revoked = revoked_locally(records_local(root), today)
+    local, unread = records_local(root)
+    if unread and on_base:  # it may be a revocation
+        scan.floor("ask", "the decision record %s can't be read, so no approval counts. Save it as UTF-8 text" % unread[0])
+    revoked = revoked_by(local, today, base)
+    withdrawn = {n for _, n in revoked}
     allow = {norm(x) for x in pol.trusted_list("lookalike_allow")}
     known = declared(root) | {(str(fm.get("ecosystem", "*")).lower(), norm(k)) for k, fm in on_base.items()}
     private = [p for t in pol.texts for p in policy_list(t, "private_packages")]
@@ -4722,7 +4778,8 @@ def judge(scan, root, pol, today):
                 scan.floor("ask", "lookalike package: %s is one edit away from %s (possible typosquat)" % (name, twin))
         if any(fnmatch.fnmatch(name.lower(), p.lower()) for p in private) and "registry" not in flags:
             scan.floor("ask", "dependency confusion: %s matches private_packages but no private registry is named" % name)
-        fm = on_base.get(name_key(eco, name)) if key not in revoked else None
+        approval = on_base.get(name_key(eco, name))
+        fm = approval if key not in withdrawn and not unread else None
         problems = binding_problems(fm, eco, name, spec, flags, root, dirs, owners) if fm else None
         if "scripts" in flags:
             lifecycle_ok = (fm and not problems and fm["_state"] in LIFECYCLE_LEVELS
@@ -4735,9 +4792,11 @@ def judge(scan, root, pol, today):
                                    "— %s" % (name, why))
         note = next((f for f in flags if f.startswith(("source:", "version:"))), "")
         if not fm:
-            if "bump" in flags:
+            this = {(norm(eco), key), ("*", key)}
+            if "bump" in flags and not approval and not this & (revoked | rejected):
                 continue  # a version change of a dependency no record governs: as before (D5)
-            why = " (revoked by a local record)" if key in revoked else ""
+            why = (" (revoked by a local record)" if key in withdrawn else " (no approval counts)" if approval
+                   else " (rejected or expired at the base commit)" if this & rejected else "")
             uncovered.append(name + why + (" [%s]" % note if note else ""))
             continue
         label = "%s (%s)" % (fm.get("id") or os.path.basename(fm["_path"]), fm["_state"])
@@ -4819,9 +4878,8 @@ def watchdog(seconds):
 
 
 def main():
-    raw = sys.stdin.read()
     try:
-        d = json.loads(raw)
+        d = json.loads(sys.stdin.buffer.read().decode("utf-8"))  # sys.stdin has the system's encoding on Windows
     except Exception:
         respond("deny", "craftsman dependency guard: the hook input is not valid JSON, so this call can't be "
                         "checked; it fails closed. Report this to the owner.")
@@ -4872,12 +4930,12 @@ def main():
     mode = pol.mode
     if not shell:
         scan.dirs = [start]
-    if not shell:
-        if not scan_edit(tool, ti, path, scan, pol):
-            return
-        what = "manifest edit" if manifest_kind(path) else "edit"
     import datetime
     today = datetime.date.today()
+    if not shell:
+        if not scan_edit(tool, ti, path, scan, pol, today):
+            return
+        what = "manifest edit" if manifest_kind(path) else "edit"
     for eco, name, spec, how, dirs in scan.runners:
         local = bool(dirs) and eco == "npm" and spec == name
         for d in dirs if local else ():
@@ -4967,7 +5025,11 @@ def cli(argv):
         print(cli.__doc__)
         return 2
     # Flags may come before or after the file (`validate-decision --strict FILE`, as the skill writes it).
-    text = sys.stdin.read() if files[0] == "-" else _read(files[0])
+    try:
+        text = no_mark(sys.stdin.buffer.read().decode("utf-8")) if files[0] == "-" else _read(files[0])
+    except UnicodeDecodeError:
+        print(json.dumps({"ok": False, "problems": ["the input is not UTF-8"]}))
+        return 1
     if cmd == "validate-l1":
         errs = validate_l1(text)
     elif cmd == "validate-report":

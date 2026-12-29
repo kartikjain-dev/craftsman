@@ -20,6 +20,11 @@ jobs:
       - name: Install PyYAML and codespell
         run: pip install --quiet pyyaml==6.0.5 codespell==2.4.3
 
+      - name: Add a locale that isn't UTF-8, for the guard's checks
+        run: |
+          sudo localedef -i en_US -f ISO-8859-1 en_US.ISO8859-1
+          LC_ALL=en_US.ISO8859-1 locale charmap | grep -x ISO-8859-1
+
       - name: Validate plugin structure (claude CLI, best-effort)
         run: |
           # The claude CLI may not be available on GitHub Actions runners.

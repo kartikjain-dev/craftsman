@@ -167,7 +167,7 @@ fi
 py_mutant "mandatory boundaries removed" "MANDATORY|ADV" \
   '"    def floor(self, decision, msg):\n"' '"    def floor(self, decision, msg):\n        return\n"'
 py_mutant "approvals read from the working tree (self-approval)" "H1|fake owner" \
-  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root), today)"'
+  '"on_base, rejected = approvals_from(base, today)"' '"on_base, rejected = approvals_from(records_local(root)[0], today)"'
 py_mutant "policy mode ignored (always warn)" "policy" \
   '"            self.mode = max((v for _, v in sources), key=RANK.get) if sources else \"warn\""' '"            self.mode = \"warn\""'
 py_mutant "approval not bound to versions" "F06" \
@@ -297,7 +297,7 @@ py_mutant "yarn --version read as an install (Codex 7)" "READ-ONLY" '"not {\"--v
 py_mutant "reading a symbolic ref denied (Codex 7)" "READ-ONLY" '"if sub == \"symbolic-ref\" and \"--xargs\""' '"if False and \"--xargs\""'
 py_mutant "every symbolic-ref call allowed (Codex 7)" "REF-WRITE" '"\"--no-recurse\") for a in args) == 1"' '"\"--no-recurse\") for a in args) >= 1"'
 py_mutant "a working-tree record approves (Codex 8)" "FORGED-RECORD ADV" \
-  '"on_base = approvals_from(records_at(root, pol.sha), today) if pol.sha else {}"' '"on_base = approvals_from(records_local(root), today)"'
+  '"on_base, rejected = approvals_from(base, today)"' '"on_base, rejected = approvals_from(records_local(root)[0], today)"'
 
 # Independent review of 1966b238: one or more mutants per finding.
 py_mutant "a heredoc delimiter cut at its first odd character (B1)" "HEREDOC" \
@@ -553,7 +553,35 @@ py_mutant "any word is a file name for a sed" "POLICY-STATE sed read: (glob|one-
 py_mutant "an odd space is a space to the shell too" "POLICY-STATE (odd space: no-break space before a comment|sed read: no-break space before a comment)" '"    if again != typed or escaped:"' '"    if escaped:"'
 py_mutant "a carriage return is a space to the shell" "POLICY-STATE odd space: carriage return before a comment" '"[^\\S \\t\\n]|"' '"[^\\S \\t\\n\\r]|"'
 py_mutant "the marker character is only dropped" "POLICY-STATE (odd space|sed read): marker character" '"[^\\S \\t\\n]|\" + OP"' '"[^\\S \\t\\n]\""'
-py_mutant "a curly quote is a letter in PowerShell" "POLICY-STATE PowerShell tool: (low )?curly (double )?quote ends a string" '".translate(PS_QUOTES)"' '""'
+py_mutant "the hook input is read in a Windows character set" "POLICY-STATE HOOK input is read as UTF-8" '"read().decode(\"utf-8\")"' '"read().decode(\"latin-1\")"'
+py_mutant "Git's answers are read in a Windows character set" "POLICY-STATE HOOK input is read as UTF-8 in a folder" '"sys.getfilesystemencoding()"' '"\"latin-1\""'
+py_mutant "a byte order mark hides a file's first line" "POLICY-BOM (a policy file|a local rejection)" '"no_mark(data.decode(\"utf-8\"))"' '"data.decode(\"utf-8\")"'
+py_mutant "a byte order mark hides a record's first line on the base branch" "POLICY-BOM a rejection with a byte order mark on the base" '"no_mark(text.decode(\"utf-8\"))"' '"text.decode(\"utf-8\")"'
+py_mutant "a byte order mark hides what an edit writes" "POLICY-BOM (an approved state|a new package)" '"no_mark(ti.get(\"content\") or \"\")"' '"(ti.get(\"content\") or \"\")"'
+py_mutant "a byte order mark hides what an edit changes" "POLICY-BOM (an edit that approves|a package an edit adds)" '"no_mark(old), no_mark(new)"' '"old, new"'
+py_mutant "a byte order mark hides the validators' piped input" "POLICY-BOM a piped record" '"no_mark(sys.stdin.buffer.read().decode(\"utf-8\"))"' '"sys.stdin.buffer.read().decode(\"utf-8\")"'
+py_mutant "a curly quote is a letter in PowerShell" "POLICY-STATE PowerShell tool: (low )?curly (double )?quote ends a string" '".translate(PS_CHARS)"' '""'
+py_mutant "another dash starts no parameter in PowerShell" "POLICY-STATE HOOK a parameter after another dash" '"\"---\")"' '"\"\\u2013\\u2014\\u2015\")"'
+py_mutant "another dash starts no switch of PowerShell itself" "POLICY-STATE HOOK a PowerShell switch after another dash" '"[-/\\u2013-\\u2015][-\\u2013-\\u2015]?([A-Za-z]*)"' '"[-/]-?([A-Za-z]*)"'
+py_mutant "PowerShell itself takes only one dash" "POLICY-STATE HOOK a PowerShell switch after two dashes" '"\\u2015][-\\u2013-\\u2015]?([A-Za-z]*)"' '"\\u2015]([A-Za-z]*)"'
+py_mutant "a short name of a PowerShell switch isn't known" "POLICY-STATE HOOK (code after a short|an encoded command after other PowerShell switches is seen: -(of|if|ea) )" '"name in PS_SHORT or"' '""'
+py_mutant "a PowerShell switch counts as another one's value" "POLICY-STATE HOOK an encoded command after other PowerShell switches is seen: (-i|-in|--i|-ep)( |$)" '"        if not switch:"' '"        if True:"'
+py_mutant "a command in quotes that starts with a dash is a PowerShell switch" "POLICY-STATE HOOK a command in quotes that starts with a dash" '"[\\s;|&]\", after"' '"[\\s;|&]\", \"\""'
+py_mutant "the folder PowerShell starts in is ignored" "POLICY-STATE HOOK a (runner|binary) in (another|the) folder PowerShell starts in" '"        if folders:"' '"        if False:"'
+py_mutant "an older rejection outlives a merged approval" "RENEWED an approval after a rejection counts for" '"if revokes and (os.path.basename(path), fm) not in merged:"' '"if revokes:"'
+py_mutant "a changed rejection counts as the one on the base branch" "REJECT-LOCAL an earlier record changed" '"(os.path.basename(path), fm) not in merged"' '"os.path.basename(path) not in [n for n, _ in merged]"'
+py_mutant "a local rejection is ignored" "(RENEWED (a copy|an approval in another)|REJECT-LOCAL a new rejection)" '"key not in withdrawn and not unread else"' '"not unread else"'
+py_mutant "an edit takes back a rejection without a question" "REJECT-LOCAL (turning|taking|emptying)" '"            if before - after:"' '"            if False:"'
+py_mutant "any change to a rejection asks" "REJECT-LOCAL (a rejection may|the text below)" '"            if before - after:"' '"            if before:"'
+py_mutant "a rejection in another ecosystem holds a version change" "REJECT-LOCAL a version change isn't reported" '"{(norm(fm.get(\"ecosystem\") or \"*\"), norm(p))"' '"{(\"*\", norm(p))"'
+py_mutant "a rejection without an ecosystem holds no version change" "REJECT-LOCAL a version change is reported" '"{(norm(eco), key), (\"*\", key)}"' '"{(norm(eco), key)}"'
+py_mutant "a version change of a rejected package passes" "POLICY-BOM a version change of a package (a local record|the base branch) rejects" '"not approval and not this & (revoked | rejected)"' '"not approval"'
+py_mutant "a version change passes beside a record that can't be read" "POLICY-BOM no approval counts beside a record that can't be read: a version change" '"\"bump\" in flags and not approval"' '"\"bump\" in flags and not fm"'
+py_mutant "an approval counts beside a record that can't be read" "POLICY-BOM no approval counts beside" '"key not in withdrawn and not unread else"' '"key not in withdrawn else"'
+py_mutant "a local record that can't be read is ignored" "POLICY-BOM a local record that is not UTF-8" '"            unread.append(os.path.basename(p))"' '"            pass"'
+py_mutant "preflight takes a file it can't read for an empty one" "POLICY-STATE HOOK preflight reports a (requirements.txt|compose.yml)" '"        if status != \"ok\":\n            findings"' '"        if False:\n            findings"'
+py_mutant "brackets in the project's path are a pattern" "POLICY-STATE HOOK preflight reads a project with brackets" '"glob.escape(root)"' '"root"'
+posix_mutant "a space at the end of the project's path is dropped" "POLICY-STATE HOOK the policy of a folder whose name ends in a space" '"out.stdout.rstrip(\"\\r\\n\")"' '"out.stdout.strip()"'
 py_mutant "a carriage return doesn't end a line in PowerShell" "POLICY-STATE PowerShell tool: carriage return ends a comment" '"re.sub(r\"\\r(?!\\n)\", \"\\n\", cmd)"' '"cmd"'
 py_mutant "a backslash turns the line breaks of a nested shell into spaces" "POLICY-STATE line break: (nested shell|eval) with a backslash" '"else w.group(), text)"' '"else w.group(), \" \".join(text.split()))"'
 py_mutant "a # after an escaped space or a ) starts a comment" "POLICY-STATE word before a hash: (escaped space|arithmetic|array)" '"m.group(2) + \"\\u2423\""' '"m.group(2) + \"#\""'

@@ -8,11 +8,12 @@ from pathlib import Path
 import re
 import stat
 from unicodedata import normalize
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 MAX_BYTES = 512 * 1024
 MAX_FILES = 200
 MAX_EVIDENCE = 20
+JUNCTION = 0xA0000003  # a Windows folder link, which Python reports as a folder
 
 READMES = ("README.md", "README.rst", "README", "README.txt")
 SECURITY = ("SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md")
@@ -138,20 +139,23 @@ LAYOUT = re.compile(r"^[\"']?layout[\"']?[ \t]*:[ \t]*[\"']?(?!(?:null|none|fals
 def kind(path):
     """file, folder, missing or unknown. A link is unknown, and so is a path that can't be looked at."""
     try:
-        mode = os.lstat(path).st_mode  # Path.exists() can't tell a closed folder from an absent one
+        found = os.lstat(path)  # Path.exists() can't tell a closed folder from an absent one
     except (FileNotFoundError, NotADirectoryError, ValueError):
         return "missing"
     except OSError:
         return "unknown"
-    if stat.S_ISLNK(mode):
+    mode = found.st_mode
+    if stat.S_ISLNK(mode) or getattr(found, "st_reparse_tag", 0) == JUNCTION:
         return "unknown"
     return "folder" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "missing"
 
 
 def locate(root, relative):
-    """observed, missing or unknown. A link is never followed, so it is unknown."""
-    current = root
-    for part in Path(relative).parts:
+    """observed, missing or unknown. A link or a path that leads out of the repository is not followed: unknown."""
+    current, path = root, Path(relative)
+    if path.anchor or ".." in path.parts:
+        return "unknown"
+    for part in path.parts:
         current = current / part
         result = kind(current)
         if result in ("missing", "unknown"):
@@ -419,8 +423,9 @@ def manifest_finding(root):
         entries = []
     metadata = data.get("metadata")
     moved = isinstance(metadata, dict) and metadata.get("pluginRoot")
-    listed = {}
-    for index, entry in enumerate(entries or []):
+    entries, listed = entries or [], {}
+    complete = complete and len(entries) <= MAX_FILES
+    for index, entry in enumerate(entries[:MAX_FILES]):
         label = "%s: plugins[%d]" % (market, index)
         if not isinstance(entry, dict):
             problems.append(label + " is not an object")
@@ -431,7 +436,10 @@ def manifest_finding(root):
         if moved or not source.startswith("./"):
             complete = False
             continue
-        result = resolve(root, source, listed)
+        if ".." in re.split(r"[\\/]", source):  # `claude plugin validate` refuses it too
+            problems.append(label + " source contains ..")
+            continue
+        result = resolve(root, quote(source, errors="surrogatepass"), listed)  # a path, so `#` is part of a name
         complete = complete and result != "unknown"
         if result in (None, "failed"):
             problems.append(label + " source folder not found in the repository")

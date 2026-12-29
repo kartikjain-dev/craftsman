@@ -373,6 +373,45 @@ class LaunchTests(unittest.TestCase):
             with self.subTest(files=files):
                 self.assertEqual(self.one("plugin_manifest", files)[0], status)
 
+    def test_plugin_source_stays_in_the_repository(self):
+        market, plugin = "repo/.claude-plugin/marketplace.json", "other/.claude-plugin/plugin.json"
+        for source in ("./x#/../../other", "./x?/../../other", "./x/../../other", "./x/../x"):
+            with self.subTest(source=source):
+                root = self.project({
+                    market: json.dumps({"name": "m", "plugins": [{"name": "p", "source": source, "version": "1.0.0"}]}),
+                    "repo/x/.claude-plugin/plugin.json": json.dumps({"name": "p", "version": "1.0.0"}),
+                    "repo/x#/a": "", plugin: json.dumps({"version": "2.0.0"})})
+                if os.name != "nt":  # a name Windows doesn't allow
+                    (root / "repo/x?").mkdir()
+                found = self.audit(root / "repo")[1]["plugin_manifest"]
+                self.assertEqual((found["status"], found["evidence"]), (
+                    "failed", [".claude-plugin/marketplace.json: plugins[0] source contains .."]))
+
+    def test_plugin_source_is_a_path(self):
+        market = ".claude-plugin/marketplace.json"
+        for folder in ("c#", "a%20b", "a&amp;b"):
+            files = {market: json.dumps({"name": "m", "plugins": [{"name": "p", "source": "./" + folder}]})}
+            with self.subTest(folder=folder):
+                self.assertEqual(self.one("plugin_manifest", files)[0], "failed")
+                files[folder + "/.claude-plugin/plugin.json"] = json.dumps({"name": "p"})
+                self.assertEqual(self.one("plugin_manifest", files)[0], "observed")
+        broken = json.dumps({"name": "m", "plugins": [{"name": "p", "source": "./\ud800"}]})
+        self.assertEqual(self.one("plugin_manifest", {market: broken})[0], "failed")
+
+    def test_windows_folder_link_is_not_followed(self):
+        kind = runpy.run_path(str(AUDIT))["kind"]
+        folder = mock.Mock(st_mode=0o040755, st_reparse_tag=0)
+        with mock.patch("os.lstat", return_value=folder):
+            self.assertEqual(kind("docs"), "folder")
+            folder.st_reparse_tag = 0xA0000003
+            self.assertEqual(kind("docs"), "unknown")
+
+    def test_long_plugin_list_is_not_read_whole(self):
+        entries = [{"name": "p", "source": "./p"}] * 201 + [{"name": "p", "source": "./none"}]
+        files = {".claude-plugin/marketplace.json": json.dumps({"name": "m", "plugins": entries}),
+                 "p/.claude-plugin/plugin.json": json.dumps({"name": "p"})}
+        self.assertEqual(self.one("plugin_manifest", files)[0], "unknown")
+
     def test_site_metadata(self):
         def status(key, files):
             return self.one(key, files)[0]

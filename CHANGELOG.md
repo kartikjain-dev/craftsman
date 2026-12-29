@@ -9,6 +9,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-28
+
 ### Added
 - `open-source-launch` has checklists for GitHub Pages and page metadata, submissions and announcements, contributor
   onboarding, a private campaign record, and the tools considered for demos, links and benchmarks.
@@ -22,26 +24,58 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   basic mistakes in a plugin manifest, and the site's metadata, sitemap and robots rules. It still makes no network
   call, runs nothing and writes nothing, and it names files and lines without quoting them. Its report has a new
   layout (`schema_version` 2) with a `failed` status, priority, impact, effort and the next step for each finding.
+  Scripts that read the report need updating.
 
 ### Fixed
 - The dependency guard no longer refuses a plain `sed` in Bash that only prints the policy file, a file in `.craftsman/`
   or one in `docs/decisions/`, or leaves lines out of what it prints, such as `sed -n 1,20p <file>` or
   `sed -n '/^mode/p' <file>`. Every other `sed` on them is judged as before.
+- On Windows, autopilot commands that ran at the same time could stop with "Access is denied" while saving the run,
+  because another command had the run file open. They now try again for up to two seconds.
+
+### Security
 - The dependency guard took some characters for a space that a shell reads as part of a word: a no-break space, other
   Unicode spaces, a form feed, or a carriage return. A command written after one of them and a `#` looked like a comment
   and wasn't checked. In PowerShell the same happened after a curly quote, which PowerShell takes for a plain one, or
   after a carriage return on its own, which ends a line there. The guard now judges such a command both ways, and the
   stricter answer counts. An install option with a carriage return after it, such as `--ignore-scripts` at the end of a
-  line with Windows line endings, no longer counts as that option. PowerShell takes a no-break space for a space, so
-  an install written with one is now seen there.
+  line with Windows line endings, no longer counts as that option, and a package with one after it no longer counts as
+  approved. PowerShell takes a no-break space for a space, so an install written with one is now seen there. It also takes
+  an en dash, an em dash or a horizontal bar for a hyphen, and two dashes for one in its own switches, so
+  `pwsh –c 'npm ci'` and `pwsh --enc …` weren't checked; now they are.
+- The dependency guard didn't know every switch of PowerShell itself. After `-of Text`, `-if Text`, `-ea …` or `-i`, it
+  didn't see the code or the encoded command that followed. It took a quoted command that starts with a dash, such as
+  `powershell '-x; npm ci'`, for a switch. And it judged a package runner in the project's folder when
+  `-WorkingDirectory` named another one. All of these are now read.
+- The dependency guard read the call and Git's answers in the system's character set, which on Windows is often not
+  UTF-8. It could miss a PowerShell command with a no-break space or a curly quote in it, and the policy of a project
+  whose path has a letter such as `ö`. It could also refuse an ordinary call because of a character such as a closing
+  curly quote.
+- A byte order mark, which some Windows tools write at the start of a file, hid the first line from the dependency guard.
+  A `mode: deny` there was ignored. A decision record with a mark counted for nothing: a rejection didn't withdraw the
+  approval, and writing an approved one wasn't refused. An edit to a manifest with a mark could add a package or an
+  install script without a check. The guard now reads such files as they are written, including what loosens it, such as
+  `mode: off` or an approval. Before you update, look for policy files and for decision records on the base branch that
+  start with a mark and that you didn't approve.
+- A decision record in the working tree that isn't UTF-8 text, such as one saved as UTF-16 by an older PowerShell, was
+  ignored without a word, so a rejection in it didn't withdraw the approval. The guard now asks, and counts no approval
+  until the file is saved as UTF-8. `preflight` now reports a requirements or compose file it can't read; before, it
+  took the file for an empty one.
+- A new version of a package that a decision record rejects, or whose approval has expired, went into a manifest without
+  a word. The guard now treats it like a version outside an approval: the policy mode decides. An approval that came
+  after a rejection, or after one that expired, didn't count while the older record was still in the working tree. It now
+  counts once both are on the base branch.
+- An edit could take back a rejection that wasn't on the base branch yet, such as by making it a draft, without a word,
+  and the older approval counted again. The guard now asks.
+- In a project whose path has square brackets in it, such as `app[1]`, the guard didn't find the working tree's decision
+  records, and `preflight` skipped the requirements and compose files. In one whose folder name ends in a space, it
+  missed the project's policy. Both are now read.
 - The dependency guard also took a `#` for the start of a comment after an escaped space (`cat Notes\ #1.md`), after
   `$((1))` or after `b=(1)`, where it goes on with the word. What followed on that line wasn't checked. The guard now
   judges it as a command too.
 - In a nested shell (`bash -c '…'`, `eval '…'`), a backslash anywhere in the text made the guard read its lines as one
   command, so the commands after the first line weren't checked. Each line is now judged on its own, also when the
   line break is written as an escape: `bash -c $'…\n…'`. The security notes list the forms it still doesn't read.
-- On Windows, autopilot commands that ran at the same time could stop with "Access is denied" while saving the run,
-  because another command had the run file open. They now try again for up to two seconds.
 
 ## [0.20.1] - 2026-12-25
 
