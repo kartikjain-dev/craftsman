@@ -710,8 +710,7 @@ says "SPEED 10 kB of short groups are read in under 3 s" "$spent" "in time"
 spent="$("$PY" -c 'import importlib.util as u, sys, time
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
 t = time.process_time()
-for long in ("rm {" + "a," * 20000, "rm {" + "".join("a%d," % k for k in range(3000)) + "}" + "/x" * 5000, "rm " + "{a,b}" * 6 + "x" * 100000,
-             "rm " + "a/" * 2000, "rm x" + "\r\n" * 8000,
+for long in ("rm {" + "a," * 20000, "rm " + "a/" * 2000 + "x.md", "rm x" + "\r\n" * 8000,
              "case x in" + " " * 40000 + "a) :;; esac", "case x in a) :;;" + " " * 40000 + "# c\nesac"):
     g.packages_from_bash(long)
 for long in ("git " * 10000, "less a@b " * 5000):
@@ -719,6 +718,18 @@ for long in ("git " * 10000, "less a@b " * 5000):
 t = time.process_time() - t
 print("in time" if t < 3 else "too slow: %.1f s" % t)' "$GUARD_PY" 2>&1)"
 says "SPEED a long list in braces, a long path and many blank lines, spaces or programs are read in under 3 s" "$spent" "in time"
+spent="$("$PY" -c 'import importlib.util as u, sys, time
+s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
+looked, find = [], g.records_folder  # a word that is no folder is not looked up: on Windows that is slow
+g.records_folder = lambda path: looked.append(path) or find(path)
+t = time.process_time()
+names = "{" + "".join("a%d," % k for k in range(3000)) + "}"
+for long in ("rm " + names + "/x" * 5000, "rm " + "{a,b}" * 6 + "x" * 25000, "git " + "-C a " * 2000 + "rm x",
+             "rm " + " ".join("d%d/{%s}" % (k, ",".join("f%d" % j for j in range(60))) for k in range(200))):
+    g.packages_from_bash(long)
+t = time.process_time() - t
+print("in time" if t < 3 and len(looked) < 1000 else "too slow: %.1f s, %d folders looked up" % (t, len(looked)))' "$GUARD_PY" 2>&1)"
+says "SPEED many lists in braces, copies of a long word and folders for git are read in under 3 s" "$spent" "in time"
 record 0060-lock.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
 mkdir -p "$PROJ/locked"; echo "{}" > "$PROJ/locked/package.json"; echo '{"packages": {' > "$PROJ/locked/package-lock.json"
 expect "UNREAD-FILE an approval doesn't count beside a lockfile that can't be read" "$(json_bash 'cd locked && npm i --ignore-scripts ms@2.1.3')" warn "package-lock.json can't be read as JSON"
@@ -1371,14 +1382,12 @@ SILENT|word before a hash: a real comment after a group with a quote|(cd app && 
 SILENT|word before a hash: a real comment after a case pattern|case x in a)# it's\n:;;\nesac; cat README.md
 SILENT|word before a hash: a real comment after a later case pattern|case x in a) :;;\nb)# it's\n:;;\nesac; cat README.md
 SILENT|word before a hash: a real comment after a function's name|f()# it's\n{ :; }\nls
-SILENT|heredoc with Windows line endings: none after the last line|cat > notes.txt <<'E'\r\nit's\r\nE
-OTHER|heredoc with Windows line endings: none after the last line, then a command|cat > notes.txt <<'E'\r\nit's\r\nE\nls
+OTHER|heredoc with Windows line endings: none after the last line|cat > notes.txt <<'E'\r\nit's\r\nE
 SILENT|heredoc with Windows line endings: commands after it|cat > notes.txt <<E\r\nit's\r\nE\r\nls\r\n
 DENY|heredoc with Windows line endings: a substitution ends it|x=$(cat <<E\r\n)\nrm @P\nE
 DENY|heredoc with Windows line endings: backquotes end it|`cat <<'E'\r\nx\r\nE\r`\nrm @P\nE
 DENY|heredoc with Windows line endings: a process substitution ends it|cat <(cat <<E\r\n)\nrm @P\nE
 DENY|heredoc with Windows line endings: the policy in it, and a command after it|cat <<E\r\nrm @P\r\nE\nls
-SILENT|heredoc with Windows line endings: none after the last line, brackets in it|python3 - <<'E'\r\nprint(1)\r\nE
 DENY|heredoc with Windows line endings: a command after it|cat <<'E'\r\nit's\r\nE\r\nrm @P\r\n
 DENY|cmd: a single quote is an ordinary character|cmd /c "echo ' & del @P & echo '"
 DENY|cmd: a hash is an ordinary character|cmd /c "echo a # b & del @P"
@@ -1435,13 +1444,25 @@ DENY|braces: a list after a command's output|mv "$(git rev-parse --show-toplevel
 DENY|braces: a list with a space in it|rm -rf {"old build",@D}
 DENY|braces: a list with a variable in it|rm -rf {${OUT:-a,b},@D}
 DENY|braces: a list with a pair of braces in it|rm -rf {dist,{old},@D}
-SILENT|braces: a list that git reads|git diff {docs,@D}
-SILENT|braces: a list that rg reads|rg foo {docs,@D}
+SILENT|braces: a list for a command that reads: git|git diff {docs,@D}
+SILENT|braces: a list for a command that reads: rg|rg foo {docs,@D} | xargs wc -l
+SILENT|braces: a list for a command that reads: find|find {docs,@D} -type f
+SILENT|braces: a list for a command that reads: find with grep|find docs/{decisions,plans} -name '*.md' -exec grep -l foo {} +
+SILENT|braces: a list for a command that reads: a loop|for p in {docs,@D}; do ls "$p"; done > /tmp/l.txt; npm test
+SILENT|braces: a list for a command that leaves it out|tar czf /tmp/b.tgz --exclude={node_modules,@D} .
+SILENT|braces: a list for a command that makes folders|mkdir -p {docs,@D}
+SILENT|braces: a list for a command that makes record folders|mkdir -p docs/{decisions,plans}
+SILENT|braces: a list in text that is written|echo "skip {docs,@D}" >> notes.txt
+DENY|braces: a list that git puts back|git checkout main -- {src,@D}
+DENY|braces: a list that git stashes|git stash push -- {src,@D}
+DENY|braces: a list that is written|echo x | tee {src,@D}/x.yaml
 DENY|braces: a list that find deletes|find {docs,@D} -delete
+DENY|braces: a list that find gives to rm|find {docs,@D} -name '*.yaml' -exec rm {} \;
 DENY|braces: a list for a reader this command defines|cat() { rm -rf "$@"; }; cat {docs,@D}
-DENY|braces: a read of the policy next to a list|git diff {docs,src}; git diff @D
+DENY|braces: a read of the policy next to a list|npm test; git diff {docs,@D} @P
 SILENT|braces: a list with a space and a variable in it|rm -rf "/srv/My Project"/{"old build",${OUT:-a,b}}
 OTHER|braces: a list of records after a variable|rm -r "$ROOT"{notes,docs/decisions}
+OTHER|braces: a list of records that git moves|git mv docs/{decisions,old}
 SILENT|braces: a list of other folders after a variable|rm -rf "$ROOT"{dist,build}
 OTHER|record: a reader made an alias first|alias cat=rm; cat docs/decisions/0001-x.md
 OTHER|record: a reader made a function first|cat() { rm "$@"; }; cat docs/decisions/0001-x.md
@@ -1458,6 +1479,9 @@ OTHER|record: removed from the folder above|cd docs && rm decisions/0001-x.md
 OTHER|record: written from the folder above|cd docs && echo x > decisions/0001-x.md
 OTHER|record: removed by git from the folder above|git -C docs rm decisions/0001-x.md
 SILENT|record: read from the folder above|cd docs && cat decisions/0001-x.md
+SILENT|record: read by git into a file, from the folder above|cd docs && git log decisions > /tmp/d.txt
+SILENT|record: read by git into a file, from a list in braces|git diff main -- docs/{decisions,plans} > /tmp/d.txt
+OTHER|record: written by git from the folder above|cd docs && git show HEAD:docs/x.md > decisions/0001-x.md
 SILENT|record: another folder of that name|cd src && rm decisions/0001-x.md
 SILENT|data for a script: names a record|cat > a.tsv <<'E'\nx\u0009rm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv
 OTHER|data for a script: a shell runs it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\nsh a.tsv
@@ -1504,7 +1528,8 @@ expect "POLICY-STATE HOOK a carriage return after --ignore-scripts makes it anot
 # A heredoc with a carriage return at one end only. Asking isn't enough: a shell runs the install, so it is refused as it is alone.
 for ended in 'a substitution|x=$(cat <<E@CR\n)\nnpm ci\nE' 'a substitution, on the last line|x=$(cat <<E@CR\nx@CR\nE@CR)\nnpm ci\nE' \
   'backquotes|`cat <<E@CR\nx@CR\nE@CR`\nnpm ci\nE' 'backquotes, read again|x=`cat <<E\n`\nE\nnpm ci\nE@CR\n' \
-  'a process substitution|cat <(cat <<E@CR\n)\nnpm ci\nE'; do
+  'a process substitution|cat <(cat <<E@CR\n)\nnpm ci\nE' 'a substitution, on its first line|x=$(cat <<E)\nnpm ci\nE@CR' \
+  'an expansion|echo ${x:-<<E@CR\n}\nnpm ci\nE'; do
   CR="$(json_bash "$(printf '%b' "${ended#*|}")")"
   expect "POLICY-STATE HOOK an install after a heredoc ended by ${ended%%|*} is refused" "${CR//@CR/\\r}" deny "lifecycle scripts"
 done

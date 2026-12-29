@@ -451,22 +451,17 @@ def _heredoc_word(cmd, i):
 CR = "\u240d"  # a carriage return in the second reading of a Bash command: part of a word, as Bash takes it
 
 
-def _heredoc_end(cmd, i, dash, word, quoted, nested, opened):
+def _heredoc_end(cmd, i, dash, word, quoted, nested):
     """(start, end, certain?) of the line that closes a heredoc whose body starts
     at i, or None when none does. Not certain: a shell may or may not stop at
     that line (a CR, a line continuation), and something follows it."""
     join = "" if quoted else r"(?:\\\n)*"
-
-    def closing(name, line_end):
-        return re.compile("^%s%s%s%s" % ("\t*" if dash else "", join.join([""] + [re.escape(c) for c in name]), join, line_end), re.M)
     name = word.rstrip("\r")
-    close = closing(name, r"(?:\r?$|(?=\)))" if nested and name else r"\r?$")
+    close = re.compile("^%s%s%s%s" % ("\t*" if dash else "", join.join([""] + [re.escape(c) for c in name]), join,
+                                      r"(?:\r?$|(?=\)))" if nested and name else r"\r?$"), re.M)
     m = close.search(cmd, i)
     if not m:
-        # A CR at only one of the two ends: harmless when that is the last line, outside $( ), <( ) and backquotes,
-        # which can end the heredoc sooner (`opened`: a ` or <( comes before it, or the text comes from inside one).
-        m = CR in cmd and not nested and not opened and closing(name.rstrip(CR), CR + "?$").search(cmd, i)
-        return (m.start(), m.end(), True) if m and not cmd[m.end():].strip() else None
+        return None
     before = cmd[i:max(i, m.start() - 1)]
     joined = not quoted and (len(before) - len(before.rstrip("\\"))) % 2
     certain = (m.group(0).lstrip("\t") if dash else m.group(0)) == word and not joined and \
@@ -475,17 +470,16 @@ def _heredoc_end(cmd, i, dash, word, quoted, nested, opened):
 
 
 @functools.lru_cache(maxsize=512)
-def split_heredocs(cmd, inner=True):
+def split_heredocs(cmd):
     """(command text without heredoc bodies, [(text of the line that opens it,
     delimiter quoted?, body)]). A body is data to the parser: one apostrophe in
     it must not hide the commands after it. A delimiter that never comes
     (or `<<` in arithmetic) leaves the text as it is. "quoted?" is None when the
-    text doesn't settle where the heredoc ends. `inner`: this isn't the text of the tool call itself."""
+    text doesn't settle where the heredoc ends."""
     out, docs, pending, stack = [], [], [], []
-    i, n, q, start, word_end, opened = 0, len(cmd), None, 0, -1, inner
+    i, n, q, start, word_end = 0, len(cmd), None, 0, -1
     while i < n:
         c = cmd[i]
-        opened = opened or c == "`" or cmd[i:i + 2] in ("<(", ">(")
         if q in ("'", "$'"):
             if c == "\\" and q == "$'":
                 out.append(cmd[i:i + 2])
@@ -548,7 +542,7 @@ def split_heredocs(cmd, inner=True):
                 if word is None or dash and word[:1] == "\t":
                     docs.append((head, None, ""))
                     break
-                end = _heredoc_end(cmd, i, dash, word, quoted, bool(stack), opened)
+                end = _heredoc_end(cmd, i, dash, word, quoted, bool(stack))
                 if end:
                     docs.append((head, quoted if end[2] else None, cmd[i:end[0]]))
                     i = end[1] + (cmd[end[1]:end[1] + 1] == "\n")
@@ -2555,7 +2549,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 re.search(r"-body\b", cmd, re.I) and re.search(r"\b(gc|get-content)\b", cmd, re.I)):
             scan.floor("ask", OUTBOUND)
     else:
-        cmd, docs = split_heredocs(cmd, depth > 0)
+        cmd, docs = split_heredocs(cmd)
         moves = re.search(r"\b(cd|chdir|pushd|popd)\b", cmd) or TARGET_SET.search(cmd)
         everything = list(all_pipes(cmd)) if docs else []
         # A body runs where the command that reads it stands: the one with its << on it, after
@@ -3090,7 +3084,7 @@ def reaches_records(word, dirs):
         if not d or d == STRICT or not word:
             continue
         path = os.path.join(d, os.path.expanduser(word))
-        if records_folder(path):
+        if (os.path.isdir(path) or re.search(r"decisions[\\/.]*$", path)) and records_folder(path):
             return True
         folder, name = os.path.split(path)
         if re.search(r"\.md[. ]*$|[*?\[$`{]", name, re.I) and records_folder(folder):
@@ -3194,18 +3188,20 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     named = named + [t for op, t in redirs if op != "<<<" and not op.startswith("<<")]
     in_name = r"(^|[^\w-])integration-policy" if toks[0] in ("git", "gh") else "integration-policy"  # not in a branch's name
 
-    def on_policy(words, lists=True):
-        return any(re.search(in_name, t.lower()) or re.search(r"(^|[^\w.-])\.craftsman(/|$)", canon(t))
-                   for word in words for t in (brace_words(word) if lists else [word]))
-    refs_policy = on_policy(named + settings)
-    # Only a list in braces names it: a plain read of `{docs,.craftsman}` is no reason to refuse.
-    listed = refs_policy and not on_policy(named + settings, False)
-    refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for word in named for t in brace_words(word))
+    def on_policy(words):
+        return any(re.search(in_name, t.lower()) or re.search(r"(^|[^\w.-])\.craftsman(/|$)", canon(t)) for t in words)
     writes = bash_write_targets(toks, redirs, here)
+    # The words of a list in braces count where the command removes, moves, puts back or writes what they name, not in
+    # `mkdir -p docs/{decisions,plans}` or `tar --exclude={node_modules,.craftsman}`.
+    changes = toks[0] in REMOVES or sub in ("rm", "mv", "restore", "checkout", "clean", "stash") or toks[0] in scan.defined or \
+        toks[0] in ("find", "fd", "gfind") and any(t == "-delete" or _base(t) in REMOVES for t in toks)
+    spelled = named + [t for word in (named if changes else writes) for t in brace_words(word)]
+    refs_policy = on_policy(spelled + settings)
+    refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in spelled)
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
                  validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_prints or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
-    if refs_policy and read_only and (not (scan.steady or listed) or toks[0] in scan.defined):
+    if refs_policy and read_only and (not scan.steady or toks[0] in scan.defined):
         scan.floor("deny", "policy tamper: another part of this command may change what `%s` runs (a variable, function, "
                            "alias, a program outside the system's own folders or anything this guard doesn't know to be "
                            "harmless). Read the policy in a command of "
@@ -3231,11 +3227,12 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     elif refs_decisions and read_only and toks[0] in scan.defined:
         scan.floor("ask", "decision record given to `%s`, which this command defines itself (a function or an alias), so "
                           "the guard can't tell what it does; only the owner approves" % toks[0])
-    if toks[0] in REMOVES or sub in ("rm", "mv", "restore", "checkout") or writes:
+    moves = sub in ("rm", "mv", "restore", "checkout")
+    if toks[0] in REMOVES or moves or writes:
         if sub:  # git -C docs rm ...
-            for t, v in zip(before_sub, toks[1:]):
-                led = settle([x for d in led for x in places(d, v, scan.said)], [None]) if t == "-C" else led
-        operand = [] if staging else [t for t in (git_subcommand(toks)[1] if sub else toks[1:] if toks[0] in REMOVES else [])
+            for v in [v for t, v in zip(before_sub, toks[1:]) if t == "-C"][:MAX_DIRS]:
+                led = settle([x for d in led for x in places(d, v, scan.said)], [None])[:MAX_DIRS]
+        operand = [] if staging else [t for t in (git_subcommand(toks)[1] if moves else toks[1:] if toks[0] in REMOVES else [])
                                       if not t.startswith("-")]
         if not refs_policy and any(takes_policy_folder(t, led) for t in (operand if sub in ("", "rm", "mv") else [])):
             scan.floor("ask", "policy folder: a pattern in `%s` also matches .craftsman, which holds the integration policy. Name "

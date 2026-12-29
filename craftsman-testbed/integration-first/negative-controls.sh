@@ -141,7 +141,7 @@ hook_mutant() { run_mutant hook "$@"; }
 # Since US-286 a policy read is judged twice: by the older per-command checks and by the allow-list for the whole
 # line (Scan.steady). Breaking one of the checks below alone changes no answer in these checks, so these controls switch the
 # allow-list off as well. The check after them shows that the allow-list alone fails none of those families.
-STEADY_USE='"    if refs_policy and read_only and (not (scan.steady or listed) or toks[0] in scan.defined):"'
+STEADY_USE='"    if refs_policy and read_only and (not scan.steady or toks[0] in scan.defined):"'
 below_steady() { run_mutant guard "$1" "$2" "($STEADY_USE, $3)" "(\"    if False:\", $4)"; }
 
 # The harness itself: a mutant that can't be built must count as a failure.
@@ -370,7 +370,7 @@ py_mutant "only a plain shell counts as reading code (5th, H1)" "HEREDOC-RUN" '"
 py_mutant "stored text given to a shell in a container ignored (5th, H1)" "HEREDOC-RUN" '"            return True  # docker exec app sh -c"' '"            pass  # docker exec app sh -c"'
 py_mutant "a file that find or xargs fills in ignored (5th, H1)" "HEREDOC-RUN" '"            marks = [\"{}\", \"{.}\", "' '"            marks = [] and [\"{}\", \"{.}\", "'
 py_mutant "a version check counts as reading code (5th, H1)" "HEREDOC-RUN" '"([\"--version\"], [\"--help\"], [\"-V\"], [\"-VV\"], [\"-h\"]) or"' '"([],) or"'
-py_mutant "git settings that name a program ignored (5th, M1)" "PROSE" '"on_policy(named + settings)"' '"on_policy(named)"'
+py_mutant "git settings that name a program ignored (5th, M1)" "PROSE" '"on_policy(spelled + settings)"' '"on_policy(spelled)"'
 # "a pager setting on a reading git call ignored (5th, M1)" is no longer a mutant: since the
 # quiet-reader check, any git -c value other than core.pager=cat or a plain lowercase colour or
 # quotepath value counts as starting a program, and such a value can't name the policy, so
@@ -621,12 +621,6 @@ py_mutant "any at sign is a value PowerShell works out" "POLICY-STATE PowerShell
 py_mutant "every program on a PowerShell line is looked at to its end" "SPEED a long list" '"first = PS_RISKY.search(part)"' '"first = next((p for p in PS_RISKY.finditer(part) if PS_AT.search(part, p.end())), None)"'
 py_mutant "a version manager's program is any program" "POLICY-STATE program by path: a(nother)? version manager" '"|(?:\\.asdf|\\.pyenv|\\.local/share/mise)/shims|\\.volta/bin"' '""'
 py_mutant "a # after a function's name is part of a word" "POLICY-STATE word before a hash: a real comment after a function" '"|(?:function[ \\t]+)?[\\w-]+[ \\t]*\\([ \\t]*\\)|\""' '"|\""'
-py_mutant "a carriage return belongs to the word that ends a heredoc" "POLICY-STATE heredoc with Windows line endings: none after" '"closing(name.rstrip(CR), CR + \"?$\")"' '"closing(name, \"$\")"'
-py_mutant "a heredoc in an open substitution ends at its last line" "POLICY-STATE heredoc with Windows line endings: a substitution" '" and not nested and"' '" and"'
-py_mutant "a heredoc in open backquotes ends at its last line" "POLICY-STATE heredoc with Windows line endings: backquotes" '" and not opened and"' '" and"'
-py_mutant "a heredoc in a process substitution ends at its last line" "POLICY-STATE heredoc with Windows line endings: a process" '" or cmd[i:i + 2] in (\"<(\", \">(\")"' '""'
-py_mutant "a heredoc in text from inside backquotes ends at its last line" "POLICY-STATE HOOK an install after a heredoc ended by backquotes, read" '"split_heredocs(cmd, depth > 0)\n        moves"' '"split_heredocs(cmd, False)\n        moves"'
-py_mutant "a heredoc with a carriage return at one end can have lines after it" "POLICY-STATE heredoc with Windows line endings: the policy" '"if m and not cmd[m.end():].strip() else None"' '"if m else None"'
 py_mutant "a carriage return in a heredoc's closing word is dropped" "POLICY-STATE odd space: heredoc whose end has a carriage" '"name = word.rstrip(\"\\r\")"' '"name = word.rstrip(\"\\r\" + CR)"'
 py_mutant "cmd takes a single quote and a hash as Bash does" "POLICY-STATE cmd: a (single quote|hash)" '"re.sub(r\"'\''|(?<!\\S)#\", \"\\u00b4\", body)"' '"body"'
 py_mutant "text glued to cmd's switch is not judged" "WINDOWS-SHELL an install in its text is seen: cmd" '"if glued:  # /c\"dir\""' '"if False:  # /c\"dir\""'
@@ -648,12 +642,17 @@ py_mutant "an awk that only reads is refused" "POLICY-STATE awk read: (lines|a f
 py_mutant "a reader that this command defines is a reader" "POLICY-STATE PowerShell tool: a reader made an alias first" '" or toks[0] in scan.defined):"' '"):"'
 py_mutant "pgrep's pattern is a file" "POLICY-STATE pgrep: a pattern" '", \"pgrep\"}"' '"}"'
 py_mutant "a list in braces belongs to the name of the variable before it" "POLICY-STATE braces: a list (after a variable|of records)" '"|\\$(\\w+)(?=\\{)"' '"|(?!)(x)"'
-py_mutant "a list in braces is not read as it is written" "POLICY-STATE braces: a list after a word" '"    out = [word]\n    while todo:"' '"    out = []\n    while todo:"'
 py_mutant "a list in braces is one word" "POLICY-STATE braces: a list" '"m = len(out) + len(todo) <= 64 and"' '"m = False and"'
 py_mutant "a list in braces is only read in a word without spaces" "POLICY-STATE braces: a list (after a word with|after a command|with a space in)" '"m = len(out) + len(todo) <= 64 and"' '"m = \" \" not in w and"'
-py_mutant "a list in braces makes thousands of copies of a long word" "SPEED a long list" '"if m and copies * (len(w) - len(m.group(1))) < 10 ** 6:"' '"if m:"'
-py_mutant "a read of a list in braces is refused" "POLICY-STATE braces: a list that (git|rg) reads" '"(not (scan.steady or listed) or"' '"(not scan.steady or"'
-py_mutant "a policy that is also named outside a list counts as listed" "POLICY-STATE" '" and not on_policy(named + settings, False)"' '""'
+py_mutant "a list in braces counts for any command" "POLICY-STATE braces: a list (for a command that|in text)" '"(named if changes else writes)"' '"named"'
+py_mutant "a list in braces that is written doesn't count" "POLICY-STATE braces: a list that is written" '"(named if changes else writes)"' '"(named if changes else [])"'
+py_mutant "a list in braces doesn't count for git" "POLICY-STATE braces: a list (that git|of records that git)" '"sub in (\"rm\", \"mv\", \"restore\", \"checkout\", \"clean\", \"stash\")"' '"False"'
+py_mutant "a list in braces doesn't count for find" "POLICY-STATE braces: a list that find" '"any(t == \"-delete\" or _base(t) in REMOVES for t in toks)"' '"False"'
+py_mutant "a list in braces counts for any find" "POLICY-STATE braces: a list for a command that reads: find with grep" '"any(t == \"-delete\" or _base(t) in REMOVES for t in toks)"' '"True"'
+py_mutant "a list in braces doesn't count for a reader that this command defines" "POLICY-STATE braces: a list for a reader" '" or toks[0] in scan.defined or"' '" or"'
+py_mutant "every word of a list in braces is resolved" "SPEED many lists" '"if (os.path.isdir(path) or re.search(r\"decisions[\\\\/.]*$\", path)) and"' '"if"'
+py_mutant "git -C is followed from every folder before it" "SPEED many lists" '"if t == \"-C\"][:MAX_DIRS]:"' '"if t == \"-C\"]:"'
+py_mutant "a list in braces makes thousands of copies of a long word" "SPEED many lists" '"if m and copies * (len(w) - len(m.group(1))) < 10 ** 6:"' '"if m:"'
 py_mutant "a list in braces has no variable in braces in it" "POLICY-STATE braces: a list with a variable" '"\\$\\{([^{}]*)\\}|"' '"(?!)(x)|"'
 py_mutant "a list in braces has no pair of braces in it" "POLICY-STATE braces: a list with a pair" '"*,(?:[^{}]|\\{[^{},]*\\})*"' '"*,[^{}]*"'
 py_mutant "a record's reader that this command defines is a reader" "POLICY-STATE (record: a reader made|PowerShell tool: a record)" '"elif refs_decisions and read_only and toks[0] in scan.defined:"' '"elif False:"'
@@ -661,7 +660,8 @@ py_mutant "an escaped quote hides a function" "POLICY-STATE record: a reader mad
 py_mutant "git restore never writes a record" "POLICY-STATE record: put back in the working tree" '"sub == \"restore\" and index_only(git_subcommand(toks)[1])"' '"sub == \"restore\""'
 py_mutant "the value of git restore -s is read as letters" "POLICY-STATE record: put back from a branch" '"a[1:].split(\"s\", 1)[0]"' '"a[1:]"'
 py_mutant "a record counts only where docs/decisions is spelled out" "(POLICY-STATE record: (removed|written) from the folder above|RECORD-SEEN removing)" '"if not refs_decisions and any(reaches_records("' '"if False and any(reaches_records("'
-py_mutant "git -C is not followed to a record" "POLICY-STATE record: removed by git from the folder above" '"if t == \"-C\" else led"' '"if False else led"'
+py_mutant "a record that git reads into another file is changed" "POLICY-STATE record: read by git" '"[1] if moves else toks[1:]"' '"[1] if sub else toks[1:]"'
+py_mutant "git -C is not followed to a record" "POLICY-STATE record: removed by git from the folder above" '"if t == \"-C\"][:MAX_DIRS]"' '"if False]"'
 py_mutant "a glob that takes in the policy's folder passes" "GLOB-FOLDER a pattern that takes" '"if not refs_policy and any(takes_policy_folder("' '"if False and any(takes_policy_folder("'
 py_mutant "any glob for hidden files takes in the policy's folder" "GLOB-FOLDER a pattern that doesn't" '"or not fnmatch.fnmatchcase("' '"or False and fnmatch.fnmatchcase("'
 py_mutant "a table for a script is judged as commands" "POLICY-STATE data for a script: names a record" '"data = {b for b in bases - docs if os.path.splitext(b)[1].lower() in DATA_EXT}"' '"data = set()"'

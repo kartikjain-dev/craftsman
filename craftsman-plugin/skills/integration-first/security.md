@@ -165,8 +165,9 @@ PowerShell tools. In every mode, warn and off included:
   `npm_config_ignore_scripts`. An approved package's script exception doesn't cover a local path,
   `-e` or `-r` in the same command;
 - a heredoc ends where the shell ends it; when shells disagree on that (`<<$'EOF'`, a line
-  continuation at the closing line, or a carriage return at only one of its two ends and a command
-  after it), ask. Its text is judged as commands when a
+  continuation at the closing line, or a carriage return at only one of its two ends), ask. The last one is
+  harmless when nothing follows the heredoc, but the text alone doesn't settle that: a `)`, `}` or backquote in
+  the heredoc can end it sooner, and then the shell runs the rest. Its text is judged as commands when a
   command other than a plain store or display reads it, or when the file or variable it ends up in may
   be run by another part of the same call (copies and quoted spellings of its name included); text that
   is only stored isn't judged, nor is a document or Dockerfile that another program only reads, nor a
@@ -256,8 +257,13 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   doesn't start with a dot, and one given to anything but `rm`, `mv`, `chmod`, `touch` and the like. `git restore`,
   `git checkout`, `git clean` and `sed -i` with such a pattern change files too, and aren't noticed. Control: the
   sandbox's write rules.
-- **A word whose lists in braces make more than 64 words** (`{a,b}{c,d}…`), or thousands of copies of a long word: the
-  guard reads only a part of them. Control: the sandbox's write rules.
+- **A list in braces** (`{dist,.craftsman}`) counts as naming the policy or a record only for a command that removes,
+  moves, puts back or writes what it is given: not for a loop (`for d in {dist,.craftsman}; do rm -r "$d"; done`),
+  another program (`rsync --delete`, a script), one after a pipe (`ls -d {a,.craftsman} | xargs rm -r`), an array, or a
+  list that also holds the command (`{rm,-r,.craftsman}`). Reading such a list everywhere stops harmless commands. The
+  guard reads only a part of the lists in a word when they make more than 64 words (`{a,b}{c,d}…`) or thousands of
+  copies of a long one, or when a list has a `$(…)`, a quoted brace or a `${…}` with a space in it. Control: the
+  sandbox's write rules.
 - **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`): the
   command doesn't name the records. A rejection that isn't merged yet can be lost this way; approvals come from the
   base commit, so none can be gained. Control: merge the rejection; the sandbox's write rules.

@@ -16,11 +16,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ### Fixed
 - The dependency guard no longer refuses or asks about some harmless commands: a comment with a quote in it right after a
-  `case` pattern or a function's `()`, a heredoc at the end of a command with a Windows line ending at only one of its
-  two ends, an `awk` in Bash that only prints the policy file or a decision record (`awk 'NR<20' <file>`), `pgrep` with
-  a pattern that names the policy, and a data file (`.tsv`, `.json`, `.jsonl` or `.ndjson`) that a script only reads.
-- The dependency guard took many seconds for a long command with hundreds of `cd` in it: 28 s for 40 kB, now under a
-  second.
+  `case` pattern or a function's `()`, an `awk` in Bash that only prints the policy file or a decision record
+  (`awk 'NR<20' <file>`), `pgrep` with a pattern that names the policy, and a data file (`.tsv`, `.json`, `.jsonl` or
+  `.ndjson`) that a script only reads.
+- The dependency guard took many seconds for a long command with hundreds of `cd` into the same folder: 28 s for 40 kB,
+  now under a second.
 - `validate-decision`, `validate-report` and `preflight` name a file they can't read, instead of stopping with an error or
   taking it for an empty one. A notice about a new package says when the manifest it should be compared with can't be read.
 
@@ -36,7 +36,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   that the same command makes an alias or a function. In PowerShell it also refuses a value in brackets for a program
   that can write (`find <folder> ('-delete')`).
 - The guard now asks when `rm`, `mv`, `chmod` and the like get a pattern that also matches the policy's folder, such as
-  `rm -r .cr*`. A list in braces that names it, as in `rm -r {dist,.craftsman}`, counts as naming it.
+  `rm -r .cr*`. For a command that removes, moves, puts back or writes what it is given, a list in braces that names the
+  folder, as in `rm -r {dist,.craftsman}`, now counts as naming it.
 - Changing a decision record is now noticed when the command runs in the folder above it, when `docs/decisions` is a link to
   another folder, and with `git restore`.
 - An edit could make a rejection count for less without a question: by moving it to another ecosystem, by putting back the
