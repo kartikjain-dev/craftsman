@@ -190,7 +190,8 @@ PowerShell tools. In every mode, warn and off included:
   program that would. A base policy that can't be read counts as `deny`; when a decision record can't be
   read, no approval counts and the guard asks;
 - ask (deny under `deny`): other policy edits, a malformed policy file (one with an invisible character in a key
-  included) or an unreadable one that isn't the base's, changing or removing `.craftsman/` with a pattern (`rm -r .cr*`), writing an
+  included) or an unreadable one that isn't the base's, a pattern that takes in `.craftsman/` for `rm`,
+  `mv`, `chmod` and the like (`rm -r .cr*`), writing an
   approved state into a decision record, an edit that takes back a rejection or replaces text the record doesn't have,
   Bash changes under `docs/decisions/` (also from the folder above it, or through a link to it),
   changing `origin` with `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
@@ -252,7 +253,8 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **A `#` in arithmetic that is itself an error** (`((1 # 2)); rm <policy>`): what follows on the line is taken for a
   comment. Control: the sandbox's write rules.
 - **A pattern for the policy's folder in a place the text doesn't settle** (`rm -r "$D"/.cr*`), one that
-  doesn't start with a dot, and one given to a program that isn't known to remove, move or change files. Control: the
+  doesn't start with a dot, and one given to anything but `rm`, `mv`, `chmod`, `touch` and the like. `git restore`,
+  `git checkout`, `git clean` and `sed -i` with such a pattern change files too, and aren't noticed. Control: the
   sandbox's write rules.
 - **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`): the
   command doesn't name the records. A rejection that isn't merged yet can be lost this way; approvals come from the

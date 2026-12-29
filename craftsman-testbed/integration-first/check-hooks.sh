@@ -710,11 +710,14 @@ says "SPEED 10 kB of short groups are read in under 3 s" "$spent" "in time"
 spent="$("$PY" -c 'import importlib.util as u, sys, time
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
 t = time.process_time()
-for long in ("rm {" + "a," * 20000, "rm " + "a/" * 2000, "rm x" + "\r\n" * 8000):
+for long in ("rm {" + "a," * 20000, "rm " + "a/" * 2000, "rm x" + "\r\n" * 8000,
+             "case x in" + " " * 40000 + "a) :;; esac", "case x in a) :;;" + " " * 40000 + "# c\nesac"):
     g.packages_from_bash(long)
+for long in ("git " * 10000, "less a@b " * 5000):
+    g.packages_from_bash(long, powershell=True)
 t = time.process_time() - t
 print("in time" if t < 3 else "too slow: %.1f s" % t)' "$GUARD_PY" 2>&1)"
-says "SPEED a long list in braces, a long path and many blank lines are read in under 3 s" "$spent" "in time"
+says "SPEED a long list in braces, a long path and many blank lines, spaces or programs are read in under 3 s" "$spent" "in time"
 record 0060-lock.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
 mkdir -p "$PROJ/locked"; echo "{}" > "$PROJ/locked/package.json"; echo '{"packages": {' > "$PROJ/locked/package-lock.json"
 expect "UNREAD-FILE an approval doesn't count beside a lockfile that can't be read" "$(json_bash 'cd locked && npm i --ignore-scripts ms@2.1.3')" warn "package-lock.json can't be read as JSON"
@@ -1370,6 +1373,9 @@ SILENT|word before a hash: a real comment after a function's name|f()# it's\n{ :
 SILENT|heredoc with Windows line endings: none after the last line|cat > notes.txt <<'E'\r\nit's\r\nE
 OTHER|heredoc with Windows line endings: none after the last line, then a command|cat > notes.txt <<'E'\r\nit's\r\nE\nls
 SILENT|heredoc with Windows line endings: commands after it|cat > notes.txt <<E\r\nit's\r\nE\r\nls\r\n
+OTHER|heredoc with Windows line endings: a substitution ends it|x=$(cat <<E\r\n)\nnpm ci\nE
+OTHER|heredoc with Windows line endings: backquotes end it|`cat <<'E'\r\nx\r\nE\r`\nnpm ci\nE
+SILENT|heredoc with Windows line endings: none after the last line, brackets in it|python3 - <<'E'\r\nprint(1)\r\nE
 DENY|heredoc with Windows line endings: a command after it|cat <<'E'\r\nit's\r\nE\r\nrm @P\r\n
 DENY|cmd: a single quote is an ordinary character|cmd /c "echo ' & del @P & echo '"
 DENY|cmd: a hash is an ordinary character|cmd /c "echo a # b & del @P"
@@ -1391,6 +1397,8 @@ DENY|program by path: started by find|find . -name x -exec ./cat @P ';'
 SILENT|program by path: the system's|/bin/cat @P
 SILENT|program by path: a package manager's|/opt/homebrew/bin/rg mode @P
 SILENT|program by path: a version manager's|~/.asdf/shims/jq . @P
+SILENT|program by path: another version manager's|~/.pyenv/shims/yq .mode @P
+SILENT|program by path: a version manager's own folder|~/.volta/bin/cat @P
 SILENT|program by path: Git for Windows|"C:/Program Files/Git/usr/bin/cat.exe" @P
 DENY|prefix: sudo edits files|sudo -e cat @P
 DENY|prefix: sudo edits files, letters together|sudo -ne cat @P
@@ -1416,6 +1424,11 @@ DENY|awk read: after a function|awk() { rm "$@"; }; awk 'NR<20' @P
 DENY|awk read: into the policy|awk 'NR<20' x > @P
 SILENT|pgrep: a pattern that names the policy|pgrep -f "^cat @P"
 DENY|braces: a list that names the folder|rm -rf {@D,dist}
+DENY|braces: a list after a variable|rm -rf "$ROOT"{dist,@D}
+DENY|braces: a list after a variable, moved|mv $ROOT{@D,old}
+DENY|braces: a list after a word|rm -rf x{dist/,@D/}
+OTHER|braces: a list of records after a variable|rm -r "$ROOT"{notes,docs/decisions}
+SILENT|braces: a list of other folders after a variable|rm -rf "$ROOT"{dist,build}
 OTHER|record: a reader made an alias first|alias cat=rm; cat docs/decisions/0001-x.md
 OTHER|record: a reader made a function first|cat() { rm "$@"; }; cat docs/decisions/0001-x.md
 OTHER|record: a reader made a function after a quote|echo a\'b; cat() { rm "$@"; }; cat docs/decisions/0001-x.md; echo \'

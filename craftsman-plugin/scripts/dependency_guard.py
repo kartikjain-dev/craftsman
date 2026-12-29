@@ -451,10 +451,11 @@ def _heredoc_word(cmd, i):
 CR = "\u240d"  # a carriage return in the second reading of a Bash command: part of a word, as Bash takes it
 
 
-def _heredoc_end(cmd, i, dash, word, quoted, nested):
+def _heredoc_end(cmd, i, dash, word, quoted, nested, ticks):
     """(start, end, certain?) of the line that closes a heredoc whose body starts
     at i, or None when none does. Not certain: a shell may or may not stop at
-    that line (a CR, a line continuation), and something follows it."""
+    that line (a CR, a line continuation), and something follows it, or a
+    substitution around it (`ticks`: a ` comes before it) may have ended it sooner."""
     join = "" if quoted else r"(?:\\\n)*"
     name = word.rstrip("\r" + CR)
     if CR in word and re.compile("^\t*%s$" % re.escape(word), re.M).search(cmd, i):
@@ -468,7 +469,7 @@ def _heredoc_end(cmd, i, dash, word, quoted, nested):
     joined = not quoted and (len(before) - len(before.rstrip("\\"))) % 2
     line, rest = m.group(0).lstrip("\t") if dash else m.group(0), cmd[m.end():]
     certain = line == word and not joined and (rest[:1] != ")" or not close.search(cmd, m.end()))
-    return m.start(), m.end(), certain or not rest.strip()
+    return m.start(), m.end(), certain or not (rest.strip() or nested or ticks)
 
 
 @functools.lru_cache(maxsize=512)
@@ -479,9 +480,10 @@ def split_heredocs(cmd):
     (or `<<` in arithmetic) leaves the text as it is. "quoted?" is None when the
     text doesn't settle where the heredoc ends."""
     out, docs, pending, stack = [], [], [], []
-    i, n, q, start, word_end = 0, len(cmd), None, 0, -1
+    i, n, q, start, word_end, ticks = 0, len(cmd), None, 0, -1, False
     while i < n:
         c = cmd[i]
+        ticks = ticks or c == "`"
         if q in ("'", "$'"):
             if c == "\\" and q == "$'":
                 out.append(cmd[i:i + 2])
@@ -544,7 +546,7 @@ def split_heredocs(cmd):
                 if word is None or dash and word[:1] == "\t":
                     docs.append((head, None, ""))
                     break
-                end = _heredoc_end(cmd, i, dash, word, quoted, bool(stack))
+                end = _heredoc_end(cmd, i, dash, word, quoted, bool(stack), ticks)
                 if end:
                     docs.append((head, quoted if end[2] else None, cmd[i:end[0]]))
                     i = end[1] + (cmd[end[1]:end[1] + 1] == "\n")
@@ -832,7 +834,7 @@ SYSTEM_PROGRAM = re.compile(
     r"|/Applications/Xcode[\w.-]*\.app/Contents/Developer/usr)?/s?bin"
     r"|(?:/opt/homebrew|/usr/local|/home/[\w.-]+/\.linuxbrew)/(?:opt|Cellar)/[\w@.+/-]+/(?:bin|gnubin)"
     r"|/nix/store/[\w.+-]+/bin|/usr/lib(?:exec)?/git-core"
-    r"|(?:~|\$HOME|\$\{HOME\}|/Users/[\w.-]+|/home/[\w.-]+)/(?:(?:\.cargo|\.local|\.nix-profile|go)/bin|(?:\.asdf|\.local/share/mise)/shims)"
+    r"|(?:~|\$HOME|\$\{HOME\}|/Users/[\w.-]+|/home/[\w.-]+)/(?:(?:\.cargo|\.local|\.nix-profile|go)/bin|(?:\.asdf|\.pyenv|\.local/share/mise)/shims|\.volta/bin)"
     r"|(?:[a-z]:|/[a-z])/(?:windows/system32(?:/[\w.]+)*|program files/(?:git/(?:(?:usr|mingw64)/)?bin|powershell/\d+)))/[^/]+$",
     re.I)
 
@@ -1683,13 +1685,22 @@ def split_here_strings(cmd):
         i = end + 3
 
 
-# A program with a risky option next to a value PowerShell works out first: find x ('-delete') or find x @more. The @ in
-# me@example.com is plain text.
-PS_BUILT = re.compile(r"(?<![\w./-])(?:(?:g?find|rg|ag|bat|git|less|more|view|jq|yq|[gmn]?awk|g?sed)(?:\.exe)?(?=\s)[^\n;|&(){}]*(?:[({]|(?<![\w.+-])@)"
-                      r"|g?sort(?:\.exe)?(?=\s)[^\n;|&(){}]*\()", re.I)
+PS_RISKY = re.compile(r"(?<![\w./-])(?:g?find|rg|ag|bat|git|less|more|view|jq|yq|[gmn]?awk|g?sed)(?:\.exe)?(?=\s)", re.I)
+PS_SORT = re.compile(r"(?<![\w./-])g?sort(?:\.exe)?(?=\s)", re.I)
+PS_AT = re.compile(r"(?<![\w.+-])@")  # the one in me@example.com is plain text
 PS_RUNS_TEXT = re.compile(r"\b(iex|invoke-expression)\b|\[scriptblock\]::create|\binvokescript\b", re.I)
 PS_FETCHES = re.compile(r"\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod|start-bitstransfer)\b"
                         r"|\.download(string|data|file)\b|frombase64string", re.I)
+
+
+def ps_built(text):
+    """Is a program with a risky option next to a value PowerShell works out first: find x ('-delete') or find x @more?"""
+    for m in re.finditer(r"([^\n;|&(){}]+)([({]?)", text):
+        part, opens = m.groups()
+        first = PS_RISKY.search(part)
+        if first and (opens or PS_AT.search(part, first.end())) or opens == "(" and PS_SORT.search(part):
+            return True
+    return False
 
 
 def _kind_of(toks, depth=0, cache={}):
@@ -2447,8 +2458,8 @@ ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)
 # subshell where a command starts, `(cd a && ls)#`, after the `()` of a function and after a case pattern it is a comment;
 # zsh reads `echo (a)#` as a word. `;; esac)#` is no pattern: it ends a case in a substitution, and the word goes on.
 WORD_HASH = re.compile(r"((?:^|(?<!\\)\n|(?<!\\);|&&|\|\|)[ \t]*(?:(?P<group>\([^()'\"\\`#]*\))|(?:function[ \t]+)?[\w-]+[ \t]*\([ \t]*\)|"
-                       r"case[ \t]+[^\s;&|()'\"\\`#]+[ \t]+in(?!\s+esac\b)\s+[^()'\"\\`#;\n]*\))#)|"
-                       r"((?<=;;)(?!&?\s*esac\b)\s*[^()'\"\\`#;\n]*\)#)|"
+                       r"case[ \t]+[^\s;&|()'\"\\`#]+[ \t]+in(?!\s+esac\b)\s+(?=\S)[^()'\"\\`#;\n]*\))#)|"
+                       r"((?<=;;)(?!&?\s*esac\b)\s*(?=\S)[^()'\"\\`#;\n]*\)#)|"
                        r"((?:\)|(?<!\\)(?:\\\\)*\\[ \t])(?:\\\n)*)#")
 # What may hold a ( ) or a ; that starts no command, open and closed.
 HOLDS = re.compile(r"\$(?:\\\n)*[{(\[]|\((?:\\\n)*\(|[<>=]\(|`")
@@ -2533,7 +2544,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         for body in bodies:
             packages_from_bash(body, scan, depth + 1, powershell)
         cmd = powershell_text(cmd)
-        built = PS_BUILT.search(re.sub(r"'[^']*'|\"[^\"]*\"", "''", cmd)) is not None
+        built = ps_built(re.sub(r"'[^']*'|\"[^\"]*\"", "''", cmd))
         if PS_RUNS_TEXT.search(cmd) and PS_FETCHES.search(cmd):
             scan.floor("deny", "remote or decoded execution: this PowerShell command downloads or decodes text and "
                                "runs it (Invoke-Expression or a script block)")
@@ -3017,15 +3028,15 @@ def defines(cmd, commands):
 
 
 def brace_words(word):
-    """The words a shell makes of one with {a,b} in it, itself when it has none."""
-    out = [word]
+    """The word as it is written, and what a shell makes of the {a,b} in it. `$X{a,b}` is `${X}a ${X}b`: X may end in a slash."""
+    out = [re.sub(r"\$(\w+)(?=\{)", r"${\1}", word)]
     while len(out) <= 64 and not re.search(r"[\s\"']", word):
         found = next(((i, m) for i, w in enumerate(out) for m in [re.search(r"(?<!\$)\{([^{},]*,[^{}]*)\}", w)] if m), None)
         if not found:
             break
         i, m = found
         out[i:i + 1] = [out[i][:m.start()] + part + out[i][m.end():] for part in m.group(1).split(",")]
-    return out
+    return list(dict.fromkeys([word] + out))
 
 
 REMOVES = {"rm", "rmdir", "unlink", "shred", "truncate", "mv", "chmod", "chown", "chgrp", "touch", "remove-item", "ri", "rd", "del",
