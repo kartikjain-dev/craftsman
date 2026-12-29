@@ -451,39 +451,41 @@ def _heredoc_word(cmd, i):
 CR = "\u240d"  # a carriage return in the second reading of a Bash command: part of a word, as Bash takes it
 
 
-def _heredoc_end(cmd, i, dash, word, quoted, nested, ticks):
+def _heredoc_end(cmd, i, dash, word, quoted, nested, opened):
     """(start, end, certain?) of the line that closes a heredoc whose body starts
     at i, or None when none does. Not certain: a shell may or may not stop at
-    that line (a CR, a line continuation), and something follows it, or a
-    substitution around it (`ticks`: a ` comes before it) may have ended it sooner."""
+    that line (a CR, a line continuation), and something follows it."""
     join = "" if quoted else r"(?:\\\n)*"
-    name = word.rstrip("\r" + CR)
-    if CR in word and re.compile("^\t*%s$" % re.escape(word), re.M).search(cmd, i):
-        name = word  # where a CR is part of the word, a line that has it too ends the text
-    close = re.compile("^%s%s%s%s" % ("\t*" if dash else "", join.join([""] + [re.escape(c) for c in name]), join,
-                                      r"(?:[\r%s]?$|(?=\)))" % CR if nested and name else r"[\r%s]?$" % CR), re.M)
+
+    def closing(name, line_end):
+        return re.compile("^%s%s%s%s" % ("\t*" if dash else "", join.join([""] + [re.escape(c) for c in name]), join, line_end), re.M)
+    name = word.rstrip("\r")
+    close = closing(name, r"(?:\r?$|(?=\)))" if nested and name else r"\r?$")
     m = close.search(cmd, i)
     if not m:
-        return None
+        # A CR at only one of the two ends: harmless when that is the last line, outside $( ), <( ) and backquotes,
+        # which can end the heredoc sooner (`opened`: a ` or <( comes before it, or the text comes from inside one).
+        m = CR in cmd and not nested and not opened and closing(name.rstrip(CR), CR + "?$").search(cmd, i)
+        return (m.start(), m.end(), True) if m and not cmd[m.end():].strip() else None
     before = cmd[i:max(i, m.start() - 1)]
     joined = not quoted and (len(before) - len(before.rstrip("\\"))) % 2
-    line, rest = m.group(0).lstrip("\t") if dash else m.group(0), cmd[m.end():]
-    certain = line == word and not joined and (rest[:1] != ")" or not close.search(cmd, m.end()))
-    return m.start(), m.end(), certain or not (rest.strip() or nested or ticks)
+    certain = (m.group(0).lstrip("\t") if dash else m.group(0)) == word and not joined and \
+        (cmd[m.end():m.end() + 1] != ")" or not close.search(cmd, m.end()))
+    return m.start(), m.end(), certain or not cmd[m.end():].strip()
 
 
 @functools.lru_cache(maxsize=512)
-def split_heredocs(cmd):
+def split_heredocs(cmd, inner=True):
     """(command text without heredoc bodies, [(text of the line that opens it,
     delimiter quoted?, body)]). A body is data to the parser: one apostrophe in
     it must not hide the commands after it. A delimiter that never comes
     (or `<<` in arithmetic) leaves the text as it is. "quoted?" is None when the
-    text doesn't settle where the heredoc ends."""
+    text doesn't settle where the heredoc ends. `inner`: this isn't the text of the tool call itself."""
     out, docs, pending, stack = [], [], [], []
-    i, n, q, start, word_end, ticks = 0, len(cmd), None, 0, -1, False
+    i, n, q, start, word_end, opened = 0, len(cmd), None, 0, -1, inner
     while i < n:
         c = cmd[i]
-        ticks = ticks or c == "`"
+        opened = opened or c == "`" or cmd[i:i + 2] in ("<(", ">(")
         if q in ("'", "$'"):
             if c == "\\" and q == "$'":
                 out.append(cmd[i:i + 2])
@@ -546,7 +548,7 @@ def split_heredocs(cmd):
                 if word is None or dash and word[:1] == "\t":
                     docs.append((head, None, ""))
                     break
-                end = _heredoc_end(cmd, i, dash, word, quoted, bool(stack), ticks)
+                end = _heredoc_end(cmd, i, dash, word, quoted, bool(stack), opened)
                 if end:
                     docs.append((head, quoted if end[2] else None, cmd[i:end[0]]))
                     i = end[1] + (cmd[end[1]:end[1] + 1] == "\n")
@@ -2553,7 +2555,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 re.search(r"-body\b", cmd, re.I) and re.search(r"\b(gc|get-content)\b", cmd, re.I)):
             scan.floor("ask", OUTBOUND)
     else:
-        cmd, docs = split_heredocs(cmd)
+        cmd, docs = split_heredocs(cmd, depth > 0)
         moves = re.search(r"\b(cd|chdir|pushd|popd)\b", cmd) or TARGET_SET.search(cmd)
         everything = list(all_pipes(cmd)) if docs else []
         # A body runs where the command that reads it stands: the one with its << on it, after
@@ -3027,16 +3029,26 @@ def defines(cmd, commands):
     return {name.lower() for name in out}
 
 
+# {a,b}: also with a pair of braces in it that isn't a list, {a,{x},b}
+BRACE_LIST = re.compile(r"(?<!\$)\{((?:[^{},]|\{[^{},]*\})*,(?:[^{}]|\{[^{},]*\})*)\}")
+
+
 def brace_words(word):
-    """The word as it is written, and what a shell makes of the {a,b} in it. `$X{a,b}` is `${X}a ${X}b`: X may end in a slash."""
-    out = [re.sub(r"\$(\w+)(?=\{)", r"${\1}", word)]
-    while len(out) <= 64 and not re.search(r"[\s\"']", word):
-        found = next(((i, m) for i, w in enumerate(out) for m in [re.search(r"(?<!\$)\{([^{},]*,[^{}]*)\}", w)] if m), None)
-        if not found:
-            break
-        i, m = found
-        out[i:i + 1] = [out[i][:m.start()] + part + out[i][m.end():] for part in m.group(1).split(",")]
-    return list(dict.fromkeys([word] + out))
+    """The word as it is written, and what a shell makes of the {a,b} in it. In zsh and ksh `$X{a,b}` is `${X}a ${X}b`, and X
+    may end in a slash."""
+    # $(X) stands for ${X}, so that the only braces left are those of a list
+    todo = [re.sub(r"\$\{([^{}]*)\}|\$(\w+)(?=\{)", lambda m: "$(%s)" % (m.group(1) or m.group(2) or "").replace(",", ""), word)]
+    out = [word]
+    while todo:
+        w = todo.pop()
+        m = len(out) + len(todo) <= 64 and BRACE_LIST.search(w)
+        parts = m.group(1).split(",") if m else []
+        copies = len(out) + len(todo) + len(parts)
+        if m and copies * (len(w) - len(m.group(1))) < 10 ** 6:  # not thousands of copies of a long word
+            todo += [w[:m.start()] + part + w[m.end():] for part in reversed(parts)]
+        else:
+            out.append(w)
+    return list(dict.fromkeys(out))
 
 
 REMOVES = {"rm", "rmdir", "unlink", "shred", "truncate", "mv", "chmod", "chown", "chgrp", "touch", "remove-item", "ri", "rd", "del",
@@ -3182,16 +3194,18 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     named = named + [t for op, t in redirs if op != "<<<" and not op.startswith("<<")]
     in_name = r"(^|[^\w-])integration-policy" if toks[0] in ("git", "gh") else "integration-policy"  # not in a branch's name
 
-    def on_policy(words):
+    def on_policy(words, lists=True):
         return any(re.search(in_name, t.lower()) or re.search(r"(^|[^\w.-])\.craftsman(/|$)", canon(t))
-                   for word in words for t in brace_words(word))
+                   for word in words for t in (brace_words(word) if lists else [word]))
     refs_policy = on_policy(named + settings)
+    # Only a list in braces names it: a plain read of `{docs,.craftsman}` is no reason to refuse.
+    listed = refs_policy and not on_policy(named + settings, False)
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for word in named for t in brace_words(word))
     writes = bash_write_targets(toks, redirs, here)
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
                  validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_prints or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe
-    if refs_policy and read_only and (not scan.steady or toks[0] in scan.defined):
+    if refs_policy and read_only and (not (scan.steady or listed) or toks[0] in scan.defined):
         scan.floor("deny", "policy tamper: another part of this command may change what `%s` runs (a variable, function, "
                            "alias, a program outside the system's own folders or anything this guard doesn't know to be "
                            "harmless). Read the policy in a command of "
@@ -3226,7 +3240,7 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
         if not refs_policy and any(takes_policy_folder(t, led) for t in (operand if sub in ("", "rm", "mv") else [])):
             scan.floor("ask", "policy folder: a pattern in `%s` also matches .craftsman, which holds the integration policy. Name "
                               "the files instead" % " ".join(toks)[:100])
-        if not refs_decisions and any(reaches_records(t, led) for t in operand + writes):
+        if not refs_decisions and any(reaches_records(w, led) for t in operand + writes for w in brace_words(t)[:200]):
             scan.floor("ask", "decision record changed through Bash (`%s`, in its folder); only the owner approves"
                        % " ".join(toks)[:100])
     runner = next(((p, e) for p, e in RUNNERS if toks[: len(p)] == p), None)

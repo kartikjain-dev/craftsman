@@ -36,7 +36,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   that the same command makes an alias or a function. In PowerShell it also refuses a value in brackets for a program
   that can write (`find <folder> ('-delete')`).
 - The guard now asks when `rm`, `mv`, `chmod` and the like get a pattern that also matches the policy's folder, such as
-  `rm -r .cr*`, and refuses a list in braces that names it.
+  `rm -r .cr*`. A list in braces that names it, as in `rm -r {dist,.craftsman}`, counts as naming it.
 - Changing a decision record is now noticed when the command runs in the folder above it, when `docs/decisions` is a link to
   another folder, and with `git restore`.
 - An edit could make a rejection count for less without a question: by moving it to another ecosystem, by putting back the

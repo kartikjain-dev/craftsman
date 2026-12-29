@@ -256,6 +256,8 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   doesn't start with a dot, and one given to anything but `rm`, `mv`, `chmod`, `touch` and the like. `git restore`,
   `git checkout`, `git clean` and `sed -i` with such a pattern change files too, and aren't noticed. Control: the
   sandbox's write rules.
+- **A word whose lists in braces make more than 64 words** (`{a,b}{c,d}…`), or thousands of copies of a long word: the
+  guard reads only a part of them. Control: the sandbox's write rules.
 - **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`): the
   command doesn't name the records. A rejection that isn't merged yet can be lost this way; approvals come from the
   base commit, so none can be gained. Control: merge the rejection; the sandbox's write rules.

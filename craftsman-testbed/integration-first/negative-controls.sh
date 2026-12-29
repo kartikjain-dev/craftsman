@@ -141,7 +141,7 @@ hook_mutant() { run_mutant hook "$@"; }
 # Since US-286 a policy read is judged twice: by the older per-command checks and by the allow-list for the whole
 # line (Scan.steady). Breaking one of the checks below alone changes no answer in these checks, so these controls switch the
 # allow-list off as well. The check after them shows that the allow-list alone fails none of those families.
-STEADY_USE='"    if refs_policy and read_only and (not scan.steady or toks[0] in scan.defined):"'
+STEADY_USE='"    if refs_policy and read_only and (not (scan.steady or listed) or toks[0] in scan.defined):"'
 below_steady() { run_mutant guard "$1" "$2" "($STEADY_USE, $3)" "(\"    if False:\", $4)"; }
 
 # The harness itself: a mutant that can't be built must count as a failure.
@@ -520,7 +520,7 @@ py_mutant "an approval whose paths are ** covers no install directory (US-189)" 
 py_mutant "an approval's paths cover every install directory (US-189 F12 fixture)" "F12-STUB an install outside the approved paths" '"        if g in (\"**\", \"*\", \".\", \"./\", \"/\") or fnmatch.fnmatch(where, g):"' '"        if True:"'
 py_mutant "a record's integrity entry for name==version is not matched (US-189 F12 fixture)" "F12-STUB the approved pin passes" '"n, v = who.split(\"==\", 1)"' '"n, v = who, \"\""'
 # A policy read and what else its line does: one control for each part of the allow-list (US-286).
-py_mutant "a policy read ignores what else is on the line (US-286)" "POLICY-STATE" '"    if refs_policy and read_only and (not scan.steady or toks[0] in scan.defined):"' '"    if False:"'
+py_mutant "a policy read ignores what else is on the line (US-286)" "POLICY-STATE" "$STEADY_USE" '"    if False:"'
 py_mutant "a command's own text decides only that command (US-286)" "POLICY-STATE (alias|path assign|hash -p)" '"settled = scan.steady = scan.steady and all(calm[i:rounds.get(i, i) + 1])"' '"settled = scan.steady"'
 py_mutant "a definition or arithmetic after a word is not noticed (US-286)" "POLICY-STATE review 2: (function|arith chain)" '"i not in state[\"odd\"] and all(steady"' '"all(steady"'
 py_mutant "a character spelled by its number is not noticed (US-286)" "POLICY-STATE review: (rg ansi|yq inplace ansi)" '("                    odd.add(len(pipelines))\n                cur.append(\"\u0027%s\u0027\"", "    if again != typed or escaped:", "    if escaped or first and (")' '("                    pass\n                cur.append(\"\u0027%s\u0027\"", "    if again != typed:", "    if first and (")'
@@ -621,10 +621,13 @@ py_mutant "any at sign is a value PowerShell works out" "POLICY-STATE PowerShell
 py_mutant "every program on a PowerShell line is looked at to its end" "SPEED a long list" '"first = PS_RISKY.search(part)"' '"first = next((p for p in PS_RISKY.finditer(part) if PS_AT.search(part, p.end())), None)"'
 py_mutant "a version manager's program is any program" "POLICY-STATE program by path: a(nother)? version manager" '"|(?:\\.asdf|\\.pyenv|\\.local/share/mise)/shims|\\.volta/bin"' '""'
 py_mutant "a # after a function's name is part of a word" "POLICY-STATE word before a hash: a real comment after a function" '"|(?:function[ \\t]+)?[\\w-]+[ \\t]*\\([ \\t]*\\)|\""' '"|\""'
-py_mutant "a carriage return belongs to the word that ends a heredoc" "POLICY-STATE heredoc with Windows line endings: none after" '"name = word.rstrip(\"\\r\" + CR)"' '"name = word.rstrip(\"\\r\")"'
-py_mutant "a heredoc in an open substitution ends at its last line" "POLICY-STATE heredoc with Windows line endings: a substitution" '"or nested or ticks)"' '"or ticks)"'
-py_mutant "a heredoc in open backquotes ends at its last line" "POLICY-STATE heredoc with Windows line endings: backquotes" '"or nested or ticks)"' '"or nested)"'
-py_mutant "a carriage return in a heredoc's closing word is dropped" "POLICY-STATE odd space: heredoc whose end has a carriage" '"if CR in word and re.compile("' '"if False and re.compile("'
+py_mutant "a carriage return belongs to the word that ends a heredoc" "POLICY-STATE heredoc with Windows line endings: none after" '"closing(name.rstrip(CR), CR + \"?$\")"' '"closing(name, \"$\")"'
+py_mutant "a heredoc in an open substitution ends at its last line" "POLICY-STATE heredoc with Windows line endings: a substitution" '" and not nested and"' '" and"'
+py_mutant "a heredoc in open backquotes ends at its last line" "POLICY-STATE heredoc with Windows line endings: backquotes" '" and not opened and"' '" and"'
+py_mutant "a heredoc in a process substitution ends at its last line" "POLICY-STATE heredoc with Windows line endings: a process" '" or cmd[i:i + 2] in (\"<(\", \">(\")"' '""'
+py_mutant "a heredoc in text from inside backquotes ends at its last line" "POLICY-STATE HOOK an install after a heredoc ended by backquotes, read" '"split_heredocs(cmd, depth > 0)\n        moves"' '"split_heredocs(cmd, False)\n        moves"'
+py_mutant "a heredoc with a carriage return at one end can have lines after it" "POLICY-STATE heredoc with Windows line endings: the policy" '"if m and not cmd[m.end():].strip() else None"' '"if m else None"'
+py_mutant "a carriage return in a heredoc's closing word is dropped" "POLICY-STATE odd space: heredoc whose end has a carriage" '"name = word.rstrip(\"\\r\")"' '"name = word.rstrip(\"\\r\" + CR)"'
 py_mutant "cmd takes a single quote and a hash as Bash does" "POLICY-STATE cmd: a (single quote|hash)" '"re.sub(r\"'\''|(?<!\\S)#\", \"\\u00b4\", body)"' '"body"'
 py_mutant "text glued to cmd's switch is not judged" "WINDOWS-SHELL an install in its text is seen: cmd" '"if glued:  # /c\"dir\""' '"if False:  # /c\"dir\""'
 py_mutant "a here-string for PowerShell is not judged" "WINDOWS-SHELL an install in its text is seen: (pwsh|powershell)" '"            if op == \"<<<\" and how == \"stdin\":\n                packages_from_bash(said, scan, depth + 1, powershell=True)"' '"            if False:\n                pass"'
@@ -636,7 +639,7 @@ py_mutant "sudo -e runs the word after it" "POLICY-STATE prefix: sudo edits" '"a
 py_mutant "a glob for the value of an option is one word" "POLICY-STATE prefix: file names for a value of env" '"if re.search(r\"[*?\\[]\", flag + value):"' '"if False:"'
 py_mutant "a glob for timeout's time is one word" "POLICY-STATE prefix: file names for the time" '"re.search(r\"[*?\\[]\", toks.pop(0))"' '"(toks.pop(0) and False)"'
 py_mutant "an empty separator hides an awk program" "POLICY-STATE awk read: an empty separator before" '"(?:[ \\t]+-[Fv][ \\t]*(?:'"'"'[^'"'"']+'"'"'|"' '"(?:[ \\t]+-[Fv][ \\t]*(?:'"'"'[^'"'"']*'"'"'|"'
-py_mutant "a list in braces that never closes is read again and again" "SPEED a long list" '"{([^{},]*,[^{}]*)"' '"{([^{}]*,[^{}]*)"'
+py_mutant "a list in braces that never closes is read again and again" "SPEED a long list" '"{((?:[^{},]|"' '"{((?:[^{}]|"'
 py_mutant "every folder above a path is resolved again" "SPEED a long list" '"if found == real or os.path.lexists(os.path.join(up, \"docs\")) and"' '"if"'
 py_mutant "spaces before a case pattern are read again from every one of them" "SPEED a long list" '"in(?!\\s+esac\\b)\\s+(?=\\S)"' '"in(?!\\s+esac\\b)\\s+"'
 py_mutant "spaces after ;; are read again from every one of them" "SPEED a long list" '"(?!&?\\s*esac\\b)\\s*(?=\\S)"' '"(?!&?\\s*esac\\b)\\s*"'
@@ -644,9 +647,15 @@ py_mutant "blank lines are read again from every one of them" "SPEED a long list
 py_mutant "an awk that only reads is refused" "POLICY-STATE awk read: (lines|a field|with a separator)" '" or toks and AWK_FORM.fullmatch(text) and not runs_program(toks))"' '")"'
 py_mutant "a reader that this command defines is a reader" "POLICY-STATE PowerShell tool: a reader made an alias first" '" or toks[0] in scan.defined):"' '"):"'
 py_mutant "pgrep's pattern is a file" "POLICY-STATE pgrep: a pattern" '", \"pgrep\"}"' '"}"'
-py_mutant "a list in braces belongs to the name of the variable before it" "POLICY-STATE braces: a list (after a variable|of records)" '"re.sub(r\"\\$(\\w+)(?=\\{)\", r\"${\\1}\", word)"' '"word"'
-py_mutant "a list in braces is not read as it is written" "POLICY-STATE braces: a list after a word" '"return list(dict.fromkeys([word] + out))"' '"return out"'
-py_mutant "a list in braces is one word" "POLICY-STATE braces: a list" '"while len(out) <= 64 and"' '"while False and"'
+py_mutant "a list in braces belongs to the name of the variable before it" "POLICY-STATE braces: a list (after a variable|of records)" '"|\\$(\\w+)(?=\\{)"' '"|(?!)(x)"'
+py_mutant "a list in braces is not read as it is written" "POLICY-STATE braces: a list after a word" '"    out = [word]\n    while todo:"' '"    out = []\n    while todo:"'
+py_mutant "a list in braces is one word" "POLICY-STATE braces: a list" '"m = len(out) + len(todo) <= 64 and"' '"m = False and"'
+py_mutant "a list in braces is only read in a word without spaces" "POLICY-STATE braces: a list (after a word with|after a command|with a space in)" '"m = len(out) + len(todo) <= 64 and"' '"m = \" \" not in w and"'
+py_mutant "a list in braces makes thousands of copies of a long word" "SPEED a long list" '"if m and copies * (len(w) - len(m.group(1))) < 10 ** 6:"' '"if m:"'
+py_mutant "a read of a list in braces is refused" "POLICY-STATE braces: a list that (git|rg) reads" '"(not (scan.steady or listed) or"' '"(not scan.steady or"'
+py_mutant "a policy that is also named outside a list counts as listed" "POLICY-STATE" '" and not on_policy(named + settings, False)"' '""'
+py_mutant "a list in braces has no variable in braces in it" "POLICY-STATE braces: a list with a variable" '"\\$\\{([^{}]*)\\}|"' '"(?!)(x)|"'
+py_mutant "a list in braces has no pair of braces in it" "POLICY-STATE braces: a list with a pair" '"*,(?:[^{}]|\\{[^{},]*\\})*"' '"*,[^{}]*"'
 py_mutant "a record's reader that this command defines is a reader" "POLICY-STATE (record: a reader made|PowerShell tool: a record)" '"elif refs_decisions and read_only and toks[0] in scan.defined:"' '"elif False:"'
 py_mutant "an escaped quote hides a function" "POLICY-STATE record: a reader made a function after a quote" '"bare = re.sub(r\"\\\\.|'\''"' '"bare = re.sub(r\"'\''"'
 py_mutant "git restore never writes a record" "POLICY-STATE record: put back in the working tree" '"sub == \"restore\" and index_only(git_subcommand(toks)[1])"' '"sub == \"restore\""'

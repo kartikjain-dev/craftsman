@@ -710,7 +710,8 @@ says "SPEED 10 kB of short groups are read in under 3 s" "$spent" "in time"
 spent="$("$PY" -c 'import importlib.util as u, sys, time
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
 t = time.process_time()
-for long in ("rm {" + "a," * 20000, "rm " + "a/" * 2000, "rm x" + "\r\n" * 8000,
+for long in ("rm {" + "a," * 20000, "rm {" + "".join("a%d," % k for k in range(3000)) + "}" + "/x" * 5000, "rm " + "{a,b}" * 6 + "x" * 100000,
+             "rm " + "a/" * 2000, "rm x" + "\r\n" * 8000,
              "case x in" + " " * 40000 + "a) :;; esac", "case x in a) :;;" + " " * 40000 + "# c\nesac"):
     g.packages_from_bash(long)
 for long in ("git " * 10000, "less a@b " * 5000):
@@ -1373,8 +1374,10 @@ SILENT|word before a hash: a real comment after a function's name|f()# it's\n{ :
 SILENT|heredoc with Windows line endings: none after the last line|cat > notes.txt <<'E'\r\nit's\r\nE
 OTHER|heredoc with Windows line endings: none after the last line, then a command|cat > notes.txt <<'E'\r\nit's\r\nE\nls
 SILENT|heredoc with Windows line endings: commands after it|cat > notes.txt <<E\r\nit's\r\nE\r\nls\r\n
-OTHER|heredoc with Windows line endings: a substitution ends it|x=$(cat <<E\r\n)\nnpm ci\nE
-OTHER|heredoc with Windows line endings: backquotes end it|`cat <<'E'\r\nx\r\nE\r`\nnpm ci\nE
+DENY|heredoc with Windows line endings: a substitution ends it|x=$(cat <<E\r\n)\nrm @P\nE
+DENY|heredoc with Windows line endings: backquotes end it|`cat <<'E'\r\nx\r\nE\r`\nrm @P\nE
+DENY|heredoc with Windows line endings: a process substitution ends it|cat <(cat <<E\r\n)\nrm @P\nE
+DENY|heredoc with Windows line endings: the policy in it, and a command after it|cat <<E\r\nrm @P\r\nE\nls
 SILENT|heredoc with Windows line endings: none after the last line, brackets in it|python3 - <<'E'\r\nprint(1)\r\nE
 DENY|heredoc with Windows line endings: a command after it|cat <<'E'\r\nit's\r\nE\r\nrm @P\r\n
 DENY|cmd: a single quote is an ordinary character|cmd /c "echo ' & del @P & echo '"
@@ -1427,6 +1430,17 @@ DENY|braces: a list that names the folder|rm -rf {@D,dist}
 DENY|braces: a list after a variable|rm -rf "$ROOT"{dist,@D}
 DENY|braces: a list after a variable, moved|mv $ROOT{@D,old}
 DENY|braces: a list after a word|rm -rf x{dist/,@D/}
+DENY|braces: a list after a word with a space|rm -rf "/srv/My Project"/{dist,@D}
+DENY|braces: a list after a command's output|mv "$(git rev-parse --show-toplevel)"/@D{,.bak}
+DENY|braces: a list with a space in it|rm -rf {"old build",@D}
+DENY|braces: a list with a variable in it|rm -rf {${OUT:-a,b},@D}
+DENY|braces: a list with a pair of braces in it|rm -rf {dist,{old},@D}
+SILENT|braces: a list that git reads|git diff {docs,@D}
+SILENT|braces: a list that rg reads|rg foo {docs,@D}
+DENY|braces: a list that find deletes|find {docs,@D} -delete
+DENY|braces: a list for a reader this command defines|cat() { rm -rf "$@"; }; cat {docs,@D}
+DENY|braces: a read of the policy next to a list|git diff {docs,src}; git diff @D
+SILENT|braces: a list with a space and a variable in it|rm -rf "/srv/My Project"/{"old build",${OUT:-a,b}}
 OTHER|braces: a list of records after a variable|rm -r "$ROOT"{notes,docs/decisions}
 SILENT|braces: a list of other folders after a variable|rm -rf "$ROOT"{dist,build}
 OTHER|record: a reader made an alias first|alias cat=rm; cat docs/decisions/0001-x.md
@@ -1487,6 +1501,13 @@ expect "POLICY-STATE HOOK a package after a no-break space and # is seen" "$(jso
 expect "POLICY-STATE HOOK a no-break space glued to --ignore-scripts makes it another option" "$(json_bash $'npm ci --ignore-scripts\xc2\xa0')" deny "lifecycle scripts"
 CR="$(json_bash 'npm ci --ignore-scripts@CR')"  # written as JSON writes it: a real one didn't arrive on Windows
 expect "POLICY-STATE HOOK a carriage return after --ignore-scripts makes it another option" "${CR%%@CR*}"'\r'"${CR#*@CR}" deny "lifecycle scripts"
+# A heredoc with a carriage return at one end only. Asking isn't enough: a shell runs the install, so it is refused as it is alone.
+for ended in 'a substitution|x=$(cat <<E@CR\n)\nnpm ci\nE' 'a substitution, on the last line|x=$(cat <<E@CR\nx@CR\nE@CR)\nnpm ci\nE' \
+  'backquotes|`cat <<E@CR\nx@CR\nE@CR`\nnpm ci\nE' 'backquotes, read again|x=`cat <<E\n`\nE\nnpm ci\nE@CR\n' \
+  'a process substitution|cat <(cat <<E@CR\n)\nnpm ci\nE'; do
+  CR="$(json_bash "$(printf '%b' "${ended#*|}")")"
+  expect "POLICY-STATE HOOK an install after a heredoc ended by ${ended%%|*} is refused" "${CR//@CR/\\r}" deny "lifecycle scripts"
+done
 NB=$'\xc2\xa0'; OE=$'\xc3\xb6'  # the characters themselves, as a real call sends them, not \u00a0
 RAW="$(hook_json PowerShell "$PROJ" command 'npm@NBci')"
 LC_ALL=en_US.ISO8859-1 expect "POLICY-STATE HOOK input is read as UTF-8 whatever the system's encoding" "${RAW/@NB/$NB}" deny "lifecycle scripts"
