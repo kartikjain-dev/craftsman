@@ -565,6 +565,9 @@ ESCAPES = [""]
 # True while each $(...), `...` or ${...} with a space in it is read as one word, `$()`: split at that space, it hides the
 # program after it (`TOKEN=$(cat file) npx x`). What it names is left to the first reading.
 ONE_WORD = [False]
+REPO_ROOT = "$(git rev-parse --show-toplevel)"
+# $(pwd), ${X} or `pwd`: nothing in it can split a word.
+PLAIN = re.compile(r"\$\([^\s(){}`$'\"\\]*\)|\$\{[^\s(){}`$'\"\\]*\}|(?<!\\)`[^\s`$'\"\\]*`")
 ANSI_C = re.compile(r"\\(x\{0*[0-9A-Fa-f]{1,2}\}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|C-.|.)", re.S)
 ANSI_C_EXACT = re.compile(ANSI_C.pattern.replace(r"x\{0*[0-9A-Fa-f]{1,2}\}", r"x\{[0-9A-Fa-f]+\}?"), re.S)
 ANSI_LETTERS = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
@@ -589,9 +592,12 @@ def ansi_c(m):
 GROUP_WORDS = {"while", "until", "if", "then", "else", "elif", "do", "!", "time", "{"}  # may stand before a ( ) group
 
 
-def one_word(text):
-    """A $(...), `...` or ${...}, as `$()` when ONE_WORD is on and a space in it would split the word it stands in."""
-    return "$()" if ONE_WORD[0] and re.search(r"\s", text) else text
+def one_word(text, quoted):
+    """A $(...), `...` or ${...}, as `$()` when ONE_WORD is on and a space in it would split the word it stands in. The root
+    of the repository stays: resolve_dir() knows it, and an approval may depend on it."""
+    if not ONE_WORD[0] or not re.search(r"\s", text) or quoted and '"' not in text:
+        return text
+    return '"%s"' % text if text == REPO_ROOT and not quoted else "$()"
 
 
 def shell_parts(cmd, powershell=False, state=None):
@@ -666,19 +672,19 @@ def shell_parts(cmd, powershell=False, state=None):
         if c == "$" and cmd[i + 1:i + 2] == "(" and cmd[i + 2:i + 3] != "(":
             body, j = _balanced(cmd, i + 2)
             nested.append(body)
-            cur.append(one_word(cmd[i:j]))
+            cur.append(one_word(cmd[i:j], q))
             i = j
             continue
         if c == "`":
             j = cmd.find("`", i + 1)
             j = n if j < 0 else j
             nested.append(cmd[i + 1:j])
-            cur.append(one_word(cmd[i:j + 1]))
+            cur.append(one_word(cmd[i:j + 1], q))
             i = j + 1
             continue
         whole = WHOLE_EXPANSION.match(cmd, i) if ONE_WORD[0] and cmd[i:i + 2] == "${" else None
         if whole:
-            cur.append(one_word(whole.group()))
+            cur.append(one_word(whole.group(), q))
             i = whole.end()
             continue
         if q == '"':
@@ -1021,7 +1027,7 @@ FUNCTION = re.compile(r"(?:^|[;&|{\n])\s*[\w-]+\s*\(\s*\)")
 def resolve_dir(base, path):
     """`path` as `cd` or a --prefix flag sees it from `base`, links resolved;
     None when the text doesn't settle it."""
-    if re.match(r"^\$\(git rev-parse --show-toplevel\)$", path or "") and base:
+    if path == REPO_ROOT and base:
         return os.path.realpath(find_root(base))
     if base is None or base == STRICT or not path or path == "-" or re.search(r"[$`*?\[{%]", path):
         return None
@@ -2479,10 +2485,6 @@ HOLDS_CLOSED = re.compile(r"\$\{[^{}'\"\\`]*\}|\$\[[^\[\]'\"\\`]*\]|\(\([^()'\"\
 WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|\{[^{}'"\\]*\})*\}""", re.S)
 
 
-# A substitution or an expansion that may have a space in it.
-SPACED = re.compile(r"(?:\$[({]|`)(?:(?!\$[({])[^)}`\s])*\s")
-
-
 def word_hashes(cmd):
     """The command with each # that goes on with a word marked. One that may be either, because an expansion,
     arithmetic or an array is still open before it or a zsh case pattern goes on after it, counts as part of the word."""
@@ -2700,7 +2702,9 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
     if ONE_WORD[0]:
         return scan
-    if not depth and SPACED.search(typed):
+    rest = "" if depth else PLAIN.sub("", typed)
+    spaced = re.search(r"\$[({]|`", rest)
+    if spaced and re.search(r"\s", rest[spaced.end():]):
         read_again(typed, scan, depth, powershell, ESCAPES[0], True)
     first = not ESCAPES[0] and not powershell and "\\" in typed
     again, escaped = as_shell_reads(typed, powershell), first and "$'" in typed
@@ -3234,7 +3238,9 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
             for i, t in enumerate(toks))
     spelled = named + [t for word in (named if changes else writes) for t in brace_words(word)]
     refs_policy = on_policy(spelled + settings)
-    refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in spelled)
+    # `git restore --source docs/decisions a.js` takes a.js from a branch.
+    refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) and not (
+        sub == "restore" and (t.startswith("--source=") or i and spelled[i - 1] in ("-s", "--source"))) for i, t in enumerate(spelled))
     read_only = (toks[0] in READ_ONLY_CMDS or (toks[0] == "git" and sub in READ_ONLY_GIT and not git_runs_program(sub, toks) and not on_policy(settings)) or
                  validates(toks) or toks[0] in FIND_CMDS and reads_only(toks, text, assigns) or sed_prints or
                  toks[0] == "for" and scan.reading) and not writes and read_only_pipe

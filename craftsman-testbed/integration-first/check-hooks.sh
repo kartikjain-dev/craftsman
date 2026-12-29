@@ -1484,6 +1484,9 @@ OTHER|record: removed by git from the folder above|git -C docs rm decisions/0001
 SILENT|record: a new branch with the name of the folder|git checkout -b docs/decisions origin/main
 SILENT|record: a new branch with the name of the folder, from the folder above|cd docs && git checkout --orphan decisions
 SILENT|record: a source with the name of the folder, from the folder above|cd docs && git restore -s decisions a.txt
+SILENT|record: a source with the name of the folder|git restore --source docs/decisions a.txt
+SILENT|record: a source with the name of the folder, after an equals sign|git restore --source=docs/decisions a.txt
+OTHER|record: put back from a source with the name of the folder|git restore -s docs/decisions docs/decisions/0001-x.md
 OTHER|record: put back by git from the folder above, after a new branch|cd docs && git checkout -b decisions && git checkout main -- decisions
 SILENT|record: read from the folder above|cd docs && cat decisions/0001-x.md
 SILENT|record: read by git into a file, from the folder above|cd docs && git log decisions > /tmp/d.txt
@@ -1540,6 +1543,8 @@ quotes in a quoted substitution|NPM_TOKEN="$(cat "my token")" npm ci
 quotes in quoted backquotes|NPM_TOKEN="`cat "my token"`" npm ci
 quotes in a quoted default|NPM_TOKEN="${T:-"my token"}" npm ci
 a substitution in a nested shell|bash -c 'NPM_TOKEN=$(cat .token) npm ci'
+a substitution that starts with a quoted expansion|V=$("${ROOT}/version.sh" --tag) npm ci
+a substitution that starts with a default|NPM_TOKEN=$(${CLOUD:-cloud} print-token) npm ci
 ONEWORD
 expect "POLICY-STATE HOOK an install after a substitution in a written script is seen" "$(json_bash $'cat > x.sh <<\'E\'\nV=$(date +%s) npm ci\nE\nbash x.sh')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK a package after a substitution in a variable is seen" "$(json_bash 'V=$(git describe --tags) npm install --ignore-scripts left-pad@1.3.0')" ask "left-pad"
@@ -2406,6 +2411,8 @@ done <<'EOF'
 .|(cd web && npm i scoped-pkg@1.2.3)
 .|bash -c 'cd web && npm i scoped-pkg@1.2.3'
 other|cd ../web && npm i scoped-pkg@1.2.3 && npm test
+web|cd "$(git rev-parse --show-toplevel)" && npm i root-pkg@1.2.3
+web|npm --prefix "$(git rev-parse --show-toplevel)" i root-pkg@1.2.3
 EOF
 while IFS='|' read -r at c; do
   expect "TARGET outside the approved path, from $at: $c" "$(json_at "$at" "$c")" deny "lifecycle scripts"
@@ -2455,6 +2462,17 @@ expect_silent "TARGET runner: cd to the repository root is understood" "$(json_a
 expect "TARGET runner: not local in another project" "$(json_bash "cd $OUTSIDE && npx eslint .")" deny "implicit package runner"
 printf 'project_install_scripts: approved\n' > "$PROJ/policy.tmp"; mkdir -p "$PROJ/.craftsman"; mv "$PROJ/policy.tmp" "$PROJ/.craftsman/integration-policy.yaml"; publish
 expect_silent "TARGET-PROJECT the base branch's exception covers this repository" "$(json_bash 'npm ci --prefix web')"
+# The repository's root as git names it, quoted or not: a substitution with spaces in it that the guard can read.
+while IFS= read -r line; do
+  expect_silent "TARGET-PROJECT the base branch's exception covers the root of the repository: $line" "$(json_at web "$line")"
+done <<'ROOTS'
+cd "$(git rev-parse --show-toplevel)" && npm ci
+(cd "$(git rev-parse --show-toplevel)" && npm ci)
+npm --prefix "$(git rev-parse --show-toplevel)" ci
+npm --prefix $(git rev-parse --show-toplevel) ci
+V=$(git describe --tags) npm --prefix "$(git rev-parse --show-toplevel)" ci
+ROOTS
+expect "TARGET-PROJECT the base branch's exception does not cover a folder a command names" "$(json_bash 'npm --prefix $(cat a b) ci')" deny "lifecycle scripts"
 expect "TARGET-PROJECT the base branch's exception does not cover another one" "$(json_bash "npm ci --prefix $OUTSIDE")" deny "lifecycle scripts"
 rm -rf "$OUTSIDE"
 nopolicy; publish
