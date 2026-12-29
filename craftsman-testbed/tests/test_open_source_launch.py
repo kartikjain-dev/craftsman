@@ -413,7 +413,7 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(self.one("plugin_manifest", files)[0], "unknown")
 
     def test_one_audit_reads_a_limited_total(self):
-        flow = ("- uses: a/b@%s\n# " % SHA).ljust(LARGE - 1, "x")  # the most that one file may have
+        flow = ("- uses: a/b@%s # " % SHA).ljust(LARGE - 1, "x")  # the most that one file may have; no line end, Windows adds a byte
         root = self.project({".github/workflows/%02d.yml" % n: flow for n in range(33)})
         self.assertEqual(self.audit(root)[1]["workflow_pins"]["status"], "unknown")
         (root / ".github/workflows/32.yml").unlink()

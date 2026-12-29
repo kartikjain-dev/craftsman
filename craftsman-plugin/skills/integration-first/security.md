@@ -165,7 +165,8 @@ PowerShell tools. In every mode, warn and off included:
   `npm_config_ignore_scripts`. An approved package's script exception doesn't cover a local path,
   `-e` or `-r` in the same command;
 - a heredoc ends where the shell ends it; when shells disagree on that (`<<$'EOF'`, a line
-  continuation at the closing line, or a carriage return at only one of its two ends), ask. Its text is judged as commands when a
+  continuation at the closing line, or a carriage return at only one of its two ends and a command
+  after it), ask. Its text is judged as commands when a
   command other than a plain store or display reads it, or when the file or variable it ends up in may
   be run by another part of the same call (copies and quoted spellings of its name included); text that
   is only stored isn't judged, nor is a document or Dockerfile that another program only reads, nor a
@@ -189,7 +190,7 @@ PowerShell tools. In every mode, warn and off included:
   program that would. A base policy that can't be read counts as `deny`; when a decision record can't be
   read, no approval counts and the guard asks;
 - ask (deny under `deny`): other policy edits, a malformed policy file (one with an invisible character in a key
-  included) or an unreadable one that isn't the base's, removing or moving `.craftsman/` with a pattern (`rm -r .cr*`), writing an
+  included) or an unreadable one that isn't the base's, changing or removing `.craftsman/` with a pattern (`rm -r .cr*`), writing an
   approved state into a decision record, an edit that takes back a rejection or replaces text the record doesn't have,
   Bash changes under `docs/decisions/` (also from the folder above it, or through a link to it),
   changing `origin` with `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
@@ -253,6 +254,9 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **A pattern for the policy's folder in a place the text doesn't settle** (`rm -r "$D"/.cr*`), one that
   doesn't start with a dot, and one given to a program that isn't known to remove, move or change files. Control: the
   sandbox's write rules.
+- **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`): the
+  command doesn't name the records. A rejection that isn't merged yet can be lost this way; approvals come from the
+  base commit, so none can be gained. Control: merge the rejection; the sandbox's write rules.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,

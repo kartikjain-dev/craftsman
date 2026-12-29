@@ -129,7 +129,8 @@ run_mutant() {
   fi
 }
 py_mutant() { run_mutant guard "$@"; }
-# posix_mutant breaks code that only a POSIX system runs (the one-process git reader; Windows takes another path),
+# posix_mutant breaks code that only a POSIX system runs (the one-process git reader; Windows takes another path)
+# or that only a linked folder reaches (Git Bash copies instead of linking),
 # so only there does a check exist that can catch it (see "if POSIX" in check-hooks.sh). Elsewhere it isn't run.
 NOT_HERE=0; POSIX=""
 "$PY" -c 'import os,sys; sys.exit(os.name == "nt")' && POSIX=1
@@ -489,7 +490,7 @@ py_mutant "a harmless form under a prefix word counts as harmless (LOOP)" "LOOP"
 below_steady "sort with a compress program counts as a sink (FIND)" "FIND" '"-[^-]*[oT]|--(o|c|t)"' '"-[^-]*[oT]|--(o|t)"'
 below_steady "any loop variable name counts as conventional (LOOP)" "LOOP" '"private = all(name in LOOP_NAMES for _, _, (_, _, toks"' '"private = all(True for _, _, (_, _, toks"'
 # The second reading decodes $'...' and finds these commands too, so this control and the next one about $'...' switch it off as well.
-below_steady "a find written with ANSI-C quotes is read as decoded (FIND)" "FIND" '"exact = not re.search(", "    if again != typed or escaped:"' '"exact = True or re.search(", "    if again != typed:"'
+below_steady "a find written with ANSI-C quotes is read as decoded (FIND)" "FIND" '"exact = not re.search(", "    if again != typed or escaped:", "    if escaped or first and ("' '"exact = True or re.search(", "    if again != typed:", "    if first and ("'
 py_mutant "any find option counts as reading (FIND)" "FIND" '"if not value and word.startswith(\"-\") and word not in FIND_READS | FIND_VALUE_OPTS:"' '"if False:"'
 py_mutant "a find word the shell expands counts as written (FIND)" "FIND" '"elif FIND_EXPANDS.search(raw):"' '"elif False:"'
 below_steady "a find next to a filter or a program-running reader counts as reading (FIND)" "FIND" '"toks[0] in FIND_SINKS and not assigns"' '"toks[0] in FIND_SINKS | FILTERS | READ_ONLY_CMDS and not assigns"'
@@ -520,9 +521,9 @@ py_mutant "an approval's paths cover every install directory (US-189 F12 fixture
 py_mutant "a record's integrity entry for name==version is not matched (US-189 F12 fixture)" "F12-STUB the approved pin passes" '"n, v = who.split(\"==\", 1)"' '"n, v = who, \"\""'
 # A policy read and what else its line does: one control for each part of the allow-list (US-286).
 py_mutant "a policy read ignores what else is on the line (US-286)" "POLICY-STATE" '"    if refs_policy and read_only and (not scan.steady or toks[0] in scan.defined):"' '"    if False:"'
-py_mutant "a command's own text decides only that command (US-286)" "POLICY-STATE (alias|path assign|hash -p)" '"scan.steady = scan.steady and all(calm[i:rounds.get(i, i) + 1])"' '"pass"'
+py_mutant "a command's own text decides only that command (US-286)" "POLICY-STATE (alias|path assign|hash -p)" '"settled = scan.steady = scan.steady and all(calm[i:rounds.get(i, i) + 1])"' '"settled = scan.steady"'
 py_mutant "a definition or arithmetic after a word is not noticed (US-286)" "POLICY-STATE review 2: (function|arith chain)" '"i not in state[\"odd\"] and all(steady"' '"all(steady"'
-py_mutant "a character spelled by its number is not noticed (US-286)" "POLICY-STATE review: (rg ansi|yq inplace ansi)" '("                    odd.add(len(pipelines))\n                cur.append(\"\u0027%s\u0027\"", "    if again != typed or escaped:")' '("                    pass\n                cur.append(\"\u0027%s\u0027\"", "    if again != typed:")'
+py_mutant "a character spelled by its number is not noticed (US-286)" "POLICY-STATE review: (rg ansi|yq inplace ansi)" '("                    odd.add(len(pipelines))\n                cur.append(\"\u0027%s\u0027\"", "    if again != typed or escaped:", "    if escaped or first and (")' '("                    pass\n                cur.append(\"\u0027%s\u0027\"", "    if again != typed:", "    if first and (")'
 py_mutant "a heredoc body's expansions are not checked (US-286)" "POLICY-STATE (heredoc expansion|review: heredoc subst)" '"        if quoted:\n            continue\n        body = body.replace"' '"        if True:\n            continue\n        body = body.replace"'
 py_mutant "a nested body starts clean (US-286)" "POLICY-STATE (eval body|substitution inherits|bash -c after)" '"    scan.steady = outer_steady and not built and (powershell"' '"    scan.steady = not built and (powershell"'
 py_mutant "a loop is judged in order only (US-286)" "POLICY-STATE (loop sets later|review: while. loop)" '"    rounds = {} if powershell else loop_rounds(pipes)"' '"    rounds = {}"'
@@ -538,7 +539,7 @@ py_mutant "eval counts as harmless (US-286)" "POLICY-STATE eval sets" '"        
 py_mutant "a body may still expand when it is judged (US-286)" "POLICY-STATE review: (eval inject|sh -c inject)" '"        if any(re.search(r\"[$`]|^\\{\", w) for w, _ in words):\n            return False\n        if cmd in (\"pwsh\""' '"        if cmd in (\"pwsh\""'
 py_mutant "a reader's option may come from an expansion (US-286)" "POLICY-STATE (option in|option from|review: (rg|git|sort) split)" '"    return splits and word not in (\"$?\", \"$#\") or bool("' '"    return False and bool("'
 py_mutant "a filter's program may come from an expansion (US-286)" "POLICY-STATE (awk program|sed program)" '"    if cmd in PROGRAM_WORD and (any("' '"    if False and (any("'
-py_mutant "backslashes may spell an option (US-286)" "POLICY-STATE review: (rg backslashes|git backslash|yq inplace backslash)" '"    return not any(WINPATH.match(w) and re.match"' '"    return True or not any(WINPATH.match(w) and re.match"'
+py_mutant "backslashes may spell an option (US-286)" "POLICY-STATE review: (rg backslashes|git backslash|yq inplace backslash)" '("    return not any(WINPATH.match(w) and re.match", "    if escaped or first and (")' '("    return True or not any(WINPATH.match(w) and re.match", "    if escaped or False and (")'
 py_mutant "a redirect may name a variable (US-286)" "POLICY-STATE review: bash .PATH" '"re.search(r\"\\{[^\\s{}]+\\}\\s*%s?[<>]\" % re.escape(OP), bare)"' '"False"'
 py_mutant "printf -v and %d count as printing (US-286)" "POLICY-STATE (printf|review: printf)" '"        return bool(args) and args[0][:1] not in"' '"        return True or bool(args) and args[0][:1] not in"'
 py_mutant "a numeric test counts as a plain test (US-286)" "POLICY-STATE (numeric test|test -v|review: zsh -t)" '"        return steady_test(cmd, args, words)"' '"        return True"'
@@ -555,8 +556,8 @@ py_mutant "a carriage return is a space to the shell" "POLICY-STATE odd space: c
 py_mutant "the marker character is only dropped" "POLICY-STATE (odd space|sed read): marker character" '"[^\\S \\t\\n]|\" + OP"' '"[^\\S \\t\\n]\""'
 py_mutant "the hook input is read in a Windows character set" "POLICY-STATE HOOK input is read as UTF-8" '"read().decode(\"utf-8\")"' '"read().decode(\"latin-1\")"'
 py_mutant "Git's answers are read in a Windows character set" "POLICY-STATE HOOK input is read as UTF-8 in a folder" '"sys.getfilesystemencoding()"' '"\"latin-1\""'
-py_mutant "a byte order mark hides a file's first line" "POLICY-BOM (a policy file|a local rejection)" '"no_mark(data.decode(\"utf-8\"))"' '"data.decode(\"utf-8\")"'
-py_mutant "a byte order mark hides a record's first line on the base branch" "POLICY-BOM a rejection with a byte order mark on the base" '"no_mark(text.decode(\"utf-8\"))"' '"text.decode(\"utf-8\")"'
+py_mutant "a byte order mark hides a file's first line" "POLICY-BOM a policy file with a byte order mark is not malformed" '"no_mark(data.decode(\"utf-8\"))"' '"data.decode(\"utf-8\")"'
+py_mutant "a byte order mark hides a record's first line on the base branch" "POLICY-BOM an approval with a byte order mark on the base" '"no_mark(text.decode(\"utf-8\"))"' '"text.decode(\"utf-8\")"'
 py_mutant "a byte order mark hides what an edit writes" "POLICY-BOM (an approved state|a new package)" '"no_mark(ti.get(\"content\") or \"\")"' '"(ti.get(\"content\") or \"\")"'
 py_mutant "a byte order mark hides what an edit changes" "POLICY-BOM (an edit that approves|a package an edit adds)" '"no_mark(old), no_mark(new)"' '"old, new"'
 py_mutant "a byte order mark hides the validators' piped input" "POLICY-BOM a piped record" '"no_mark(sys.stdin.buffer.read().decode(\"utf-8\"))"' '"sys.stdin.buffer.read().decode(\"utf-8\")"'
@@ -611,7 +612,13 @@ py_mutant "an escape in braces has two digits and a closing brace" "POLICY-STATE
 py_mutant "a carriage return for PowerShell is part of a word in Bash's reading" "POLICY-STATE line break: a PowerShell carriage return" '"cmd.replace(CR, \"\\r\")"' '"cmd"'
 py_mutant "a # after a group in an expansion starts a comment" "POLICY-STATE word before a hash: a group in (arithmetic|an expansion|the head)" '"if doubt or end >= 0 and"' '"if end >= 0 and"'
 py_mutant "a # after a group in a zsh case pattern starts a comment" "POLICY-STATE word before a hash: a group in a zsh case" '"if doubt or end >= 0 and \"\\n\" not in cmd[m.end():end]:"' '"if doubt:"'
-py_mutant "a # after a later case pattern is part of a word" "POLICY-STATE word before a hash: a real comment after a later case" '"r\"((?<=;;)\\s*[^()'\''\\\"\\\\`#;\\n]*\\)#)|\""' '"r\"((?!))|\""'
+py_mutant "a # after a later case pattern is part of a word" "POLICY-STATE word before a hash: a real comment after a later case" '"r\"((?<=;;)(?!&?\\s*esac\\b)\\s*[^()'\''\\\"\\\\`#;\\n]*\\)#)|\""' '"r\"((?!))|\""'
+py_mutant "a # after the end of a case in a substitution starts a comment" "POLICY-STATE word before a hash: the end of a case in a substitution" '"(?!&?\\s*esac\\b)"' '""'
+py_mutant "a # after a case whose arm goes on starts a comment" "POLICY-STATE word before a hash: the end of a case whose arm" '"(?!&?\\s*esac\\b)"' '"(?!\\s*esac\\b)"'
+py_mutant "a # after a case without arms starts a comment" "POLICY-STATE word before a hash: the end of a case without" '"in(?!\\s+esac\\b)\\s+"' '"in\\s+"'
+py_mutant "arguments from a variable are plain words in PowerShell" "POLICY-STATE PowerShell tool: arguments from a variable" '"(?:[({]|(?<![\\w.+-])@)"' '"[({]"'
+py_mutant "any at sign is a value PowerShell works out" "POLICY-STATE PowerShell tool: an at sign inside a word" '"(?:[({]|(?<![\\w.+-])@)"' '"[({@]"'
+py_mutant "a version manager's program is any program" "POLICY-STATE program by path: a version manager" '"|(?:\\.asdf|\\.local/share/mise)/shims"' '""'
 py_mutant "a # after a function's name is part of a word" "POLICY-STATE word before a hash: a real comment after a function" '"|(?:function[ \\t]+)?[\\w-]+[ \\t]*\\([ \\t]*\\)|\""' '"|\""'
 py_mutant "a carriage return belongs to the word that ends a heredoc" "POLICY-STATE heredoc with Windows line endings: none after" '"name = word.rstrip(\"\\r\" + CR)"' '"name = word.rstrip(\"\\r\")"'
 py_mutant "a carriage return in a heredoc's closing word is dropped" "POLICY-STATE odd space: heredoc whose end has a carriage" '"if CR in word and re.compile("' '"if False and re.compile("'
@@ -625,6 +632,10 @@ py_mutant "a path in a substitution counts for the command around it" "POLICY-ST
 py_mutant "sudo -e runs the word after it" "POLICY-STATE prefix: sudo edits" '"assigns.append(\"--edits\")"' '"pass"'
 py_mutant "a glob for the value of an option is one word" "POLICY-STATE prefix: file names for a value of env" '"if re.search(r\"[*?\\[]\", flag + value):"' '"if False:"'
 py_mutant "a glob for timeout's time is one word" "POLICY-STATE prefix: file names for the time" '"re.search(r\"[*?\\[]\", toks.pop(0))"' '"(toks.pop(0) and False)"'
+py_mutant "an empty separator hides an awk program" "POLICY-STATE awk read: an empty separator before" '"(?:[ \\t]+-[Fv][ \\t]*(?:'"'"'[^'"'"']+'"'"'|"' '"(?:[ \\t]+-[Fv][ \\t]*(?:'"'"'[^'"'"']*'"'"'|"'
+py_mutant "a list in braces that never closes is read again and again" "SPEED a long list" '"{([^{},]*,[^{}]*)"' '"{([^{}]*,[^{}]*)"'
+py_mutant "every folder above a path is resolved again" "SPEED a long list" '"if found == real or os.path.lexists(os.path.join(up, \"docs\")) and"' '"if"'
+py_mutant "blank lines are read again from every one of them" "SPEED a long list" '"else)\\b)[^\\S\\n]*(?:function"' '"else)\\b)\\s*(?:function"'
 py_mutant "an awk that only reads is refused" "POLICY-STATE awk read: (lines|a field|with a separator)" '" or toks and AWK_FORM.fullmatch(text) and not runs_program(toks))"' '")"'
 py_mutant "a reader that this command defines is a reader" "POLICY-STATE PowerShell tool: a reader made an alias first" '" or toks[0] in scan.defined):"' '"):"'
 py_mutant "pgrep's pattern is a file" "POLICY-STATE pgrep: a pattern" '", \"pgrep\"}"' '"}"'
@@ -648,7 +659,7 @@ py_mutant "an approved state behind an invisible character passes" "RECORD-SEEN 
 py_mutant "an invisible character hides a rejection" "RECORD-SEEN a rejection with an invisible" '"seen = front_matter(INVISIBLE.sub(\"\", text))"' '"seen = front_matter(text)"'
 py_mutant "an approval counts without its invisible characters" "RECORD-SEEN an approval with an invisible" '"return front_matter(text) if str("' '"return seen if str("'
 py_mutant "an invisible character in a policy key goes unnoticed" "RECORD-SEEN a policy key with an invisible" '"        if hidden:"' '"        if False:"'
-py_mutant "a record in the folder docs/decisions links to is any file" "RECORD-SEEN an approval written into the folder" '"os.path.join(linked, os.path.basename(path)) if linked else path"' '"path"'
+posix_mutant "a record in the folder docs/decisions links to is any file" "RECORD-SEEN an approval written into the folder" '"os.path.join(linked, os.path.basename(path)) if linked else path"' '"path"'
 py_mutant "preflight takes an unreadable file for an empty one" "UNREAD-FILE preflight (names a lockfile it can't read$|says|names a package)" '"        if status == \"unreadable\":\n            findings"' '"        if False:\n            findings"'
 py_mutant "preflight takes an unreadable base lockfile for an empty one" "UNREAD-FILE preflight names a lockfile it can't read at the base" '"if old_status == \"unreadable\" or old is None:"' '"if False:"'
 py_mutant "an install doesn't say which manifest is unread" "UNREAD-FILE an install says" '"if unseen and \"bump\""' '"if False and \"bump\""'

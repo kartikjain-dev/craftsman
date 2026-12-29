@@ -14,12 +14,11 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ### Fixed
 - The dependency guard no longer refuses or asks about some harmless commands: a comment with a quote in it right after a
-  `case` pattern or a function's `()`, a heredoc with Windows line endings but none after its last
-  line, an `awk` in Bash that only prints the
-  policy file or a decision record (`awk 'NR<20' <file>`), `pgrep` with a pattern that names the policy, and a
-  table (`.tsv`, `.json`, `.jsonl` or `.ndjson`) that a script only reads.
+  `case` pattern or a function's `()`, a heredoc at the end of a command with a Windows line ending at only one of its
+  two ends, an `awk` in Bash that only prints the policy file or a decision record (`awk 'NR<20' <file>`), `pgrep` with
+  a pattern that names the policy, and a data file (`.tsv`, `.json`, `.jsonl` or `.ndjson`) that a script only reads.
 - The dependency guard took many seconds for a long command with hundreds of `cd` in it: 28 s for 40 kB, now under a
-  second. Commands nested several levels deep are read about a quarter faster.
+  second.
 - `validate-decision`, `validate-report` and `preflight` name a file they can't read, instead of stopping with an error or
   taking it for an empty one. A notice about a new package says when the manifest it should be compared with can't be read.
 

@@ -832,7 +832,7 @@ SYSTEM_PROGRAM = re.compile(
     r"|/Applications/Xcode[\w.-]*\.app/Contents/Developer/usr)?/s?bin"
     r"|(?:/opt/homebrew|/usr/local|/home/[\w.-]+/\.linuxbrew)/(?:opt|Cellar)/[\w@.+/-]+/(?:bin|gnubin)"
     r"|/nix/store/[\w.+-]+/bin|/usr/lib(?:exec)?/git-core"
-    r"|(?:~|\$HOME|\$\{HOME\}|/Users/[\w.-]+|/home/[\w.-]+)/(?:\.cargo|\.local|\.nix-profile|go)/bin"
+    r"|(?:~|\$HOME|\$\{HOME\}|/Users/[\w.-]+|/home/[\w.-]+)/(?:(?:\.cargo|\.local|\.nix-profile|go)/bin|(?:\.asdf|\.local/share/mise)/shims)"
     r"|(?:[a-z]:|/[a-z])/(?:windows/system32(?:/[\w.]+)*|program files/(?:git/(?:(?:usr|mingw64)/)?bin|powershell/\d+)))/[^/]+$",
     re.I)
 
@@ -1683,8 +1683,9 @@ def split_here_strings(cmd):
         i = end + 3
 
 
-# A program with a risky option next to a value PowerShell works out first: find x ('-delete').
-PS_BUILT = re.compile(r"(?<![\w./-])(?:(?:g?find|rg|ag|bat|git|less|more|view|jq|yq|[gmn]?awk|g?sed)(?:\.exe)?(?=\s)[^\n;|&(){}]*[({@]"
+# A program with a risky option next to a value PowerShell works out first: find x ('-delete') or find x @more. The @ in
+# me@example.com is plain text.
+PS_BUILT = re.compile(r"(?<![\w./-])(?:(?:g?find|rg|ag|bat|git|less|more|view|jq|yq|[gmn]?awk|g?sed)(?:\.exe)?(?=\s)[^\n;|&(){}]*(?:[({]|(?<![\w.+-])@)"
                       r"|g?sort(?:\.exe)?(?=\s)[^\n;|&(){}]*\()", re.I)
 PS_RUNS_TEXT = re.compile(r"\b(iex|invoke-expression)\b|\[scriptblock\]::create|\binvokescript\b", re.I)
 PS_FETCHES = re.compile(r"\b(iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod|start-bitstransfer)\b"
@@ -2434,19 +2435,20 @@ _SED_SCRIPT = r"""[ \t]+(?:\d+(?:,\d+)?[pdq]|'%s'|"(?=[^"$!]*")%s")""" % (_SED_D
 SED_PRINTS = re.compile(r"""(?:(?:/usr)?/bin/)?sed(?:[ \t]+-[nE]+)*(?:%s|(?:[ \t]+-e%s)+)"""
                         r"""(?:[ \t]+(?:(?:~/)?[\w./][\w./-]*|'[\w./][\w ./-]*'|"[\w./][\w ./-]*"))+"""
                         r"""(?:[ \t]+%s2>(?:[ \t]+/dev/null|&[ \t]+1))?""" % (_SED_SCRIPT, _SED_SCRIPT, OP), re.A)
-# An awk whose program is one quoted text, with no option but -F and -v; runs_program() judges the program.
-AWK_FORM = re.compile(r"""(?:(?:/usr)?/bin/)?[gmn]?awk(?:[ \t]+-[Fv][ \t]*(?:'[^']*'|"[^"$`\\!]*"|[\w:,=.;-]+))*"""
-                      r"""[ \t]+(?:'[^']*'|"[^"$`\\!]*")"""
+# An awk whose program is one quoted text, with no option but -F and -v; runs_program() judges the program. No value may be
+# empty: runs_program() never gets to see an empty word, so it would take the next one for the program.
+AWK_FORM = re.compile(r"""(?:(?:/usr)?/bin/)?[gmn]?awk(?:[ \t]+-[Fv][ \t]*(?:'[^']+'|"[^"$`\\!]+"|[\w:,=.;-]+))*"""
+                      r"""[ \t]+(?:'[^']+'|"[^"$`\\!]+")"""
                       r"""(?:[ \t]+(?:(?:~/)?[\w./][\w./-]*|'[\w./][\w ./-]*'|"[\w./][\w ./-]*"))+"""
                       r"""(?:[ \t]+%s2>(?:[ \t]+/dev/null|&[ \t]+1))?""" % OP, re.A)
 # Python takes these for spaces (or, the marker, drops it), but bash, zsh and sh read them as part of a word.
 ODD_SPACE = re.compile(r"[^\S \t\n]|" + OP)
 # A # here looks like the start of a comment, but goes on with the word: after `a\ `, `$((1))` or `b=(1)`. After a
 # subshell where a command starts, `(cd a && ls)#`, after the `()` of a function and after a case pattern it is a comment;
-# zsh reads `echo (a)#` as a word.
+# zsh reads `echo (a)#` as a word. `;; esac)#` is no pattern: it ends a case in a substitution, and the word goes on.
 WORD_HASH = re.compile(r"((?:^|(?<!\\)\n|(?<!\\);|&&|\|\|)[ \t]*(?:(?P<group>\([^()'\"\\`#]*\))|(?:function[ \t]+)?[\w-]+[ \t]*\([ \t]*\)|"
-                       r"case[ \t]+[^\s;&|()'\"\\`#]+[ \t]+in\s+[^()'\"\\`#;\n]*\))#)|"
-                       r"((?<=;;)\s*[^()'\"\\`#;\n]*\)#)|"
+                       r"case[ \t]+[^\s;&|()'\"\\`#]+[ \t]+in(?!\s+esac\b)\s+[^()'\"\\`#;\n]*\))#)|"
+                       r"((?<=;;)(?!&?\s*esac\b)\s*[^()'\"\\`#;\n]*\)#)|"
                        r"((?:\)|(?<!\\)(?:\\\\)*\\[ \t])(?:\\\n)*)#")
 # What may hold a ( ) or a ; that starts no command, open and closed.
 HOLDS = re.compile(r"\$(?:\\\n)*[{(\[]|\((?:\\\n)*\(|[<>=]\(|`")
@@ -2998,7 +3000,7 @@ def loop_rounds(pipes):
     return rounds
 
 
-NAMED_FUNCTION = re.compile(r"(?:^|[;&|{(\n]|\b(?:then|do|else)\b)\s*(?:function\s+(?:\w+:)?([\w.-]+)|([\w.-]+)\s*\(\s*\))", re.I)
+NAMED_FUNCTION = re.compile(r"(?:^|[;&|{(\n]|\b(?:then|do|else)\b)[^\S\n]*(?:function\s+(?:\w+:)?([\w.-]+)|([\w.-]+)\s*\(\s*\))", re.I)
 
 
 def defines(cmd, commands):
@@ -3018,7 +3020,7 @@ def brace_words(word):
     """The words a shell makes of one with {a,b} in it, itself when it has none."""
     out = [word]
     while len(out) <= 64 and not re.search(r"[\s\"']", word):
-        found = next(((i, m) for i, w in enumerate(out) for m in [re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", w)] if m), None)
+        found = next(((i, m) for i, w in enumerate(out) for m in [re.search(r"(?<!\$)\{([^{},]*,[^{}]*)\}", w)] if m), None)
         if not found:
             break
         i, m = found
@@ -3051,7 +3053,7 @@ def records_folder(folder):
     real = up = os.path.realpath(folder)
     while True:
         found = os.path.join(up, "docs", "decisions")
-        if os.path.realpath(found) == real:
+        if found == real or os.path.lexists(os.path.join(up, "docs")) and os.path.realpath(found) == real:
             return found
         if os.path.dirname(up) == up:
             return None

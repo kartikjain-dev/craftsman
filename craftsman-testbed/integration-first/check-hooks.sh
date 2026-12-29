@@ -542,6 +542,9 @@ expect "POLICY-UNREADABLE a policy that sets mode twice is malformed" "$(json_ba
 # A byte order mark, as some Windows tools write it, doesn't hide the first line: reading, at the base, and in an edit.
 BOM=$'\xef\xbb\xbf'; printf '%smode: deny\n' "$BOM" > "$PROJ/.craftsman/integration-policy.yaml"
 expect "POLICY-BOM a policy file with a byte order mark keeps its mode" "$(json_bash 'npm i --ignore-scripts express')" deny "express"
+printf '%smode: warn\n' "$BOM" > "$PROJ/.craftsman/integration-policy.yaml"
+expect "POLICY-BOM a policy file with a byte order mark is not malformed" "$(json_bash 'npm i --ignore-scripts express')" warn "express"
+printf '%smode: deny\n' "$BOM" > "$PROJ/.craftsman/integration-policy.yaml"
 expect "POLICY-BOM lowering the mode of such a file is a denied downgrade" "$(json_write .craftsman/integration-policy.yaml "${BOM}mode: warn")" deny "policy downgrade"
 nopolicy
 RECORD=$'---\nid: 0098\nstate: APPROVED_SPIKE\npackages: [left-pad]\n---\n'
@@ -562,6 +565,9 @@ piped="$(printf 'bad \xff\n' | "$PY" "$GUARD_PY" validate-decision -)"
 case "$piped" in *"not UTF-8"*) ok "POLICY-BOM piped input that is not UTF-8 is reported" ;; *) fail "POLICY-BOM piped input that is not UTF-8 — got: $piped" ;; esac
 record 0060-mark.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
 expect_silent "POLICY-BOM the package is approved before the record with a mark" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')"
+cp "$PROJ/docs/decisions/0060-mark.md" "$PROJ/plain"; { printf '%s' "$BOM"; cat "$PROJ/plain"; } > "$PROJ/docs/decisions/0060-mark.md"; publish
+expect_silent "POLICY-BOM an approval with a byte order mark on the base branch counts" "$(json_bash 'npm i --ignore-scripts ms@2.1.3')"
+mv "$PROJ/plain" "$PROJ/docs/decisions/0060-mark.md"; publish
 mkdir -p "$PROJ/bumped"; echo '{"dependencies": {"ms": "2.1.3"}}' > "$PROJ/bumped/package.json"
 BUMP="$(json_edit bumped/package.json '"ms": "2.1.3"' '"ms": "3.0.0"')"
 printf 'caf\xe9\n' > "$PROJ/docs/decisions/0061-unread.md"
@@ -672,7 +678,7 @@ printf '{"packages": {}} \xe9' > "$PROJ/unread/package-lock.json"
 unread() { (cd "$PROJ/unread" && "$PY" "$GUARD_PY" "$@" 2>&1); }
 says() { case "$2" in *"$3"*) ok "$1" ;; *) fail "$1 — got: $2" ;; esac; } # <label> <text> <part it must have>
 pf="$(unread preflight .)"; rc=$?
-says "UNREAD-FILE preflight names a lockfile it can't read" "$rc $pf" "1 "
+says "UNREAD-FILE preflight fails on a lockfile it can't read" "exit $rc." "exit 1."
 says "UNREAD-FILE preflight says what is wrong with the lockfile" "$pf" "package-lock.json can't be read; save it as UTF-8 text"
 git -C "$PROJ/unread" add -A; git -C "$PROJ/unread" -c user.name=t -c user.email=t@example.invalid commit -qm a
 git -C "$PROJ/unread" update-ref refs/remotes/origin/main HEAD
@@ -701,6 +707,14 @@ s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.lo
 t = time.process_time(); g.packages_from_bash("(cd a && ls)# x\n" * 640); t = time.process_time() - t
 print("in time" if t < 3 else "too slow: %.1f s" % t)' "$GUARD_PY" 2>&1)"
 says "SPEED 10 kB of short groups are read in under 3 s" "$spent" "in time"
+spent="$("$PY" -c 'import importlib.util as u, sys, time
+s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
+t = time.process_time()
+for long in ("rm {" + "a," * 20000, "rm " + "a/" * 2000, "rm x" + "\r\n" * 8000):
+    g.packages_from_bash(long)
+t = time.process_time() - t
+print("in time" if t < 3 else "too slow: %.1f s" % t)' "$GUARD_PY" 2>&1)"
+says "SPEED a long list in braces, a long path and many blank lines are read in under 3 s" "$spent" "in time"
 record 0060-lock.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
 mkdir -p "$PROJ/locked"; echo "{}" > "$PROJ/locked/package.json"; echo '{"packages": {' > "$PROJ/locked/package-lock.json"
 expect "UNREAD-FILE an approval doesn't count beside a lockfile that can't be read" "$(json_bash 'cd locked && npm i --ignore-scripts ms@2.1.3')" warn "package-lock.json can't be read as JSON"
@@ -1346,6 +1360,9 @@ DENY|word before a hash: a group in an expansion|echo ${x:-;(a)# }; rm @P
 DENY|word before a hash: a group in the head of a for|for ((i=0;(i<1)# ;i++)); do :; done; rm @P
 DENY|word before a hash: a group on a continued line|echo a >\u005c\n(a)# ; rm @P
 DENY|word before a hash: a group in a zsh case pattern|case 'a#' in\n  (a)#) rm @P;;\nesac
+DENY|word before a hash: the end of a case in a substitution|echo a$(case x in a) echo 1;; *) echo 2;; esac)#b && rm @P
+DENY|word before a hash: the end of a case whose arm goes on|echo a$(case x in a) echo 1;;& esac)#b && rm @P
+DENY|word before a hash: the end of a case without arms|echo a$(case y in b) :;; esac; case x in esac)#b && rm @P
 SILENT|word before a hash: a real comment after a group with a quote|(cd app && ls)# isn't (it)\ncat @P
 SILENT|word before a hash: a real comment after a case pattern|case x in a)# it's\n:;;\nesac; cat README.md
 SILENT|word before a hash: a real comment after a later case pattern|case x in a) :;;\nb)# it's\n:;;\nesac; cat README.md
@@ -1363,6 +1380,8 @@ DENY|PowerShell on standard input: a here-string|pwsh -c - <<< 'Remove-Item @P'
 SILENT|PowerShell on standard input: a read|pwsh -c - <<< 'Get-Content README.md'
 DENY|PowerShell tool: a value in brackets for find|find @D ('-delete')
 DENY|PowerShell tool: a value in brackets for rg|rg mode ('--pre=x') @P
+DENY|PowerShell tool: arguments from a variable for find|find @D @more
+SILENT|PowerShell tool: an at sign inside a word|git log --author=me@example.com -- @P
 SILENT|PowerShell tool: a quoted bracket for find|find @D '(' -name x ')'
 SILENT|PowerShell tool: brackets around a read|(git log --oneline @P).count
 DENY|program by path: in this folder|./cat @P
@@ -1371,6 +1390,7 @@ DENY|program by path: a prefix|./env cat @P
 DENY|program by path: started by find|find . -name x -exec ./cat @P ';'
 SILENT|program by path: the system's|/bin/cat @P
 SILENT|program by path: a package manager's|/opt/homebrew/bin/rg mode @P
+SILENT|program by path: a version manager's|~/.asdf/shims/jq . @P
 SILENT|program by path: Git for Windows|"C:/Program Files/Git/usr/bin/cat.exe" @P
 DENY|prefix: sudo edits files|sudo -e cat @P
 DENY|prefix: sudo edits files, letters together|sudo -ne cat @P
@@ -1384,6 +1404,11 @@ SILENT|glob before a redirect: a read|cat *>/dev/null @P
 SILENT|awk read: lines by number|awk 'NR<20' @P
 SILENT|awk read: a field|awk '/^mode/ {print $2}' @P
 SILENT|awk read: with a separator|awk -F ': ' 'NR==1 {print $2; exit}' @P 2>/dev/null
+DENY|awk read: an empty separator before a program that writes|awk -F '' '{print > "@P"}' @P
+DENY|awk read: an empty separator in double quotes|awk -F "" '{system("rm x")}' @P
+DENY|awk read: an empty variable before a program that writes|awk -v '' '{print | "sh"}' @P
+DENY|awk read: an empty program|awk '' @P
+OTHER|record: an awk with an empty separator that writes|awk -F '' '{print > "x"}' docs/decisions/0001-x.md
 DENY|awk read: writes a file|awk '{print > "x"}' @P
 DENY|awk read: starts a program|awk '{system("rm x")}' @P
 DENY|awk read: a variable in the program|awk "$X" @P
