@@ -31,15 +31,17 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   in an expansion or in a zsh `case` pattern. In text for `cmd` it now takes a single quote and a `#` as ordinary
   characters, and it reads a command glued to the switch (`cmd /c"npm ci"`) and one that PowerShell gets as a
   here-string.
+- The dependency guard missed a program that stands after a substitution or an expansion with a space in it, such as
+  `TOKEN=$(cat .token) npm ci` or `npm --prefix $(git rev-parse --show-toplevel) ci`. It now sees it.
 - Reading the policy file counts as harmless only with the real reader. The guard now refuses one given by another path
-  (`./cat <policy>`), one behind `sudo -e` or behind a pattern the shell fills in (`env -u * cat <policy>`), and one
-  that the same command makes an alias or a function. In PowerShell it also refuses a value in brackets for a program
-  that can write (`find <folder> ('-delete')`).
+  (`./cat <policy>`), and one behind `sudo -e` or behind a pattern the shell fills in (`env -u * cat <policy>`). In
+  PowerShell it now also refuses one that the same command makes an alias or a function, and a value in brackets for a
+  program that can write (`find <folder> ('-delete')`).
 - The guard now asks when `rm`, `mv`, `chmod` and the like get a pattern that also matches the policy's folder, such as
   `rm -r .cr*`. For a command that removes, moves, puts back or writes what it is given, a list in braces that names the
-  folder, as in `rm -r {dist,.craftsman}`, now counts as naming it.
-- Changing a decision record is now noticed when the command runs in the folder above it, when `docs/decisions` is a link to
-  another folder, and with `git restore`.
+  folder or a decision record, as in `rm -r {dist,.craftsman}`, now counts as naming it.
+- Changing a decision record is now noticed when `docs/decisions` is a link to another folder, with `git restore`, and from
+  the folder above it with `rm`, `mv` and the like, `git rm`, `mv`, `restore` or `checkout`, or a write.
 - An edit could make a rejection count for less without a question: by moving it to another ecosystem, by putting back the
   version on the base branch when an approval follows it there, or with an old text that isn't in the file. The guard now asks. A
   rejection whose `ecosystem` the guard doesn't know, such as `node`, now counts for every ecosystem instead of none.

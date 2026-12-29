@@ -194,7 +194,8 @@ PowerShell tools. In every mode, warn and off included:
   included) or an unreadable one that isn't the base's, a pattern that takes in `.craftsman/` for `rm`,
   `mv`, `chmod` and the like (`rm -r .cr*`), writing an
   approved state into a decision record, an edit that takes back a rejection or replaces text the record doesn't have,
-  Bash changes under `docs/decisions/` (also from the folder above it, or through a link to it),
+  Bash changes under `docs/decisions/` (also through a link to it, and from the folder above it with `rm`, `mv` and the
+  like, `git rm`, `mv`, `restore` or `checkout`, or a write),
   changing `origin` with `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
   lookalike names, private names from a public index, non-default registries, direct URL installs,
   new `package.json` lifecycle scripts, outbound uploads, an env base ref that isn't the base commit;
@@ -208,7 +209,9 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 
 **(c) Not enforced by the hook — needs a host control:**
 - **Variables, aliases, functions, script files and other encodings** (`$CMD`, `alias i='npm i'`,
-  `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), `npm pkg set`, vendored copies,
+  `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), a program or subcommand that a substitution or a variable
+  names or stands before (`$(which npm) ci`, `npm $ARGS ci`), an install after `X+=1` or `X[0]=1`, or one that `echo`
+  or `printf` pipes to a shell, `npm pkg set`, vendored copies,
   unrecognised installers and wrappers it doesn't know (`su -c`, `parallel`, `watch`, `docker exec`,
   `npm run` scripts …), and a subshell in double quotes that starts like arithmetic (`"$((cmd) )"`).
   Control: the **Claude Code sandbox** (default-deny network, no writes outside the project) so
@@ -264,9 +267,11 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   guard reads only a part of the lists in a word when they make more than 64 words (`{a,b}{c,d}…`) or thousands of
   copies of a long one, or when a list has a `$(…)`, a quoted brace or a `${…}` with a space in it. Control: the
   sandbox's write rules.
-- **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`): the
-  command doesn't name the records. A rejection that isn't merged yet can be lost this way; approvals come from the
-  base commit, so none can be gained. Control: merge the rejection; the sandbox's write rules.
+- **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`), or from
+  that folder with a command that 7(a) doesn't list (`cd docs && git clean -fd decisions`, `find decisions … -delete`,
+  `prettier --write decisions/*.md`): the command doesn't name the records. A rejection that isn't merged yet can be
+  lost this way; approvals come from the base commit, so none can be gained. Control: merge the rejection; the
+  sandbox's write rules.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,

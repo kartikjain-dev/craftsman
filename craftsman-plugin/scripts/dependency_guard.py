@@ -562,6 +562,9 @@ CASE_HEAD = re.compile(r"^(case\s+\S+\s+in)\s+\S", re.S)
 # "exact" and "exact-old" also take no backslash for a Windows separator, and \x{...} the way Bash does: any number of
 # digits, of which the last two count, with or without the closing brace.
 ESCAPES = [""]
+# True while each $(...), `...` or ${...} with a space in it is read as one word, `$()`: split at that space, it hides the
+# program after it (`TOKEN=$(cat file) npx x`). What it names is left to the first reading.
+ONE_WORD = [False]
 ANSI_C = re.compile(r"\\(x\{0*[0-9A-Fa-f]{1,2}\}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|C-.|.)", re.S)
 ANSI_C_EXACT = re.compile(ANSI_C.pattern.replace(r"x\{0*[0-9A-Fa-f]{1,2}\}", r"x\{[0-9A-Fa-f]+\}?"), re.S)
 ANSI_LETTERS = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
@@ -584,6 +587,11 @@ def ansi_c(m):
 
 
 GROUP_WORDS = {"while", "until", "if", "then", "else", "elif", "do", "!", "time", "{"}  # may stand before a ( ) group
+
+
+def one_word(text):
+    """A $(...), `...` or ${...}, as `$()` when ONE_WORD is on and a space in it would split the word it stands in."""
+    return "$()" if ONE_WORD[0] and re.search(r"\s", text) else text
 
 
 def shell_parts(cmd, powershell=False, state=None):
@@ -658,15 +666,20 @@ def shell_parts(cmd, powershell=False, state=None):
         if c == "$" and cmd[i + 1:i + 2] == "(" and cmd[i + 2:i + 3] != "(":
             body, j = _balanced(cmd, i + 2)
             nested.append(body)
-            cur.append(cmd[i:j])
+            cur.append(one_word(cmd[i:j]))
             i = j
             continue
         if c == "`":
             j = cmd.find("`", i + 1)
             j = n if j < 0 else j
             nested.append(cmd[i + 1:j])
-            cur.append(cmd[i:j + 1])
+            cur.append(one_word(cmd[i:j + 1]))
             i = j + 1
+            continue
+        whole = WHOLE_EXPANSION.match(cmd, i) if ONE_WORD[0] and cmd[i:i + 2] == "${" else None
+        if whole:
+            cur.append(one_word(whole.group()))
+            i = whole.end()
             continue
         if q == '"':
             cur.append(c)
@@ -2466,6 +2479,10 @@ HOLDS_CLOSED = re.compile(r"\$\{[^{}'\"\\`]*\}|\$\[[^\[\]'\"\\`]*\]|\(\([^()'\"\
 WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|\{[^{}'"\\]*\})*\}""", re.S)
 
 
+# A substitution or an expansion that may have a space in it.
+SPACED = re.compile(r"(?:\$[({]|`)(?:(?!\$[({])[^)}`\s])*\s")
+
+
 def word_hashes(cmd):
     """The command with each # that goes on with a word marked. One that may be either, because an expansion,
     arithmetic or an array is still open before it or a zsh case pattern goes on after it, counts as part of the word."""
@@ -2507,20 +2524,32 @@ def as_shell_reads(cmd, powershell):
     return word_hashes(ODD_SPACE.sub(lambda m: CR if m.group() == "\r" else "\u2423", re.sub(r"\*(?=>)", "* ", cmd)))
 
 
-def read_again(cmd, scan, depth, powershell, escapes):
+def read_again(cmd, scan, depth, powershell, escapes, one_word=False):
     """Judge another reading of a command too. What both find counts, so this can only add to it."""
     other, found = copy.copy(scan), ("pkgs", "runners", "project_installs")
     other.said, other.judged = as_shell_reads(scan.said, False), set()
     for name in found:
         setattr(other, name, [])
-    before, ESCAPES[0] = ESCAPES[0], escapes
+    before, ESCAPES[0], ONE_WORD[0] = ESCAPES[0], escapes, one_word
     try:
         packages_from_bash(cmd, other, depth, powershell)
     finally:
-        ESCAPES[0] = before
+        ESCAPES[0], ONE_WORD[0] = before, False
     for name in found:
         mine = getattr(scan, name)
         mine += [x for x in getattr(other, name) if x not in mine]
+
+
+@functools.lru_cache(maxsize=256)
+def bodies_run(cmd, heads, escapes):
+    """Which heredocs of a text, opened on the lines `heads`, may run. The first reading says so for the second one too,
+    where `$()` could be any file."""
+    one, ONE_WORD[0] = ONE_WORD[0], False
+    try:
+        everything = list(all_pipes(cmd))
+        return tuple(may_run(head, everything) for head in heads)
+    finally:
+        ONE_WORD[0] = one
 
 
 def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
@@ -2551,7 +2580,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     else:
         cmd, docs = split_heredocs(cmd)
         moves = re.search(r"\b(cd|chdir|pushd|popd)\b", cmd) or TARGET_SET.search(cmd)
-        everything = list(all_pipes(cmd)) if docs else []
+        runs = bodies_run(cmd, tuple(head for head, _, _ in docs), ESCAPES[0]) if docs else ()
         # A body runs where the command that reads it stands: the one with its << on it, after
         # every cd before it in the whole text. The nth body belongs to the nth <<; when the
         # counts disagree (a heredoc inside a substitution), it may be read in any of them.
@@ -2567,7 +2596,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 scan.floor("ask", "unparsed heredoc: shells disagree on where it ends, so the guard can't tell which "
                                   "lines are commands")
             cmds = [simple(t)[:2] for pipe in shell_parts(head) for t, _ in pipe]
-            if may_run(head, everything):
+            if runs[k]:
                 here, course = scan.dirs, scan.course
                 scan.dirs = list(here) + [None] if moves or any(moved_by(a, here) != here for _, a in cmds) else here
                 scan.course = spots[k] if len(spots) == len(docs) else any_spot
@@ -2669,6 +2698,10 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan.dirs, scan.course, scan.reading, scan.steady = entry_dirs, entry_course, outer_reading, outer_steady
     if state["open"] and depth == 0:
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
+    if ONE_WORD[0]:
+        return scan
+    if not depth and SPACED.search(typed):
+        read_again(typed, scan, depth, powershell, ESCAPES[0], True)
     first = not ESCAPES[0] and not powershell and "\\" in typed
     again, escaped = as_shell_reads(typed, powershell), first and "$'" in typed
     old = escaped and re.search(r"\\[uU]", typed)
@@ -2723,6 +2756,8 @@ def validates(toks):
 
 
 FIND_CMDS = ("find", "gfind")
+# The options of find and fd that run the command after them.
+FIND_RUNS = ("-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch")
 # The find options that only select or print names to stdout: anything else (-exec, -delete, -fprint, -fls,
 # an option this list does not know) makes the find count as more than a read.
 FIND_READS = {"-empty", "-readable", "-writable", "-executable", "-nouser", "-nogroup", "-prune", "-depth", "-xdev",
@@ -2962,7 +2997,7 @@ def steady(text, nested, toks, assigns, redirs, depth):
 
 def steady_line(cmd, depth):
     """Every command of a whole text is steady()."""
-    return steady_text(cmd, depth, ESCAPES[0])
+    return steady_text(cmd, depth, (ESCAPES[0], ONE_WORD[0]))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -3193,8 +3228,10 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
     writes = bash_write_targets(toks, redirs, here)
     # The words of a list in braces count where the command removes, moves, puts back or writes what they name, not in
     # `mkdir -p docs/{decisions,plans}` or `tar --exclude={node_modules,.craftsman}`.
-    changes = toks[0] in REMOVES or sub in ("rm", "mv", "restore", "checkout", "clean", "stash") or toks[0] in scan.defined or \
-        toks[0] in ("find", "fd", "gfind") and any(t == "-delete" or _base(t) in REMOVES for t in toks)
+    changes = toks[0] in REMOVES or sub in ("rm", "mv", "restore", "checkout", "clean") or toks[0] in scan.defined or \
+        sub == "stash" and git_subcommand(toks)[1][:1] not in (["list"], ["show"]) or toks[0] in ("find", "fd", "gfind") and any(
+            t == "-delete" or t in FIND_RUNS and any(_base(w) in REMOVES for w in strip_prefix(toks[i + 1:i + 20])[0][:1])
+            for i, t in enumerate(toks))
     spelled = named + [t for word in (named if changes else writes) for t in brace_words(word)]
     refs_policy = on_policy(spelled + settings)
     refs_decisions = any(re.search(r"(^|[^\w.-])docs/decisions(/|$)", canon(t)) for t in spelled)
@@ -3232,8 +3269,9 @@ def classify(toks, assigns, scan, depth, redirs=(), read_only_pipe=True, text=No
         if sub:  # git -C docs rm ...
             for v in [v for t, v in zip(before_sub, toks[1:]) if t == "-C"][:MAX_DIRS]:
                 led = settle([x for d in led for x in places(d, v, scan.said)], [None])[:MAX_DIRS]
-        operand = [] if staging else [t for t in (git_subcommand(toks)[1] if moves else toks[1:] if toks[0] in REMOVES else [])
-                                      if not t.startswith("-")]
+        args = [] if staging else git_subcommand(toks)[1] if moves else toks[1:] if toks[0] in REMOVES else []
+        operand = [t for i, t in enumerate(args) if not t.startswith("-") and not (  # the name of a branch is no path
+            sub in ("checkout", "restore") and i and args[i - 1] in ("-b", "-B", "--orphan", "-s", "--source"))]
         if not refs_policy and any(takes_policy_folder(t, led) for t in (operand if sub in ("", "rm", "mv") else [])):
             scan.floor("ask", "policy folder: a pattern in `%s` also matches .craftsman, which holds the integration policy. Name "
                               "the files instead" % " ".join(toks)[:100])
