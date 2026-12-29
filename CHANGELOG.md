@@ -9,6 +9,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-29
+
 ### Changed
 - The launch audit helper stops reading after 16 MB in one run and lists what it didn't check as `unknown`.
 
