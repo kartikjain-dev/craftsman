@@ -10,8 +10,8 @@ description: Which tools and systems Craftsman is tested on, what is unknown, an
 
 | Tool | Status | What works | What does not |
 |---|---|---|---|
-| Claude Code | Supported. Install, component list, uninstall and update tested with 2.1.356 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-29; the same without the update on macOS 27.2.1, 2026-12-23 | Agents, skills, slash commands, hooks and MCP servers are all registered. Hook behavior has its own tests. Connecting to the MCP servers is not tested | |
-| Codex CLI | Supported through an export. Export, skill loading and uninstall tested with 0.179.0 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-29, and on macOS 27.2.1, 2026-12-23 | Skills, and agents as custom agent files. The test confirms the agent files are written, not that Codex runs them | Hooks and slash commands, so none of the guards run |
+| Claude Code | Supported. Install, component list, uninstall and update tested with 2.1.356 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-30; the same without the update on macOS 27.2.1, 2026-12-23 | Agents, skills, slash commands, hooks and MCP servers are all registered. Hook behavior has its own tests. Connecting to the MCP servers is not tested | |
+| Codex CLI | Supported through an export. Export, skill loading and uninstall tested with 0.179.0 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-30, and on macOS 27.2.1, 2026-12-23 | Skills, and agents as custom agent files. The test confirms the agent files are written, not that Codex runs them | Hooks and slash commands, so none of the guards run |
 | OpenCode, GitHub Copilot, Gemini CLI | Not supported, not tested | Their documentation says they read skills from `~/.agents/skills`, where the Codex export puts them | Agents, hooks and commands are not exported |
 | Cursor | Not supported, unknown | | |
 
@@ -22,8 +22,8 @@ The third row was read on 2026-12-22 in the documentation of [OpenCode](https://
 | System | Install | Hooks and scripts |
 |---|---|---|
 | macOS | Tested, see above | Tested on every change |
-| Linux | Tested on a hosted Ubuntu runner, 2026-12-29 | Last passing hosted run: 2026-12-29 |
-| Windows | Tested on a hosted Windows Server 2025 runner, 2026-12-29. Needs Git for Windows | Last passing hosted run: 2026-12-29 |
+| Linux | Tested on a hosted Ubuntu runner, 2026-12-30 | Last passing hosted run: 2026-12-30 |
+| Windows | Tested on a hosted Windows Server 2025 runner, 2026-12-30. Needs Git for Windows | Last passing hosted run: 2026-12-30 |
 
 ## Repeat the install test
 
