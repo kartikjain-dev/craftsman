@@ -562,12 +562,6 @@ CASE_HEAD = re.compile(r"^(case\s+\S+\s+in)\s+\S", re.S)
 # "exact" and "exact-old" also take no backslash for a Windows separator, and \x{...} the way Bash does: any number of
 # digits, of which the last two count, with or without the closing brace.
 ESCAPES = [""]
-# True while each $(...), `...` or ${...} with a space in it is read as one word, `$()`: split at that space, it hides the
-# program after it (`TOKEN=$(cat file) npx x`). What it names is left to the first reading.
-ONE_WORD = [False]
-REPO_ROOT = "$(git rev-parse --show-toplevel)"
-# $(pwd), ${X} or `pwd`: nothing in it can split a word.
-PLAIN = re.compile(r"\$\([^\s(){}`$'\"\\]*\)|\$\{[^\s(){}`$'\"\\]*\}|(?<!\\)`[^\s`$'\"\\]*`")
 ANSI_C = re.compile(r"\\(x\{0*[0-9A-Fa-f]{1,2}\}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|C-.|.)", re.S)
 ANSI_C_EXACT = re.compile(ANSI_C.pattern.replace(r"x\{0*[0-9A-Fa-f]{1,2}\}", r"x\{[0-9A-Fa-f]+\}?"), re.S)
 ANSI_LETTERS = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
@@ -590,14 +584,6 @@ def ansi_c(m):
 
 
 GROUP_WORDS = {"while", "until", "if", "then", "else", "elif", "do", "!", "time", "{"}  # may stand before a ( ) group
-
-
-def one_word(text, quoted):
-    """A $(...), `...` or ${...}, as `$()` when ONE_WORD is on and a space in it would split the word it stands in. The root
-    of the repository stays: resolve_dir() knows it, and an approval may depend on it."""
-    if not ONE_WORD[0] or not re.search(r"\s", text) or quoted and '"' not in text:
-        return text
-    return '"%s"' % text if text == REPO_ROOT and not quoted else "$()"
 
 
 def shell_parts(cmd, powershell=False, state=None):
@@ -672,20 +658,15 @@ def shell_parts(cmd, powershell=False, state=None):
         if c == "$" and cmd[i + 1:i + 2] == "(" and cmd[i + 2:i + 3] != "(":
             body, j = _balanced(cmd, i + 2)
             nested.append(body)
-            cur.append(one_word(cmd[i:j], q))
+            cur.append(cmd[i:j])
             i = j
             continue
         if c == "`":
             j = cmd.find("`", i + 1)
             j = n if j < 0 else j
             nested.append(cmd[i + 1:j])
-            cur.append(one_word(cmd[i:j + 1], q))
+            cur.append(cmd[i:j + 1])
             i = j + 1
-            continue
-        whole = WHOLE_EXPANSION.match(cmd, i) if ONE_WORD[0] and cmd[i:i + 2] == "${" else None
-        if whole:
-            cur.append(one_word(whole.group(), q))
-            i = whole.end()
             continue
         if q == '"':
             cur.append(c)
@@ -1027,7 +1008,7 @@ FUNCTION = re.compile(r"(?:^|[;&|{\n])\s*[\w-]+\s*\(\s*\)")
 def resolve_dir(base, path):
     """`path` as `cd` or a --prefix flag sees it from `base`, links resolved;
     None when the text doesn't settle it."""
-    if path == REPO_ROOT and base:
+    if re.match(r"^\$\(git rev-parse --show-toplevel\)$", path or "") and base:
         return os.path.realpath(find_root(base))
     if base is None or base == STRICT or not path or path == "-" or re.search(r"[$`*?\[{%]", path):
         return None
@@ -1776,18 +1757,6 @@ def simple_part(text, nested):
     return simple(text)
 
 
-SUBSTITUTED = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|/dev/fd/63")
-
-
-def given_to(text, nested, toks, redirs):
-    """The substitutions whose output a command gets, as a word or as its input. One in an assignment before it only
-    sets a variable: `T=$(curl ...) node a.js` runs a.js. The first reading counts those too, as it always has."""
-    if not ONE_WORD[0] or text.startswith(OP):
-        return nested
-    count = sum(len(SUBSTITUTED.findall(w)) for w in toks[1:] + [target for _, target in redirs])
-    return nested[-count:] if count else []
-
-
 def _has_fetch_or_decode(body, depth):
     if depth > MAX_DEPTH:
         return True
@@ -2497,9 +2466,14 @@ HOLDS_CLOSED = re.compile(r"\$\{[^{}'\"\\`]*\}|\$\[[^\[\]'\"\\`]*\]|\(\([^()'\"\
 WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|\{[^{}'"\\]*\})*\}""", re.S)
 
 
+COMMENT_LINE = re.compile(r"[ \t]*#")
+
+
 def word_hashes(cmd):
     """The command with each # that goes on with a word marked. One that may be either, because an expansion,
     arithmetic or an array is still open before it or a zsh case pattern goes on after it, counts as part of the word."""
+    cmd = WHOLE_EXPANSION.sub(lambda m: m.group() if COMMENT_LINE.match(cmd, cmd.rfind("\n", 0, m.start()) + 1) else
+                              re.sub(r"(?<=\s)#", "\u2423#", m.group()), cmd)
     at, doubt, cases = 0, False, False
 
     def mark(m):
@@ -2537,32 +2511,20 @@ def as_shell_reads(cmd, powershell):
     return word_hashes(ODD_SPACE.sub(lambda m: CR if m.group() == "\r" else "\u2423", re.sub(r"\*(?=>)", "* ", cmd)))
 
 
-def read_again(cmd, scan, depth, powershell, escapes, one_word=False):
+def read_again(cmd, scan, depth, powershell, escapes):
     """Judge another reading of a command too. What both find counts, so this can only add to it."""
     other, found = copy.copy(scan), ("pkgs", "runners", "project_installs")
     other.said, other.judged = as_shell_reads(scan.said, False), set()
     for name in found:
         setattr(other, name, [])
-    before, ESCAPES[0], ONE_WORD[0] = ESCAPES[0], escapes, one_word
+    before, ESCAPES[0] = ESCAPES[0], escapes
     try:
         packages_from_bash(cmd, other, depth, powershell)
     finally:
-        ESCAPES[0], ONE_WORD[0] = before, False
+        ESCAPES[0] = before
     for name in found:
         mine = getattr(scan, name)
         mine += [x for x in getattr(other, name) if x not in mine]
-
-
-@functools.lru_cache(maxsize=256)
-def bodies_run(cmd, heads, escapes):
-    """Which heredocs of a text, opened on the lines `heads`, may run. The first reading says so for the second one too,
-    where `$()` could be any file."""
-    one, ONE_WORD[0] = ONE_WORD[0], False
-    try:
-        everything = list(all_pipes(cmd))
-        return tuple(may_run(head, everything) for head in heads)
-    finally:
-        ONE_WORD[0] = one
 
 
 def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
@@ -2593,7 +2555,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     else:
         cmd, docs = split_heredocs(cmd)
         moves = re.search(r"\b(cd|chdir|pushd|popd)\b", cmd) or TARGET_SET.search(cmd)
-        runs = bodies_run(cmd, tuple(head for head, _, _ in docs), ESCAPES[0]) if docs else ()
+        everything = list(all_pipes(cmd)) if docs else []
         # A body runs where the command that reads it stands: the one with its << on it, after
         # every cd before it in the whole text. The nth body belongs to the nth <<; when the
         # counts disagree (a heredoc inside a substitution), it may be read in any of them.
@@ -2609,7 +2571,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 scan.floor("ask", "unparsed heredoc: shells disagree on where it ends, so the guard can't tell which "
                                   "lines are commands")
             cmds = [simple(t)[:2] for pipe in shell_parts(head) for t, _ in pipe]
-            if runs[k]:
+            if may_run(head, everything):
                 here, course = scan.dirs, scan.course
                 scan.dirs = list(here) + [None] if moves or any(moved_by(a, here) != here for _, a in cmds) else here
                 scan.course = spots[k] if len(spots) == len(docs) else any_spot
@@ -2683,7 +2645,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 scan.floor("deny", "remote or decoded execution: a shell runs piped code in a command that also "
                                    "downloads or decodes something")
             if nested and (toks and toks[0] in INTERPRETERS or re.match(r"""^["']?(\$\(|`)""", text)) and \
-                    any(_has_fetch_or_decode(b, depth + 1) for b in given_to(text, nested, toks, redirs)):
+                    any(_has_fetch_or_decode(b, depth + 1) for b in nested):
                 scan.floor("deny", "remote or decoded execution: `%s` runs code from a download or a decoder "
                                    "(command or process substitution)" % (toks or ["$("])[0])
             if toks and uploads(toks, redirs, n > 0):
@@ -2711,12 +2673,6 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan.dirs, scan.course, scan.reading, scan.steady = entry_dirs, entry_course, outer_reading, outer_steady
     if state["open"] and depth == 0:
         scan.floor("ask", "unparsed command: a quote never closes, so the guard can't tell what this runs")
-    if ONE_WORD[0]:
-        return scan
-    rest = "" if depth else PLAIN.sub("", typed)
-    spaced = re.search(r"\$[({]|`", rest)
-    if spaced and re.search(r"\s", rest[spaced.end():]):
-        read_again(typed, scan, depth, powershell, ESCAPES[0], True)
     first = not ESCAPES[0] and not powershell and "\\" in typed
     again, escaped = as_shell_reads(typed, powershell), first and "$'" in typed
     old = escaped and re.search(r"\\[uU]", typed)
@@ -3012,7 +2968,7 @@ def steady(text, nested, toks, assigns, redirs, depth):
 
 def steady_line(cmd, depth):
     """Every command of a whole text is steady()."""
-    return steady_text(cmd, depth, (ESCAPES[0], ONE_WORD[0]))
+    return steady_text(cmd, depth, ESCAPES[0])
 
 
 @functools.lru_cache(maxsize=4096)

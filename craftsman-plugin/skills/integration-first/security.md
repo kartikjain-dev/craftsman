@@ -210,9 +210,10 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 **(c) Not enforced by the hook — needs a host control:**
 - **Variables, aliases, functions, script files and other encodings** (`$CMD`, `alias i='npm i'`,
   `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), a program or subcommand that a substitution or a variable
-  names or stands before (`$(which npm) ci`, `npm $ARGS ci`), an install after `X+=1` or `X[0]=1`, after arithmetic with
-  text attached (`T=$((60 * 5))s npm ci`) or before the subcommand, or after a substitution that is escaped in double
-  quotes for another shell (`bash -c "npm --prefix \$(cat f) ci"`), or one that `echo`
+  names (`$(which npm) ci`, `npm $ARGS ci`), a program or subcommand in the same command after a substitution, an
+  expansion or arithmetic that has a space in it and stands outside double quotes or has quotes in it
+  (`TOKEN=$(cat .token) npm ci`, `npm --prefix $(git rev-parse --show-toplevel) ci`; with double quotes around the
+  `$(…)` the guard sees both), an install after `X+=1` or `X[0]=1`, or one that `echo`
   or `printf` pipes to a shell, `npm pkg set`, vendored copies,
   unrecognised installers and wrappers it doesn't know (`su -c`, `parallel`, `watch`, `docker exec`,
   `npm run` scripts …), and a subshell in double quotes that starts like arithmetic (`"$((cmd) )"`).
