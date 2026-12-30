@@ -11,6 +11,7 @@ from unicodedata import normalize
 from urllib.parse import quote, unquote
 
 MAX_BYTES = 512 * 1024
+MAX_TOTAL = 32 * MAX_BYTES  # for all files of one audit together
 MAX_FILES = 200
 MAX_EVIDENCE = 20
 JUNCTION = 0xA0000003  # a Windows folder link, which Python reports as a folder
@@ -177,16 +178,23 @@ def inspect_path(root, relative):
     return "observed" if "file" in found else "unknown" if "unknown" in found else "missing"
 
 
+spent = [0]  # bytes read so far; audit() starts at 0
+
+
 def read(root, relative):
-    """(status, text). A folder, a link, or a large, binary or unreadable file is unknown, never guessed."""
+    """(status, text). A folder, a link, or a large, binary or unreadable file is unknown, never guessed.
+    So is any file once the audit has read MAX_TOTAL."""
     status = locate(root, relative)
     if status != "observed":
         return status, ""
+    if spent[0] >= MAX_TOTAL:
+        return "unknown", ""
     try:
         with open(root / relative, "rb") as handle:
             data = handle.read(MAX_BYTES + 1)
     except OSError:
         return "unknown", ""
+    spent[0] += len(data)
     if len(data) > MAX_BYTES or b"\0" in data:  # UTF-16 or not text
         return "unknown", ""
     return "observed", data.decode("utf-8-sig", "replace").replace("\r\n", "\n")
@@ -604,6 +612,7 @@ def audit(root):
     root = Path(root)
     if not root.is_dir():
         raise ValueError("repository directory is unavailable")
+    spent[0] = 0
     findings = []
     for key, candidates in CHECKS:
         results = [(p, inspect_path(root, p)) for p in candidates]

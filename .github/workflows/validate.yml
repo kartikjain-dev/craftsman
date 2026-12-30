@@ -17,6 +17,8 @@ jobs:
         with:
           python-version: "3.x"
 
+      # The tools this file and pages-check.yml install have exact versions but no hash check: the jobs
+      # can only read this public repository and have no secrets, and the release workflow installs none.
       - name: Install PyYAML and codespell
         run: pip install --quiet pyyaml==6.0.5 codespell==2.4.3
 

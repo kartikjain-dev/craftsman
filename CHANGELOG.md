@@ -9,7 +9,46 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
-## [0.21.0] - 2026-12-28
+## [0.21.1] - 2026-12-30
+
+### Changed
+- The launch audit helper stops reading after 16 MB in one run and lists what it didn't check as `unknown`.
+
+### Fixed
+- The dependency guard no longer refuses or asks about some harmless commands: a comment with a quote in it right after a
+  `case` pattern or a function's `()`, an `awk` in Bash that only prints the policy file or a decision record
+  (`awk 'NR<20' <file>`), `pgrep` with a pattern that names the policy, and a data file (`.tsv`, `.json`, `.jsonl` or
+  `.ndjson`) that a script only reads.
+- The dependency guard took many seconds for a long command with hundreds of `cd` into the same folder: 28 s for 40 kB,
+  now under a second.
+- `validate-decision`, `validate-report` and `preflight` name a file they can't read, instead of stopping with an error or
+  taking it for an empty one. A notice about a new package says when the manifest it should be compared with can't be read.
+
+### Security
+- The dependency guard now sees more commands the way the shell reads them. It missed what followed two backslashes and a
+  `#` in text for another shell, a line break written as `\x{…}` with extra digits or no closing brace or inside
+  `\$'…'`, a `#` after a space in an expansion (`echo ${x:-a # b}; …`), and a `#` right after a group in arithmetic,
+  in an expansion or in a zsh `case` pattern. In text for `cmd` it now takes a single quote and a `#` as ordinary
+  characters, and it reads a command glued to the switch (`cmd /c"npm ci"`) and one that PowerShell gets as a
+  here-string.
+- Reading the policy file counts as harmless only with the real reader. The guard now refuses one given by another path
+  (`./cat <policy>`), and one behind `sudo -e` or behind a pattern the shell fills in (`env -u * cat <policy>`). In
+  PowerShell it now also refuses one that the same command makes an alias or a function, and a value in brackets for a
+  program that can write (`find <folder> ('-delete')`).
+- The guard now asks when `rm`, `mv`, `chmod` and the like get a pattern that also matches the policy's folder, such as
+  `rm -r .cr*`. For a command that removes, moves, puts back or writes what it is given, a list in braces that names the
+  folder or a decision record, as in `rm -r {dist,.craftsman}`, now counts as naming it.
+- Changing a decision record is now noticed when `docs/decisions` is a link to another folder, with `git restore`, and from
+  the folder above it with `rm`, `mv` and the like, `git rm`, `mv`, `restore` or `checkout`, or a write.
+- An edit could make a rejection count for less without a question: by moving it to another ecosystem, by putting back the
+  version on the base branch when an approval follows it there, or with an old text that isn't in the file. The guard now asks. A
+  rejection whose `ecosystem` the guard doesn't know, such as `node`, now counts for every ecosystem instead of none.
+- A character that nobody sees, such as a zero-width space, could hide a rejection, an approved state or a policy's key from
+  the guard. A rejection now counts anyway, writing the approved state is refused, an approval with such a character in its
+  `state` doesn't count, and the policy is reported as malformed.
+- An approval counted although `package-lock.json` couldn't be read, so nothing was compared. It no longer does.
+
+## [0.21.0] - 2026-12-29
 
 ### Added
 - `open-source-launch` has checklists for GitHub Pages and page metadata, submissions and announcements, contributor
@@ -62,7 +101,7 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
   until the file is saved as UTF-8. `preflight` now reports a requirements or compose file it can't read; before, it
   took the file for an empty one.
 - A new version of a package that a decision record rejects, or whose approval has expired, went into a manifest without
-  a word. The guard now treats it like a version outside an approval: the policy mode decides. An approval that came
+  a word. The guard now treats it like a version outside an approval: the policy mode decides. An approval numbered
   after a rejection, or after one that expired, didn't count while the older record was still in the working tree. It now
   counts once both are on the base branch.
 - An edit could take back a rejection that wasn't on the base branch yet, such as by making it a draft, without a word,

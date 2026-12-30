@@ -147,7 +147,8 @@ PowerShell tools. In every mode, warn and off included:
   counts as one only when everything before it in the command, around it and in the same loop or pipeline
   is on a short list of commands that can't change what it runs, so `npm test; cat <policy>` is refused:
   read the policy in a command of its own, with a plain reader such as `cat`, `grep` or, in Bash only,
-  `sed -n 1,20p`),
+  `sed -n 1,20p` or `awk 'NR<20'`; a reader given by a path outside the folders programs are installed in, such as
+  `./cat`, is not a plain one, and neither is one the same command makes an alias or a function),
   rewriting remote-tracking refs, and guard failure (unreadable input, a helper crash, non-zero
   exit, bad output or a timeout: deny malformed input and any call that looks mandatory-class or
   writes a manifest, ask otherwise; missing Python: the same calls are denied, the rest run);
@@ -164,10 +165,13 @@ PowerShell tools. In every mode, warn and off included:
   `npm_config_ignore_scripts`. An approved package's script exception doesn't cover a local path,
   `-e` or `-r` in the same command;
 - a heredoc ends where the shell ends it; when shells disagree on that (`<<$'EOF'`, a line
-  continuation or carriage return at the closing line), ask. Its text is judged as commands when a
+  continuation at the closing line, or a carriage return at only one of its two ends), ask. The last one is
+  harmless when nothing follows the heredoc, but the text alone doesn't settle that: a `)`, `}` or backquote in
+  the heredoc can end it sooner, and then the shell runs the rest. Its text is judged as commands when a
   command other than a plain store or display reads it, or when the file or variable it ends up in may
   be run by another part of the same call (copies and quoted spellings of its name included); text that
-  is only stored isn't judged, nor is a document or Dockerfile that another program only reads;
+  is only stored isn't judged, nor is a document or Dockerfile that another program only reads, nor a
+  `.json`, `.jsonl`, `.ndjson` or `.tsv` file that only a script given by its own file reads (`python3 check.py cases.tsv`);
 - `xargs` adds words the guard can't see: an install that takes its package list from `xargs` counts as
   an unapproved, unpinned package (by policy mode), and a package runner or package manager that gets
   its package or subcommand that way is denied;
@@ -186,9 +190,13 @@ PowerShell tools. In every mode, warn and off included:
   clone may lack one. The guard doesn't download it, because the repository's configuration names the
   program that would. A base policy that can't be read counts as `deny`; when a decision record can't be
   read, no approval counts and the guard asks;
-- ask (deny under `deny`): other policy edits, a malformed policy file or an unreadable one that isn't the base's, writing an
-  approved state into a decision record, an edit that takes back a rejection, Bash changes under
-  `docs/decisions/`, changing `origin` with `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
+- ask (deny under `deny`): other policy edits, a malformed policy file (one with an invisible character in a key
+  included) or an unreadable one that isn't the base's, a pattern that takes in `.craftsman/` for `rm`,
+  `mv`, `chmod` and the like (`rm -r .cr*`), writing an
+  approved state into a decision record, an edit that takes back a rejection or replaces text the record doesn't have,
+  Bash changes under `docs/decisions/` (also through a link to it, and from the folder above it with `rm`, `mv` and the
+  like, `git rm`, `mv`, `restore` or `checkout`, or a write),
+  changing `origin` with `git remote`, `git config` or `gh repo fork --remote` / `rename` / `create --source`,
   lookalike names, private names from a public index, non-default registries, direct URL installs,
   new `package.json` lifecycle scripts, outbound uploads, an env base ref that isn't the base commit;
 - by mode (D5: warn by default): unapproved dependency additions and source/version changes; a
@@ -201,7 +209,12 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 
 **(c) Not enforced by the hook — needs a host control:**
 - **Variables, aliases, functions, script files and other encodings** (`$CMD`, `alias i='npm i'`,
-  `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), `npm pkg set`, vendored copies,
+  `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), a program or subcommand that a substitution or a variable
+  names (`$(which npm) ci`, `npm $ARGS ci`), a program or subcommand in the same command after a substitution, an
+  expansion or arithmetic that has a space in it and stands outside double quotes or has quotes in it
+  (`TOKEN=$(cat .token) npm ci`, `npm --prefix $(git rev-parse --show-toplevel) ci`; with double quotes around the
+  `$(…)` the guard sees both), an install after `X+=1` or `X[0]=1`, or one that `echo`
+  or `printf` pipes to a shell, `npm pkg set`, vendored copies,
   unrecognised installers and wrappers it doesn't know (`su -c`, `parallel`, `watch`, `docker exec`,
   `npm run` scripts …), and a subshell in double quotes that starts like arithmetic (`"$((cmd) )"`).
   Control: the **Claude Code sandbox** (default-deny network, no writes outside the project) so
@@ -238,18 +251,32 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   this project. The case that matters is a nested repository with a binary its parent lacks, or the other
   way round. Control: the sandbox.
 - **What the shell already carries when the call starts:** an alias, function, `PATH` or `LESSOPEN` from the
-  user's profile, a program given by its path (`/tmp/x/cat`), and a reader that writes through an option
-  the guard doesn't list (`yq -s`, `file -C`, `bat cache --build`). Also a file whose name is an option,
-  picked up by a glob (`rg *`), and git configuration in another folder (`git -C <dir>`). In PowerShell, and
-  in text handed to `pwsh`, `powershell` or `cmd /c`, the rest of the command is not checked at all
-  (`Set-Alias gc Remove-Item; gc <policy>`). Control: the
+  user's profile, a program that isn't what its name says in a folder programs are installed in, and a reader that
+  writes through an option the guard doesn't list (`yq -s`, `file -C`, `bat cache --build`). Also a file whose name
+  is an option, picked up by a glob (`rg *`), and git configuration in another folder (`git -C <dir>`). In PowerShell,
+  and in text handed to `pwsh`, `powershell` or `cmd /c`, the guard notices an alias or a function that the command
+  itself gives a reader's name and a value in brackets (`find x ('-delete')`), but nothing else that the rest of the
+  command may change. Control: the sandbox's write rules.
+- **A `#` in arithmetic that is itself an error** (`((1 # 2)); rm <policy>`): what follows on the line is taken for a
+  comment. Control: the sandbox's write rules.
+- **A pattern for the policy's folder in a place the text doesn't settle** (`rm -r "$D"/.cr*`), one that
+  doesn't start with a dot, and one given to anything but `rm`, `mv`, `chmod`, `touch` and the like. `git restore`,
+  `git checkout`, `git clean` and `sed -i` with such a pattern change files too, and aren't noticed. Control: the
   sandbox's write rules.
-- **A glob that doesn't spell out the policy's folder** (`rm -r .cr*`): the text names nothing the guard
-  protects. Control: the sandbox's write rules.
-- **Some text for a nested shell**: a word with two backslashes in it is taken for a Windows path
-  (`bash -c "cat Notes\\ #1.md; rm <policy>"`), and `\$'…'` inside double quotes isn't decoded
-  (`bash -c "bash -c \$'…\\n…'"`). A command after either can go unchecked. Control: the sandbox's
-  write rules.
+- **A list in braces** (`{dist,.craftsman}`) counts as naming the policy or a record only for a command that removes,
+  moves, puts back or writes what it is given: not for a loop (`for d in {dist,.craftsman}; do rm -r "$d"; done`),
+  another program (`rsync --delete`, a script, `git rm` or `sh -c` after `find … -exec`), one after a pipe
+  (`ls -d {a,.craftsman} | xargs rm -r`), an array, or a
+  list that also holds the command (`{rm,-r,.craftsman}`). Reading such a list everywhere stops harmless commands. The
+  guard reads only a part of the lists in a word when they make more than 64 words (`{a,b}{c,d}…`) or thousands of
+  copies of a long one, or when a list has a `$(…)`, a quoted brace or a `${…}` with a space in it. Control: the
+  sandbox's write rules.
+- **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`), or from
+  that folder with a command that 7(a) doesn't list (`cd docs && git clean -fd decisions`, `find decisions … -delete`,
+  `prettier --write decisions/*.md`), or from one the text doesn't settle
+  (`cd "$(git rev-parse --show-toplevel)/docs" && rm decisions/x.md`): the command doesn't name the records. A
+  rejection that isn't merged yet can be lost this way; approvals come from the base commit, so none can be gained.
+  Control: merge the rejection; the sandbox's write rules.
 - **Where a sourced script or `autocd` leaves the shell**, and settings saved by an earlier call
   (`.npmrc`). Control: the sandbox's write rules; keep installs in a call of their own.
 - **Mutable local refs:** `.git/refs`, `packed-refs` or `.git/config` edited directly, a remote,
