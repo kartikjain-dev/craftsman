@@ -1,0 +1,256 @@
+diff --git a/craftsman-plugin/scripts/dependency_guard.py b/craftsman-plugin/scripts/dependency_guard.py
+index 1644aab..23b3b32 100644
+--- a/craftsman-plugin/scripts/dependency_guard.py
++++ b/craftsman-plugin/scripts/dependency_guard.py
+@@ -1105,7 +1105,30 @@ LOOP_FIRST = re.compile(r"^(?:(?:\{|then|else|do|if|!)\s+)*(?:for|while|until|se
+ FUNCTION = re.compile(r"(?:^|[;&|{\n])\s*[\w-]+\s*\(\s*\)")
+ 
+ 
+-real_folder = functools.lru_cache(maxsize=8192)(os.path.realpath)
++REAL = {}
++
++
++def real_folder(path):
++    """os.path.realpath, which looks at a folder once, however many paths go through it."""
++    up = path = os.path.normpath(path) if os.name == "nt" else path
++    left = []
++    while up not in REAL:
++        if len(left) == 50 or os.path.dirname(up) == up:
++            REAL[up] = os.path.realpath(up)
++        else:
++            left.append(up)
++            up = os.path.dirname(up)
++    for path in reversed(left):
++        up, name = os.path.split(path)
++        real = REAL[up]
++        if name == "..":
++            real = os.path.dirname(real)
++        elif name not in ("", "."):
++            up, real = real, os.path.join(real, name)
++            if os.path.exists(up) if os.name == "nt" else os.path.islink(real):  # no link and no short name in what isn't there
++                real = os.path.realpath(real)
++        REAL[path] = real
++    return REAL[path]
+ 
+ 
+ @functools.lru_cache(maxsize=8192)
+@@ -1118,12 +1141,10 @@ def resolve_dir(base, path):
+         return None
+     if os.name == "nt":  # Git Bash spells C:\\x as /c/x
+         path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", path) + ("/" if re.match(r"^/[A-Za-z]$", path) else "")
+-    name, path = path, os.path.join(base, os.path.expanduser(path))
+-    if os.name != "nt" and re.match(r"[^/~.][^/]*\Z", name) and real_folder(base) == base and not os.path.islink(path):
+-        return path  # a plain name in a resolved folder: one look, however deep the folder is
++    path = os.path.join(base, os.path.expanduser(path))
+     real = real_folder(path)
+     # `link/..` is one place to a shell's cd and another to everything else.
+-    return real if real == real_folder(os.path.normpath(path)) else None
++    return real if ".." not in path or real == real_folder(os.path.normpath(path)) else None
+ 
+ 
+ def project_dir(d, tool):
+@@ -2221,7 +2242,7 @@ RUNS_SETTING = re.compile(r"(PAGER|EDITOR|VISUAL|BROWSER|[RS]SH|SSH_COMMAND|ASKP
+ GIT_VALUES = re.compile(r"^(-c)?(user|author|committer|commit|advice|color)\.", re.I)
+ # What starts another program in awk: these anywhere, a pipe after a print. And the sed commands that do.
+ AWK_STARTS = re.compile(r"\bsystem\s*\(|(?<!\|)\|&?\s*getline\b")
+-AWK_TEXT = re.compile(r'"(?:[^"\w]*|(?:(?!print)[^"{};/\n])*)"')  # not what stands between the quotes of /"/ and "sh"
++AWK_TEXT = re.compile(r'\\.|"(?:\\.|[^"\\\n])*"|((?:^|[(,{;!~&|\n])[ \t]*)/(?:\\.|[^/\\\n])*/', re.S)  # "a|b" and /a|b/
+ AWK_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*[\"\w(]")
+ SED_STARTS = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:e(?:\s|$)|"
+                         r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiImM0-9]*e)", re.S)
+@@ -2248,7 +2269,7 @@ def git_code(toks):
+ def starts_programs(toks):
+     """Can this reader, filter or git command start a program that its own words name?"""
+     if toks[0] in ("awk", "gawk", "mawk", "nawk"):
+-        progs = [AWK_TEXT.sub('""', w) for w in toks[1:]]  # print $1 "|" $2
++        progs = [AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == "\\" else (m.group(1) or "") + '""', w) for w in toks[1:]]
+         return any(AWK_STARTS.search(p) for p in progs) or any(
+             m and AWK_PIPE.search(part, m.end()) for p in progs for part in re.split(r"[;}\n]", p) for m in [AWK_PRINT.search(part)])
+     if toks[0] in ("sed", "gsed"):
+@@ -2713,7 +2734,8 @@ HOLDS_CLOSED = re.compile(r"\$\{[^{}'\"\\`]*\}|\$\[[^\[\]'\"\\`]*\]|\(\([^()'\"\
+ 
+ 
+ # ${...} outside quotes: a # in it, also one after a space, is text.
+-WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|\{(?:[^{}'"\\]|\{[^{}'"\\]*\})*\})*\}""", re.S)
++_IN_BRACES = r"""[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*\""""
++WHOLE_EXPANSION = re.compile(r"(?<!\\)\$\{(?:%s|\{(?:%s|\{(?:%s)*\})*\})*\}" % ((_IN_BRACES,) * 3), re.S)
+ 
+ 
+ COMMENT_LINE = re.compile(r"[ \t]*#")
+@@ -2778,7 +2800,7 @@ def without_idle_backquotes(cmd, powershell):
+     end += (end - len(cmd[:end].rstrip("\\"))) % 2  # \` is a letter
+     if "`" not in cmd[end:]:
+         return cmd
+-    live = sum(re.sub(r"\\.", "", m, flags=re.S).count("`") for m in TICKS.findall(cmd[:end]) if m[0] in '`"')
++    live = sum(re.sub(r"\\.", "", m, flags=re.S).count("`") for m in TICKS.findall(split_heredocs(cmd[:end])[0]) if m[0] in '`"')
+     bare = cmd[:end] + "`" * (live % 2)  # X=`which yarn`: that one closes a substitution
+     return cmd if bare == cmd.rstrip() else bare
+ 
+@@ -3377,13 +3399,20 @@ def takes_policy_folder(word, dirs):
+     return False
+ 
+ 
++@functools.lru_cache(maxsize=8192)
++def records_in(folder):
++    """The folder that docs/decisions in this one is, links resolved."""
++    found = os.path.join(folder, "docs", "decisions")
++    return os.path.realpath(found) if os.path.lexists(os.path.join(folder, "docs")) else found
++
++
+ @functools.lru_cache(maxsize=1024)
+ def records_folder(folder):
+     """The docs/decisions that is this folder, or a link to it, in one of the folders above it; else None."""
+-    real = up = os.path.realpath(folder)
++    real = up = real_folder(folder)
+     while True:
+         found = os.path.join(up, "docs", "decisions")
+-        if found == real or os.path.lexists(os.path.join(up, "docs")) and os.path.realpath(found) == real:
++        if real in (found, records_in(up)):
+             return found
+         if os.path.dirname(up) == up:
+             return None
+diff --git a/craftsman-plugin/skills/integration-first/security.md b/craftsman-plugin/skills/integration-first/security.md
+index 0dfdff9..87407c4 100644
+--- a/craftsman-plugin/skills/integration-first/security.md
++++ b/craftsman-plugin/skills/integration-first/security.md
+@@ -225,9 +225,9 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
+   itself (`make` without `-f`), piped as a group into anything but a shell or interpreter
+   (`{ cat <<EOF … } | docker exec -i app sh`, `| make -f -`, `| ssh host`), or written as `crontab` schedule
+   lines. Control: the sandbox.
+-- **A stored file run by `git bisect run`, `sudo -s <` or a setting** (`PAGER="sh notes.txt" git log`): any file in a call
+-  that starts no script, a `.txt` or `.md` file in every call, and a data file (`.json`, `.jsonl`, `.ndjson`, `.tsv`)
+-  that no script in the call is given. Control: the sandbox.
++- **A stored file run by `git bisect run`, `sudo -s <` or a setting** (`PAGER="sh notes.txt" git log`). The guard
++  sees that only when a script in the same call is given the file (for a `.txt` or `.md` file not even then), or when
++  the call starts any script and the file has a shell's extension or none. Control: the sandbox.
+ - **A `.txt` or `.md` file stored in the same call** and run by an interpreter other than a shell
+   (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`), by another user or container
+   (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or
+diff --git a/craftsman-testbed/integration-first/check-hooks.sh b/craftsman-testbed/integration-first/check-hooks.sh
+index 9e18b77..679171d 100755
+--- a/craftsman-testbed/integration-first/check-hooks.sh
++++ b/craftsman-testbed/integration-first/check-hooks.sh
+@@ -720,15 +720,16 @@ print("in time" if t < 3 else "too slow: %.1f s" % t)' "$GUARD_PY" 2>&1)"
+ says "SPEED a long list in braces, long paths and many blank lines, spaces or programs are read in under 3 s" "$spent" "in time"
+ spent="$("$PY" -c 'import importlib.util as u, sys, time
+ s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
+-looked, find = [], g.records_folder  # a word that is no folder is not looked up: on Windows that is slow
++looked, find, led, resolve = [], g.records_folder, [], g.resolve_dir  # a word that is no folder is not looked up: on Windows that is slow
+ g.records_folder = lambda path: looked.append(path) or find(path)
++g.resolve_dir = lambda *a: led.append(1) or resolve(*a)
+ t = time.process_time()
+ names = "{" + "".join("a%d," % k for k in range(3000)) + "}"
+ for long in ("rm " + names + "/x" * 5000, "rm " + "{a,b}" * 6 + "x" * 25000, "git " + "-C a " * 4000 + "rm x",
+              "rm " + " ".join("d%d/{%s}" % (k, ",".join("f%d" % j for j in range(60))) for k in range(200))):
+     g.packages_from_bash(long)
+ t = time.process_time() - t
+-print("in time" if t < 3 and len(looked) < 1000 else "too slow: %.1f s, %d folders looked up" % (t, len(looked)))' "$GUARD_PY" 2>&1)"
++print("in time" if t < 3 and len(looked) < 1000 and len(led) < 1000 else "too slow: %.1f s, %d folders looked up" % (t, len(looked) + len(led)))' "$GUARD_PY" 2>&1)"
+ says "SPEED many lists in braces, copies of a long word and folders for git are read in under 3 s" "$spent" "in time"
+ # Each level of a nested command is read in more than one way. This counts what is read, so a slow machine doesn't matter.
+ spent="$("$PY" -c 'import importlib.util as u, sys
+@@ -771,6 +772,14 @@ for word, n in ("p%d >" + chr(34) + "$(echo " + chr(34) + "x" + chr(34) + ")" +
+     over.append(len(seen) // n)
+ print("in time" if over[0] < 10 and over[1] < 160 else "each cd looked up from %s folders" % over)' "$GUARD_PY" 2>&1)"
+ says "SPEED a chain of cds with a substitution keeps no more folders than the limit" "$spent" "in time"
++spent="$("$PY" -c 'import importlib.util as u, os, sys
++s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
++seen, lstat = [], os.lstat
++os.lstat = lambda *a, **k: (seen.append(1), lstat(*a, **k))[1]
++for cd in "cd >$(echo b%d)", "cd p%d/q >$(echo x)":
++    g.packages_from_bash("&&".join(cd % i for i in range(250)))
++print("in time" if len(seen) < 30000 else "%d folders looked at" % len(seen))' "$GUARD_PY" 2>&1)"
++says "SPEED a chain of cds looks at each folder once, however deep it is" "$spent" "in time"
+ record 0060-lock.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
+ mkdir -p "$PROJ/locked"; echo "{}" > "$PROJ/locked/package.json"; echo '{"packages": {' > "$PROJ/locked/package-lock.json"
+ expect "UNREAD-FILE an approval doesn't count beside a lockfile that can't be read" "$(json_bash 'cd locked && npm i --ignore-scripts ms@2.1.3')" warn "package-lock.json can't be read as JSON"
+@@ -1564,6 +1573,9 @@ OTHER|data for a script: sed runs each line|cat > a.tsv <<'E'\nrm docs/decisions
+ OTHER|data for a script: a shell of sudo as another user reads it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; sudo -u app -s < a.tsv
+ OTHER|data for a script: an editor exported later runs it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; GIT_EDITOR='sh a.tsv'; export GIT_EDITOR; git commit
+ SILENT|data for a script: awk prints a line of a table|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print "id|name"; printf "|%s|", $1 }' a.tsv
++SILENT|data for a script: awk prints an address and a bar|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print "https://x.dev/" $1 "|" $2 }' a.tsv; awk '$1 ~ /a|b/ { print "a;b|c" }' a.tsv
++OTHER|data for a script: awk escapes a quote and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print $0 " #\"" | "sh" }' a.tsv
++OTHER|data for a script: awk pipes a text with a slash to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print "cd ./ && " $0 | "sh" }' a.tsv
+ SILENT|data for a script: a list of hosts for SSH|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; SSH_HOSTS=a.tsv python3 check.py a.tsv
+ OTHER|data for a script: awk matches a quote and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/"/ { print | "sh" }' a.tsv
+ OTHER|data for a script: the program for SSH runs it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; GIT_SSH=./a.tsv git push
+@@ -1581,6 +1593,8 @@ DENY|stray backquote: after a comment with an apostrophe|f()# it's\n{ :; }; rm -
+ DENY|read once: a program may have changed what the second one runs|bash -c 'cat @P'; ./x.sh; bash -c 'cat @P'
+ SILENT|stray backquote: an escaped one is a letter|\cat @P \`
+ SILENT|read once: the same read twice|bash -c 'cat @P'; bash -c 'cat @P'
++DENY|stray backquote: after a heredoc that holds one|cat <<'E'\na`b\nE\nrm -r @D`
++SILENT|stray backquote: one that closes it after a heredoc with an apostrophe|cat > a.txt <<'E'\nit's here\nE\nN=`ls -1 'docs/decisions'`
+ SILENT|stray backquote: one that closes a substitution|cat @P; echo `date +%s`
+ SILENT|stray backquote: one that closes a variable's value|N=`ls -1 docs/decisions`
+ SILENT|stray backquote: one that closes it after an odd one in quotes|echo 'a`b'; N=`ls -1 docs/decisions`
+@@ -1822,6 +1836,7 @@ install |V=$[1 + 2] npm ci
+ install |V=$[a[1] + 2] npm ci
+ install |V=$[a[b[0]] + 2] npm ci
+ install |V=${A:-${B:-${C}} # y} npm ci
++install |V=${A:-${B:-"x"} # y} npm ci
+ install |bash -c 'n`pm ci'; pwsh -c 'n`pm ci'
+ install |V=$((1 + (2 * 3))) npm ci
+ install |case x in a) V=$(date +%s) npm ci;; esac
+@@ -2799,6 +2814,11 @@ if ln -s "$OUTSIDE" "$PROJ/lnk" 2>/dev/null && [ -L "$PROJ/lnk" ]; then
+   expect "TARGET runner: not local in another project that a link leads to" "$(json_bash 'cd lnk && npx eslint .')" deny "implicit package runner"
+ fi
+ rm -f "$PROJ/lnk"
++if ln -s "$OUTSIDE/.." "$PROJ/web/lnk" 2>/dev/null && [ -L "$PROJ/web/lnk" ]; then
++  expect_silent "TARGET a folder approved for this install" "$(json_at web 'npm i scoped-pkg@1.2.3')"
++  expect "TARGET outside the folder approved: above the one a link leads to" "$(json_at web 'npm --prefix lnk/.. i scoped-pkg@1.2.3')" deny "lifecycle scripts"
++fi
++rm -f "$PROJ/web/lnk"
+ expect "TARGET runner: not local in another project, after a substitution" "$(json_bash "V=\$(date +%s) cd $OUTSIDE && npx eslint .")" deny "implicit package runner"
+ printf 'project_install_scripts: approved\n' > "$PROJ/policy.tmp"; mkdir -p "$PROJ/.craftsman"; mv "$PROJ/policy.tmp" "$PROJ/.craftsman/integration-policy.yaml"; publish
+ expect_silent "TARGET-PROJECT the base branch's exception covers this repository" "$(json_bash 'npm ci --prefix web')"
+diff --git a/craftsman-testbed/integration-first/negative-controls.sh b/craftsman-testbed/integration-first/negative-controls.sh
+index 2fbed56..934d2d8 100755
+--- a/craftsman-testbed/integration-first/negative-controls.sh
++++ b/craftsman-testbed/integration-first/negative-controls.sh
+@@ -634,7 +634,8 @@ py_mutant "a glob for the value of an option is one word" "POLICY-STATE prefix:
+ py_mutant "a glob for timeout's time is one word" "POLICY-STATE prefix: file names for the time" '"re.search(r\"[*?\\[]\", toks.pop(0))"' '"(toks.pop(0) and False)"'
+ py_mutant "an empty separator hides an awk program" "POLICY-STATE awk read: an empty separator before" '"(?:[ \\t]+-[Fv][ \\t]*(?:'"'"'[^'"'"']+'"'"'|"' '"(?:[ \\t]+-[Fv][ \\t]*(?:'"'"'[^'"'"']*'"'"'|"'
+ py_mutant "a list in braces that never closes is read again and again" "SPEED a long list" '"{((?:[^{},]|"' '"{((?:[^{}]|"'
+-py_mutant "every folder above a path is resolved again" "SPEED a long list" '"if found == real or os.path.lexists(os.path.join(up, \"docs\")) and"' '"if"'
++posix_mutant 'every folder above a path is resolved again' 'SPEED a chain of cds looks at each' '" if os.path.lexists(os.path.join(folder, \"docs\")) else found\n"' '"\n"'
++posix_mutant 'every folder above a path is looked at again for records' 'SPEED a chain of cds looks at each' '"@functools.lru_cache(maxsize=8192)\ndef records_in"' '"def records_in"'
+ py_mutant "spaces before a case pattern are read again from every one of them" "SPEED a long list" '"in(?!\\s+esac\\b)\\s+(?=\\S)"' '"in(?!\\s+esac\\b)\\s+"'
+ py_mutant "spaces after ;; are read again from every one of them" "SPEED a long list" '"(?!&?\\s*esac\\b)\\s*(?=\\S)"' '"(?!&?\\s*esac\\b)\\s*"'
+ py_mutant "blank lines are read again from every one of them" "SPEED a long list" '"else)\\b)[^\\S\\n]*(?:function"' '"else)\\b)\\s*(?:function"'
+@@ -686,7 +687,8 @@ py_mutant "an install doesn't say which manifest is unread" "UNREAD-FILE an inst
+ py_mutant "an unreadable lockfile holds no integrity to compare" "UNREAD-FILE an approval doesn't count" '"                out.append(UNREAD)"' '"                pass"'
+ py_mutant "validate-decision doesn't name what it can't read" "UNREAD-FILE validate-decision" '"        if status != \"ok\":\n            print"' '"        if False:\n            print"'
+ py_mutant "validate-report ignores a policy it can't read" "UNREAD-FILE validate-report" '"for p, _, status in texts if status == \"unreadable\"]"' '"for p, _, status in []]"'
+-py_mutant 'every cd looks its folder up again' 'SPEED 20 kB of short groups' '("@functools.lru_cache(maxsize=8192)\ndef resolve_dir", "real_folder = functools.lru_cache(maxsize=8192)(os.path.realpath)")' '("def resolve_dir", "real_folder = os.path.realpath")'
++py_mutant 'every cd looks its folder up again' 'SPEED 20 kB of short groups' '("@functools.lru_cache(maxsize=8192)\ndef resolve_dir", "    \"\"\"os.path.realpath, which looks at a folder once, however many paths go through it.\"\"\"\n")' '("def resolve_dir", "    \"\"\"os.path.realpath, which looks at a folder once, however many paths go through it.\"\"\"\n    REAL.clear()\n")'
++posix_mutant 'each folder is looked up from the root' 'SPEED a chain of cds looks at each' '"    \"\"\"os.path.realpath, which looks at a folder once, however many paths go through it.\"\"\"\n"' '"    \"\"\"os.path.realpath, which looks at a folder once, however many paths go through it.\"\"\"\n    REAL.clear()\n"'
+ py_mutant "a # after a space in an expansion starts a comment" "POLICY-STATE word before a hash: a space (in an expansion|after)" '"re.sub(r\"(?<=\\s)#\", \"\\u2423#\", m.group()), cmd)"' '"m.group(), cmd)"'
+ py_mutant "a # in a comment of two lines is a word" "POLICY-STATE word before a hash: an expansion in a comment of two lines" '"lambda m: m.group() if COMMENT_LINE.match("' '"lambda m: m.group() if False and COMMENT_LINE.match("'
+ py_mutant "an escaped expansion in double quotes stays escaped" "POLICY-STATE word before a hash: an expansion in a nested" '"(\"\\\\${\" in typed or any("' '"(any("'
+@@ -728,8 +730,10 @@ py_mutant 'the memo ignores what ran before' 'POLICY-STATE read once: a program'
+ py_mutant 'the memo ignores which shell reads' 'SPACED-WORD install: bash -c .n.pm ci' '"    key = (typed, depth, powershell, ESCAPES[0], scan.said, scan.reading, scan.steady, len(scan.defined), len(scan.sources),\n           tuple(scan.dirs), tuple(scan.course), tuple(scan.start))\n"' '"    key = (typed, depth, ESCAPES[0], scan.said, scan.reading, scan.steady, len(scan.defined), len(scan.sources),\n           tuple(scan.dirs), tuple(scan.course), tuple(scan.start))\n"'
+ py_mutant 'a mark before the folder of a cd hides that it comes first' 'SPEED a chain of cds' '"((\"\".join(pieces) + HELD.sub(\"\\u2423\", \"\".join(cur[taken:]))).strip(), list(held), later)"' '"((\"\".join(pieces) + HELD.sub(\"\\u2423\", \"\".join(cur[taken:]))).rstrip(), list(held), later)"'
+ py_mutant 'the folders of a chain of cds have no limit' 'SPEED a chain of cds' '"here = both if not again or len(both) <= MAX_DIRS else list(here) + [None][None in here:]"' '"here = both"'
+-posix_mutant 'a link is taken for a plain folder' 'TARGET runner: not local in another project that a link' '" and not os.path.islink(path)"' '""'
+-py_mutant 'a # after two nested expansions starts a comment' 'SPACED-WORD install: V=\$\{A:-\$\{B:-\$\{C\}\} #' '"|\\{(?:[^{}\x27\"\\\\]|\\{[^{}\x27\"\\\\]*\\})*\\})*\\}\"\"\", re.S)"' '"|\\{[^{}\x27\"\\\\]*\\})*\\}\"\"\", re.S)"'
++posix_mutant 'a link is taken for a plain folder' 'TARGET runner: not local in another project that a link' '"else os.path.islink(real):"' '"else False:"'
++posix_mutant 'the folder above a link is the one it stands in' 'TARGET outside the folder approved: above' '"os.path.normpath(path) if os.name == \"nt\" else path"' '"os.path.normpath(path)"'
++py_mutant 'a # after two nested expansions starts a comment' 'SPACED-WORD install: V=\$\{A:-\$\{B:-\$\{C\}\} #' '"\\{(?:%s|\\{(?:%s)*\\})*\\})*\\}\" % ((_IN_BRACES,) * 3)"' '"\\{(?:%s)*\\})*\\}\" % ((_IN_BRACES,) * 2)"'
++py_mutant 'a quote in a nested expansion ends the reading of it' 'SPACED-WORD install: V=\$\{A:-\$\{B:-.x.\} #' '"% ((_IN_BRACES,) * 3)"' '"% (_IN_BRACES, r\"[^{}\x27\\\"\\\\]\", r\"[^{}\x27\\\"\\\\]\")"'
+ py_mutant 'a git command that runs a program only stores a data file' 'POLICY-STATE data for a script: git bisect runs it' '"toks[0] == \"git\" and any(\n"' '"False and any(\n"'
+ py_mutant 'what git rebase runs is not looked at' 'POLICY-STATE data for a script: git rebase' '"if sub in (\"rebase\", \"difftool\"):"' '"if sub in ():"'
+ py_mutant 'what git submodule foreach runs is not looked at' 'POLICY-STATE data for a script: git submodule' '"{\"bisect\": \"run\", \"submodule\": \"foreach\"}"' '"{\"bisect\": \"run\"}"'
+@@ -737,9 +741,10 @@ py_mutant 'a git setting runs nothing' 'POLICY-STATE data for a script: a git se
+ py_mutant 'a git setting that is saved runs nothing' 'POLICY-STATE data for a script: a git alias' '"if sub == \"config\":"' '"if False:"'
+ py_mutant 'awk starts nothing' 'POLICY-STATE data for a script: awk runs' '"any(AWK_STARTS.search(p) for p in progs)"' '"False"'
+ py_mutant 'a print into a pipe starts nothing in awk' 'POLICY-STATE data for a script: awk pipes' '"m and AWK_PIPE.search(part, m.end())"' '"False"'
+-py_mutant 'a text between quotes is a pipe in awk' 'POLICY-STATE data for a script: awk reads' '"[AWK_TEXT.sub(\x27\"\"\x27, w) for w in toks[1:]]"' '"toks[1:]"'
+-py_mutant 'a text with a word in it is a pipe in awk' 'POLICY-STATE data for a script: awk prints' '"[^\"\\w]*|(?:(?!print)[^\"{};/\\n])*)"' '"[^\"\\w]*)"'
+-py_mutant 'any text between two quotes is left out in awk' 'POLICY-STATE data for a script: awk matches' '"[^\"\\w]*|(?:(?!print)[^\"{};/\\n])*)"' '"[^\"]*)"'
++py_mutant 'a text between quotes is a pipe in awk' 'POLICY-STATE data for a script: awk (reads|prints)' '"[AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == \"\\\\\" else (m.group(1) or \"\") + \x27\"\"\x27, w) for w in toks[1:]]"' '"toks[1:]"'
++py_mutant 'an escaped quote ends a text in awk' 'POLICY-STATE data for a script: awk escapes' '"\"(?:\\\\.|[^\"\\\\\\n])*\"|((?:^|[(,{;!~&|\\n])[ \\t]*)/(?:\\\\.|[^/\\\\\\n])*/"' '"\"[^\"\\n]*\"|((?:^|[(,{;!~&|\\n])[ \\t]*)/(?:\\\\.|[^/\\\\\\n])*/"'
++py_mutant 'a quote in a pattern starts a text in awk' 'POLICY-STATE data for a script: awk matches' '"\"(?:\\\\.|[^\"\\\\\\n])*\"|((?:^|[(,{;!~&|\\n])[ \\t]*)/(?:\\\\.|[^/\\\\\\n])*/"' '"\"(?:\\\\.|[^\"\\\\\\n])*\"|(/{9})"'
++py_mutant 'a heredoc counts for the backquote at the end' 'POLICY-STATE stray backquote: (after a heredoc|one that closes it after a heredoc)' '"TICKS.findall(split_heredocs(cmd[:end])[0])"' '"TICKS.findall(cmd[:end])"'
+ py_mutant 'any variable that names SSH holds a program' 'POLICY-STATE data for a script: a list of hosts' '"[RS]SH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF)$|"' '"[RS]SH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF)|"'
+ py_mutant 'GIT_SSH holds no program' 'POLICY-STATE data for a script: the program for SSH' '"[RS]SH|SSH_COMMAND"' '"RSH|SSH_COMMAND"'
+ py_mutant 'a module that node loads first is code' 'SPACED-WORD SILENT: V=\$\(date \+%s\) node -r' '"|--(eval|print)|-command)$\", t) or ("' '"|-r|--(eval|print)|-command)$\", t) or ("'
