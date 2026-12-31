@@ -774,12 +774,15 @@ print("in time" if over[0] < 10 and over[1] < 160 else "each cd looked up from %
 says "SPEED a chain of cds with a substitution keeps no more folders than the limit" "$spent" "in time"
 spent="$("$PY" -c 'import importlib.util as u, os, sys
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
-seen, lstat = [], os.lstat
-os.lstat = lambda *a, **k: (seen.append(1), lstat(*a, **k))[1]
-for cd in "cd >$(echo b%d)", "cd p%d/q >$(echo x)":
-    g.packages_from_bash("&&".join(cd % i for i in range(250)))
-print("in time" if len(seen) < 30000 else "%d folders looked at" % len(seen))' "$GUARD_PY" 2>&1)"
-says "SPEED a chain of cds looks at each folder once, however deep it is" "$spent" "in time"
+links, seen, asked, lstat, stat, git = [], [], [], os.lstat, os.stat, g.git
+os.lstat = lambda *a, **k: (links.append(1), lstat(*a, **k))[1]
+os.stat = lambda *a, **k: (seen.append(1), stat(*a, **k))[1]
+g.git = lambda *a, **k: (asked.append(1), git(*a, **k))[1]
+for cd in "cd >$(echo b%d)&&npm ci --ignore-scripts", "cd p%d/q >$(echo x)", "cd >$(echo c%d)&&npm --prefix $(git rev-parse --show-toplevel) ci":
+    g.packages_from_bash("&&".join(cd % i for i in range(250 if "git" not in cd else 40)))
+found = len(links), len(seen), len(asked)
+print("in time" if found[0] < 60000 and found[1] < 200000 and found[2] < 20 else "looked for %d links and %d files, asked git %d times" % found)' "$GUARD_PY" 2>&1)"
+says "SPEED a chain of cds and installs looks at each folder once, however deep it is" "$spent" "in time"
 record 0060-lock.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
 mkdir -p "$PROJ/locked"; echo "{}" > "$PROJ/locked/package.json"; echo '{"packages": {' > "$PROJ/locked/package-lock.json"
 expect "UNREAD-FILE an approval doesn't count beside a lockfile that can't be read" "$(json_bash 'cd locked && npm i --ignore-scripts ms@2.1.3')" warn "package-lock.json can't be read as JSON"
@@ -1576,6 +1579,10 @@ SILENT|data for a script: awk prints a line of a table|cat > a.tsv <<'E'\nrm doc
 SILENT|data for a script: awk prints an address and a bar|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print "https://x.dev/" $1 "|" $2 }' a.tsv; awk '$1 ~ /a|b/ { print "a;b|c" }' a.tsv
 OTHER|data for a script: awk escapes a quote and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print $0 " #\"" | "sh" }' a.tsv
 OTHER|data for a script: awk pipes a text with a slash to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print "cd ./ && " $0 | "sh" }' a.tsv
+OTHER|data for a script: awk matches a quote after a block and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk 'BEGIN { FS=":" } /"/ { print | "sh" }' a.tsv
+OTHER|data for a script: awk matches a slash or a quote in brackets and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/[/"]/ { print | "sh" }' a.tsv
+OTHER|data for a script: awk pipes to a program that the file names|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print $1 | $2 }' a.tsv
+SILENT|data for a script: awk splits at a slash or a bar in brackets|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/^[/|]/ { split($0, a, /[]|/]/); print a[1] "|" $2 }' a.tsv
 SILENT|data for a script: a list of hosts for SSH|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; SSH_HOSTS=a.tsv python3 check.py a.tsv
 OTHER|data for a script: awk matches a quote and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/"/ { print | "sh" }' a.tsv
 OTHER|data for a script: the program for SSH runs it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; GIT_SSH=./a.tsv git push
@@ -1595,6 +1602,7 @@ SILENT|stray backquote: an escaped one is a letter|\cat @P \`
 SILENT|read once: the same read twice|bash -c 'cat @P'; bash -c 'cat @P'
 DENY|stray backquote: after a heredoc that holds one|cat <<'E'\na`b\nE\nrm -r @D`
 SILENT|stray backquote: one that closes it after a heredoc with an apostrophe|cat > a.txt <<'E'\nit's here\nE\nN=`ls -1 'docs/decisions'`
+SILENT|stray backquote: one on its own line that closes a heredoc in a substitution|MSG=`cat <<'E'\nsee docs/decisions\nE\n`
 SILENT|stray backquote: one that closes a substitution|cat @P; echo `date +%s`
 SILENT|stray backquote: one that closes a variable's value|N=`ls -1 docs/decisions`
 SILENT|stray backquote: one that closes it after an odd one in quotes|echo 'a`b'; N=`ls -1 docs/decisions`
@@ -2813,12 +2821,13 @@ expect "TARGET runner: not local in another project" "$(json_bash "cd $OUTSIDE &
 if ln -s "$OUTSIDE" "$PROJ/lnk" 2>/dev/null && [ -L "$PROJ/lnk" ]; then
   expect "TARGET runner: not local in another project that a link leads to" "$(json_bash 'cd lnk && npx eslint .')" deny "implicit package runner"
 fi
-rm -f "$PROJ/lnk"
-if ln -s "$OUTSIDE/.." "$PROJ/web/lnk" 2>/dev/null && [ -L "$PROJ/web/lnk" ]; then
+rm -rf "$PROJ/lnk"
+mkdir -p "$OUTSIDE/a/b"  # small: where Windows can't link, ln -s copies the folder
+if ln -s "$OUTSIDE/a/b/.." "$PROJ/web/lnk" 2>/dev/null && [ -L "$PROJ/web/lnk" ]; then
   expect_silent "TARGET a folder approved for this install" "$(json_at web 'npm i scoped-pkg@1.2.3')"
   expect "TARGET outside the folder approved: above the one a link leads to" "$(json_at web 'npm --prefix lnk/.. i scoped-pkg@1.2.3')" deny "lifecycle scripts"
 fi
-rm -f "$PROJ/web/lnk"
+rm -rf "$PROJ/web/lnk"
 expect "TARGET runner: not local in another project, after a substitution" "$(json_bash "V=\$(date +%s) cd $OUTSIDE && npx eslint .")" deny "implicit package runner"
 printf 'project_install_scripts: approved\n' > "$PROJ/policy.tmp"; mkdir -p "$PROJ/.craftsman"; mv "$PROJ/policy.tmp" "$PROJ/.craftsman/integration-policy.yaml"; publish
 expect_silent "TARGET-PROJECT the base branch's exception covers this repository" "$(json_bash 'npm ci --prefix web')"

@@ -1147,17 +1147,24 @@ def resolve_dir(base, path):
     return real if ".." not in path or real == real_folder(os.path.normpath(path)) else None
 
 
+PROJECTS = {}
+
+
 def project_dir(d, tool):
     """The project a package manager started in `d` works on: the nearest
     directory up the tree with its project file, else `d`."""
-    here = d
-    while here and tool in PROJECT_FILES:
+    here, passed = d, []
+    while here and tool in PROJECT_FILES and (here, tool) not in PROJECTS:
+        passed.append(here)
         if any(os.path.exists(os.path.join(here, f)) for f in PROJECT_FILES[tool]):
-            return here
-        if os.path.dirname(here) == here:
-            break
-        here = os.path.dirname(here)
-    return d
+            PROJECTS[here, tool] = here
+        elif os.path.dirname(here) == here:
+            PROJECTS[here, tool] = None
+        else:
+            here = os.path.dirname(here)
+    found = PROJECTS.get((here, tool))
+    PROJECTS.update(((p, tool), found) for p in passed)
+    return found or d
 
 
 def flag_is(flag, names):
@@ -2242,8 +2249,10 @@ RUNS_SETTING = re.compile(r"(PAGER|EDITOR|VISUAL|BROWSER|[RS]SH|SSH_COMMAND|ASKP
 GIT_VALUES = re.compile(r"^(-c)?(user|author|committer|commit|advice|color)\.", re.I)
 # What starts another program in awk: these anywhere, a pipe after a print. And the sed commands that do.
 AWK_STARTS = re.compile(r"\bsystem\s*\(|(?<!\|)\|&?\s*getline\b")
-AWK_TEXT = re.compile(r'\\.|"(?:\\.|[^"\\\n])*"|((?:^|[(,{;!~&|\n])[ \t]*)/(?:\\.|[^/\\\n])*/', re.S)  # "a|b" and /a|b/
-AWK_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*[\"\w(]")
+_AWK_SET = r"\[\^?\]?(?:\\.|[^\]\\\n]){0,99}\]"
+AWK_TEXT = re.compile(r'\\.|"(?:\\.|[^"\\\n])*"|((?:^|[(,{};!~&|\n])[ \t]*)/(?:\\.|(?=(' + _AWK_SET + r'))\2|(?!' + _AWK_SET +
+                      r')[^/\\\n])*/', re.S)  # "a|b", /a|b/ and /[/|]/
+AWK_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*[\"\w($]")
 SED_STARTS = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:e(?:\s|$)|"
                         r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiImM0-9]*e)", re.S)
 
@@ -2801,7 +2810,7 @@ def without_idle_backquotes(cmd, powershell):
     if "`" not in cmd[end:]:
         return cmd
     live = sum(re.sub(r"\\.", "", m, flags=re.S).count("`") for m in TICKS.findall(split_heredocs(cmd[:end])[0]) if m[0] in '`"')
-    bare = cmd[:end] + "`" * (live % 2)  # X=`which yarn`: that one closes a substitution
+    bare = cmd[:cmd.index("`", end) + 1 if live % 2 else end]  # X=`which yarn`: that one closes a substitution
     return cmd if bare == cmd.rstrip() else bare
 
 
@@ -4204,6 +4213,12 @@ def find_root(start):
     d = os.path.abspath(start)
     while not os.path.isdir(d) and os.path.dirname(d) != d:
         d = os.path.dirname(d)
+    return root_of(d)
+
+
+@functools.lru_cache(maxsize=None)
+def root_of(d):
+    """find_root of an existing directory: git is asked once, however many missing folders lead to it."""
     try:
         out = git(d, "rev-parse", "--show-toplevel")
         if out.returncode == 0 and out.stdout.strip():
