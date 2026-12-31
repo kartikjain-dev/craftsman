@@ -755,6 +755,20 @@ g.packages_from_bash("echo a" + chr(96) * 8000)
 t = time.process_time() - t
 print("in time" if t < 3 else "too slow: %.1f s" % t)' "$GUARD_PY" 2>&1)"
 says "SPEED long rows of backquotes are read in under 3 s" "$spent" "in time"
+# Next to a stored data file: an awk pattern that never ends, a long pipeline and names made by a program. Then groups in groups.
+spent="$("$PY" -c 'import importlib.util as u, sys, time
+s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
+class Sets:
+    looked, match = 0, lambda self, text, sets=g.SETS: setattr(self, "looked", self.looked + 1) or sets.match(text)
+g.SETS, q = Sets(), chr(39)
+stored = "cat > a.tsv <<E\nx\nE\npython3 check.py a.tsv; "
+t = time.process_time()
+for long in (stored + "awk " + q + "/" + "[,/]" * 6000 + q + " a.tsv", stored + "cat a.tsv" + " | sort" * 4500,
+             stored + "".join(">$(echo b%d);>a%d;" % (i, i) for i in range(250)), "(X=a;" * 2000 + "ls"):
+    g.packages_from_bash(long)
+t = time.process_time() - t
+print("in time" if t < 3 and g.SETS.looked < 20000 else "too slow: %.1f s, %d settings looked for" % (t, g.SETS.looked))' "$GUARD_PY" 2>&1)"
+says "SPEED a stored data file next to long commands and groups in groups are read in under 3 s" "$spent" "in time"
 spent="$("$PY" -c 'import importlib.util as u, sys, time
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
 t = time.process_time()
@@ -777,9 +791,9 @@ s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.lo
 links, seen, asked, lstat, stat, git = [], [], [], os.lstat, os.stat, g.git
 os.lstat = lambda *a, **k: (links.append(1), lstat(*a, **k))[1]
 os.stat = lambda *a, **k: (seen.append(1), stat(*a, **k))[1]
-g.git = lambda *a, **k: (asked.append(1), git(*a, **k))[1]
+g.git = lambda *a, **k: (asked.append(1), len(asked) > 50 and sys.exit("asked git more than 50 times"), git(*a, **k))[2]
 for cd in "cd >$(echo b%d)&&npm ci --ignore-scripts", "cd p%d/q >$(echo x)", "cd >$(echo c%d)&&npm --prefix $(git rev-parse --show-toplevel) ci":
-    g.packages_from_bash("&&".join(cd % i for i in range(250 if "git" not in cd else 40)))
+    g.packages_from_bash("&&".join(cd % i for i in range(250)))
 found = len(links), len(seen), len(asked)
 print("in time" if found[0] < 60000 and found[1] < 200000 and found[2] < 20 else "looked for %d links and %d files, asked git %d times" % found)' "$GUARD_PY" 2>&1)"
 says "SPEED a chain of cds and installs looks at each folder once, however deep it is" "$spent" "in time"
@@ -1583,6 +1597,11 @@ OTHER|data for a script: awk matches a quote after a block and pipes to a shell|
 OTHER|data for a script: awk matches a slash or a quote in brackets and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/[/"]/ { print | "sh" }' a.tsv
 OTHER|data for a script: awk pipes to a program that the file names|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print $1 | $2 }' a.tsv
 SILENT|data for a script: awk splits at a slash or a bar in brackets|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/^[/|]/ { split($0, a, /[]|/]/); print a[1] "|" $2 }' a.tsv
+OTHER|data for a script: awk compares a quote after = and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ q = /"/; if (q) print | "sh" }' a.tsv
+OTHER|data for a script: awk prints a match with a quote to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print /"/ | "sh" }' a.tsv
+OTHER|data for a script: awk has a named class before a slash in brackets and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/[[:space:]/"]/ { print | "sh" }' a.tsv
+OTHER|data for a script: awk divides after ++ and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print n++ / 2 | "sh"; x = 1 / 3 }' a.tsv
+SILENT|data for a script: awk divides, counts and has a bar in a named class|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk -v d=/tmp '/[[:space:]|/]/ { print n++ / 2 "|" $2 / 3, d "/" $1 "|" }' a.tsv
 SILENT|data for a script: a list of hosts for SSH|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; SSH_HOSTS=a.tsv python3 check.py a.tsv
 OTHER|data for a script: awk matches a quote and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/"/ { print | "sh" }' a.tsv
 OTHER|data for a script: the program for SSH runs it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; GIT_SSH=./a.tsv git push

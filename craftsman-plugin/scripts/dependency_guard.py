@@ -1136,7 +1136,7 @@ def resolve_dir(base, path):
     """`path` as `cd` or a --prefix flag sees it from `base`, links resolved;
     None when the text doesn't settle it."""
     if re.match(r"^\$\(git rev-parse --show-toplevel\)$", path or "") and base:
-        return os.path.realpath(find_root(base))
+        return real_folder(find_root(base))
     if base is None or base == STRICT or not path or path == "-" or re.search(r"[$`*?\[{%]", path):
         return None
     if os.name == "nt":  # Git Bash spells C:\\x as /c/x
@@ -1478,15 +1478,16 @@ def courses_along(pipes, state, entry, start, powershell=False, said=""):
     folder a package runner is judged in: where the cds before it lead when each
     works. A cd ends with its ( ) group, and in a pipeline of several parts with
     the part it stands in. A place the text doesn't settle counts as `start`."""
-    courses, rows = {(): entry}, []
+    courses, rows, deep = {(): entry}, [], {0}  # deep: how many groups the keys of courses stand in
     for parsed, group, where in zip(pipes, state["subshell"], state["where"]):
         row = []
         for (text, _, toks, assigns, _), g in zip(parsed, where):
-            course = next(courses[g[:n]] for n in range(len(g), -1, -1) if g[:n] in courses)
+            course = next(courses[g[:n]] for n in sorted(deep, reverse=True) if g[:n] in courses)
             row.append(start if course == [None] else course)
             moves = toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text))
             if moves and (len(parsed) == 1 or len(g) > len(group)):
                 full = any(os.path.isabs(os.path.expanduser(t)) for t in toks[1:])  # settles the place wherever it was
+                deep.update(range(len(g) + 1))
                 courses[g] = list(dict.fromkeys(x for d in course for x in (
                     moves_to(toks, assigns, start[0] if full else d, powershell, said) if toks[0] in CD_CMDS
                     else [STRICT] if d == STRICT else [None])))
@@ -2249,9 +2250,10 @@ RUNS_SETTING = re.compile(r"(PAGER|EDITOR|VISUAL|BROWSER|[RS]SH|SSH_COMMAND|ASKP
 GIT_VALUES = re.compile(r"^(-c)?(user|author|committer|commit|advice|color)\.", re.I)
 # What starts another program in awk: these anywhere, a pipe after a print. And the sed commands that do.
 AWK_STARTS = re.compile(r"\bsystem\s*\(|(?<!\|)\|&?\s*getline\b")
-_AWK_SET = r"\[\^?\]?(?:\\.|[^\]\\\n]){0,99}\]"
-AWK_TEXT = re.compile(r'\\.|"(?:\\.|[^"\\\n])*"|((?:^|[(,{};!~&|\n])[ \t]*)/(?:\\.|(?=(' + _AWK_SET + r'))\2|(?!' + _AWK_SET +
-                      r')[^/\\\n])*/', re.S)  # "a|b", /a|b/ and /[/|]/
+# In awk "a|b", /a|b/ and /[/|]/ are text. A / starts a pattern where no value came before it; one that doesn't end stays.
+_AWK_SET = r"\[\^?\]?(?:\[:\w{1,9}:\]|\\.|[^\]\\\n]){0,99}\]"
+AWK_TEXT = re.compile(r'\\.|"(?:\\.|[^"\\\n])*"|((?:^|[({\[},;:?!~&|=<>*%^\n]|(?<![-+])[-+]|\b(?:printf?|return|case|else|do|in)\b)'
+                      r'(?:[ \t]|\\\n)*)/(?:\\.|(?=(' + _AWK_SET + r'))\2|(?!' + _AWK_SET + r')[^/\\\n])*(/?)', re.S)
 AWK_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*[\"\w($]")
 SED_STARTS = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:e(?:\s|$)|"
                         r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiImM0-9]*e)", re.S)
@@ -2278,7 +2280,8 @@ def git_code(toks):
 def starts_programs(toks):
     """Can this reader, filter or git command start a program that its own words name?"""
     if toks[0] in ("awk", "gawk", "mawk", "nawk"):
-        progs = [AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == "\\" else (m.group(1) or "") + '""', w) for w in toks[1:]]
+        progs = [AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == "\\" or m.group(3) == "" else (m.group(1) or "") + '""', w)
+                 for w in toks[1:]]
         return any(AWK_STARTS.search(p) for p in progs) or any(
             m and AWK_PIPE.search(part, m.end()) for p in progs for part in re.split(r"[;}\n]", p) for m in [AWK_PRINT.search(part)])
     if toks[0] in ("sed", "gsed"):
@@ -2538,21 +2541,21 @@ def may_run(head, everything):
         if OUTSIDE not in w and w != FILLED for b in shapes)}
     # Data for a script (`python3 check.py cases.tsv`) is only read when nothing in the call but such scripts could run it.
     data = {b for b in bases - docs if os.path.splitext(b)[1].lower() in DATA_EXT}
-    if data and any(may_run_data(text, toks, [w for _, words, redirs in p for w in words + [t for _, t in redirs]])
-                    for p in everything for text, toks, _ in p):
+    if data and any(may_run_data(text, toks, named) for p in everything
+                    for named in [list(dict.fromkeys(w for _, words, redirs in p for w in words + [t for _, t in redirs]))]
+                    for text, toks, _ in p):
         data = set()
     grown = None
     while grown != len(carriers):  # n=$(basename "$f")
         grown = len(carriers)
         carriers |= {name for name, uses in sets if uses & carriers}
     named = set()  # files whose name comes from that of a stored one
+    setters = [(m.group(1) or m.group(3), text) for text, _, _ in commands for m in [SETS.match(text)] if m]
     for b in loose & set(built):
         how = built[b]
         for _ in range(3):  # o=$(basename "$f" .tpl); cp "$f" "$o"
-            for text, _, _ in commands:
-                m = SETS.match(text)
-                if m and (m.group(1) or m.group(3)) in carriers and text not in how and re.search(
-                        r"\$\{?%s\b" % re.escape(m.group(1) or m.group(3)), how):
+            for name, text in setters:
+                if name in carriers and text not in how and re.search(r"\$\{?%s\b" % re.escape(name), how):
                     how += " " + text
         for _ in range(4):  # $(git rev-parse --show-toplevel)/site/$f: a command that gets no stored name changes none
             how = re.sub(r"\$\([^()]*\)|`[^`]*`", lambda m: m.group(0) if carriers & set(re.findall(r"\$\{?(\w+)", m.group(0))) else "x", how)
@@ -4206,19 +4209,24 @@ def name_key(eco, name):
     return name.replace("_", "-") if eco == "cargo" else name
 
 
-@functools.lru_cache(maxsize=None)
+ROOTS = {}
+
+
 def find_root(start):
     """git toplevel of the nearest existing directory, else the nearest ancestor
     holding .craftsman/ or docs/decisions/, else that directory."""
-    d = os.path.abspath(start)
-    while not os.path.isdir(d) and os.path.dirname(d) != d:
+    d, passed = os.path.abspath(start), []
+    while d not in ROOTS and not os.path.isdir(d) and os.path.dirname(d) != d:
+        passed.append(d)
         d = os.path.dirname(d)
-    return root_of(d)
+    if d not in ROOTS:
+        ROOTS[d] = root_of(d)
+    ROOTS.update(dict.fromkeys(passed, ROOTS[d]))
+    return ROOTS[d]
 
 
-@functools.lru_cache(maxsize=None)
 def root_of(d):
-    """find_root of an existing directory: git is asked once, however many missing folders lead to it."""
+    """find_root of an existing directory."""
     try:
         out = git(d, "rev-parse", "--show-toplevel")
         if out.returncode == 0 and out.stdout.strip():
