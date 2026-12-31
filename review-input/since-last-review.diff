@@ -1,0 +1,198 @@
+diff --git a/craftsman-plugin/scripts/dependency_guard.py b/craftsman-plugin/scripts/dependency_guard.py
+index ef02043..d1a9a40 100644
+--- a/craftsman-plugin/scripts/dependency_guard.py
++++ b/craftsman-plugin/scripts/dependency_guard.py
+@@ -1136,7 +1136,7 @@ def resolve_dir(base, path):
+     """`path` as `cd` or a --prefix flag sees it from `base`, links resolved;
+     None when the text doesn't settle it."""
+     if re.match(r"^\$\(git rev-parse --show-toplevel\)$", path or "") and base:
+-        return os.path.realpath(find_root(base))
++        return real_folder(find_root(base))
+     if base is None or base == STRICT or not path or path == "-" or re.search(r"[$`*?\[{%]", path):
+         return None
+     if os.name == "nt":  # Git Bash spells C:\\x as /c/x
+@@ -1478,15 +1478,16 @@ def courses_along(pipes, state, entry, start, powershell=False, said=""):
+     folder a package runner is judged in: where the cds before it lead when each
+     works. A cd ends with its ( ) group, and in a pipeline of several parts with
+     the part it stands in. A place the text doesn't settle counts as `start`."""
+-    courses, rows = {(): entry}, []
++    courses, rows, deep = {(): entry}, [], {0}  # deep: how many groups the keys of courses stand in
+     for parsed, group, where in zip(pipes, state["subshell"], state["where"]):
+         row = []
+         for (text, _, toks, assigns, _), g in zip(parsed, where):
+-            course = next(courses[g[:n]] for n in range(len(g), -1, -1) if g[:n] in courses)
++            course = next(courses[g[:n]] for n in sorted(deep, reverse=True) if g[:n] in courses)
+             row.append(start if course == [None] else course)
+             moves = toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text))
+             if moves and (len(parsed) == 1 or len(g) > len(group)):
+                 full = any(os.path.isabs(os.path.expanduser(t)) for t in toks[1:])  # settles the place wherever it was
++                deep.update(range(len(g) + 1))
+                 courses[g] = list(dict.fromkeys(x for d in course for x in (
+                     moves_to(toks, assigns, start[0] if full else d, powershell, said) if toks[0] in CD_CMDS
+                     else [STRICT] if d == STRICT else [None])))
+@@ -2249,9 +2250,10 @@ RUNS_SETTING = re.compile(r"(PAGER|EDITOR|VISUAL|BROWSER|[RS]SH|SSH_COMMAND|ASKP
+ GIT_VALUES = re.compile(r"^(-c)?(user|author|committer|commit|advice|color)\.", re.I)
+ # What starts another program in awk: these anywhere, a pipe after a print. And the sed commands that do.
+ AWK_STARTS = re.compile(r"\bsystem\s*\(|(?<!\|)\|&?\s*getline\b")
+-_AWK_SET = r"\[\^?\]?(?:\\.|[^\]\\\n]){0,99}\]"
+-AWK_TEXT = re.compile(r'\\.|"(?:\\.|[^"\\\n])*"|((?:^|[(,{};!~&|\n])[ \t]*)/(?:\\.|(?=(' + _AWK_SET + r'))\2|(?!' + _AWK_SET +
+-                      r')[^/\\\n])*/', re.S)  # "a|b", /a|b/ and /[/|]/
++# In awk "a|b", /a|b/ and /[/|]/ are text. A / starts a pattern where no value came before it; one that doesn't end stays.
++_AWK_SET = r"\[\^?\]?(?:\[:\w{1,9}:\]|\\.|[^\]\\\n]){0,99}\]"
++AWK_TEXT = re.compile(r'\\.|"(?:\\.|[^"\\\n])*"|((?:^|[({\[},;:?!~&|=<>*%^\n]|(?<![-+])[-+]|\b(?:printf?|return|case|else|do|in)\b)'
++                      r'(?:[ \t]|\\\n)*)/(?:\\.|(?=(' + _AWK_SET + r'))\2|(?!' + _AWK_SET + r')[^/\\\n])*(/?)', re.S)
+ AWK_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*[\"\w($]")
+ SED_STARTS = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:e(?:\s|$)|"
+                         r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiImM0-9]*e)", re.S)
+@@ -2278,7 +2280,8 @@ def git_code(toks):
+ def starts_programs(toks):
+     """Can this reader, filter or git command start a program that its own words name?"""
+     if toks[0] in ("awk", "gawk", "mawk", "nawk"):
+-        progs = [AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == "\\" else (m.group(1) or "") + '""', w) for w in toks[1:]]
++        progs = [AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == "\\" or m.group(3) == "" else (m.group(1) or "") + '""', w)
++                 for w in toks[1:]]
+         return any(AWK_STARTS.search(p) for p in progs) or any(
+             m and AWK_PIPE.search(part, m.end()) for p in progs for part in re.split(r"[;}\n]", p) for m in [AWK_PRINT.search(part)])
+     if toks[0] in ("sed", "gsed"):
+@@ -2538,21 +2541,21 @@ def may_run(head, everything):
+         if OUTSIDE not in w and w != FILLED for b in shapes)}
+     # Data for a script (`python3 check.py cases.tsv`) is only read when nothing in the call but such scripts could run it.
+     data = {b for b in bases - docs if os.path.splitext(b)[1].lower() in DATA_EXT}
+-    if data and any(may_run_data(text, toks, [w for _, words, redirs in p for w in words + [t for _, t in redirs]])
+-                    for p in everything for text, toks, _ in p):
++    if data and any(may_run_data(text, toks, named) for p in everything
++                    for named in [list(dict.fromkeys(w for _, words, redirs in p for w in words + [t for _, t in redirs]))]
++                    for text, toks, _ in p):
+         data = set()
+     grown = None
+     while grown != len(carriers):  # n=$(basename "$f")
+         grown = len(carriers)
+         carriers |= {name for name, uses in sets if uses & carriers}
+     named = set()  # files whose name comes from that of a stored one
++    setters = [(m.group(1) or m.group(3), text) for text, _, _ in commands for m in [SETS.match(text)] if m]
+     for b in loose & set(built):
+         how = built[b]
+         for _ in range(3):  # o=$(basename "$f" .tpl); cp "$f" "$o"
+-            for text, _, _ in commands:
+-                m = SETS.match(text)
+-                if m and (m.group(1) or m.group(3)) in carriers and text not in how and re.search(
+-                        r"\$\{?%s\b" % re.escape(m.group(1) or m.group(3)), how):
++            for name, text in setters:
++                if name in carriers and text not in how and re.search(r"\$\{?%s\b" % re.escape(name), how):
+                     how += " " + text
+         for _ in range(4):  # $(git rev-parse --show-toplevel)/site/$f: a command that gets no stored name changes none
+             how = re.sub(r"\$\([^()]*\)|`[^`]*`", lambda m: m.group(0) if carriers & set(re.findall(r"\$\{?(\w+)", m.group(0))) else "x", how)
+@@ -4206,19 +4209,24 @@ def name_key(eco, name):
+     return name.replace("_", "-") if eco == "cargo" else name
+ 
+ 
+-@functools.lru_cache(maxsize=None)
++ROOTS = {}
++
++
+ def find_root(start):
+     """git toplevel of the nearest existing directory, else the nearest ancestor
+     holding .craftsman/ or docs/decisions/, else that directory."""
+-    d = os.path.abspath(start)
+-    while not os.path.isdir(d) and os.path.dirname(d) != d:
++    d, passed = os.path.abspath(start), []
++    while d not in ROOTS and not os.path.isdir(d) and os.path.dirname(d) != d:
++        passed.append(d)
+         d = os.path.dirname(d)
+-    return root_of(d)
++    if d not in ROOTS:
++        ROOTS[d] = root_of(d)
++    ROOTS.update(dict.fromkeys(passed, ROOTS[d]))
++    return ROOTS[d]
+ 
+ 
+-@functools.lru_cache(maxsize=None)
+ def root_of(d):
+-    """find_root of an existing directory: git is asked once, however many missing folders lead to it."""
++    """find_root of an existing directory."""
+     try:
+         out = git(d, "rev-parse", "--show-toplevel")
+         if out.returncode == 0 and out.stdout.strip():
+diff --git a/craftsman-testbed/integration-first/check-hooks.sh b/craftsman-testbed/integration-first/check-hooks.sh
+index a3fbf91..233abc6 100755
+--- a/craftsman-testbed/integration-first/check-hooks.sh
++++ b/craftsman-testbed/integration-first/check-hooks.sh
+@@ -755,6 +755,20 @@ g.packages_from_bash("echo a" + chr(96) * 8000)
+ t = time.process_time() - t
+ print("in time" if t < 3 else "too slow: %.1f s" % t)' "$GUARD_PY" 2>&1)"
+ says "SPEED long rows of backquotes are read in under 3 s" "$spent" "in time"
++# Next to a stored data file: an awk pattern that never ends, a long pipeline and names made by a program. Then groups in groups.
++spent="$("$PY" -c 'import importlib.util as u, sys, time
++s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
++class Sets:
++    looked, match = 0, lambda self, text, sets=g.SETS: setattr(self, "looked", self.looked + 1) or sets.match(text)
++g.SETS, q = Sets(), chr(39)
++stored = "cat > a.tsv <<E\nx\nE\npython3 check.py a.tsv; "
++t = time.process_time()
++for long in (stored + "awk " + q + "/" + "[,/]" * 6000 + q + " a.tsv", stored + "cat a.tsv" + " | sort" * 4500,
++             stored + "".join(">$(echo b%d);>a%d;" % (i, i) for i in range(250)), "(X=a;" * 2000 + "ls"):
++    g.packages_from_bash(long)
++t = time.process_time() - t
++print("in time" if t < 3 and g.SETS.looked < 20000 else "too slow: %.1f s, %d settings looked for" % (t, g.SETS.looked))' "$GUARD_PY" 2>&1)"
++says "SPEED a stored data file next to long commands and groups in groups are read in under 3 s" "$spent" "in time"
+ spent="$("$PY" -c 'import importlib.util as u, sys, time
+ s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
+ t = time.process_time()
+@@ -777,9 +791,9 @@ s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.lo
+ links, seen, asked, lstat, stat, git = [], [], [], os.lstat, os.stat, g.git
+ os.lstat = lambda *a, **k: (links.append(1), lstat(*a, **k))[1]
+ os.stat = lambda *a, **k: (seen.append(1), stat(*a, **k))[1]
+-g.git = lambda *a, **k: (asked.append(1), git(*a, **k))[1]
++g.git = lambda *a, **k: (asked.append(1), len(asked) > 50 and sys.exit("asked git more than 50 times"), git(*a, **k))[2]
+ for cd in "cd >$(echo b%d)&&npm ci --ignore-scripts", "cd p%d/q >$(echo x)", "cd >$(echo c%d)&&npm --prefix $(git rev-parse --show-toplevel) ci":
+-    g.packages_from_bash("&&".join(cd % i for i in range(250 if "git" not in cd else 40)))
++    g.packages_from_bash("&&".join(cd % i for i in range(250)))
+ found = len(links), len(seen), len(asked)
+ print("in time" if found[0] < 60000 and found[1] < 200000 and found[2] < 20 else "looked for %d links and %d files, asked git %d times" % found)' "$GUARD_PY" 2>&1)"
+ says "SPEED a chain of cds and installs looks at each folder once, however deep it is" "$spent" "in time"
+@@ -1583,6 +1597,11 @@ OTHER|data for a script: awk matches a quote after a block and pipes to a shell|
+ OTHER|data for a script: awk matches a slash or a quote in brackets and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/[/"]/ { print | "sh" }' a.tsv
+ OTHER|data for a script: awk pipes to a program that the file names|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print $1 | $2 }' a.tsv
+ SILENT|data for a script: awk splits at a slash or a bar in brackets|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/^[/|]/ { split($0, a, /[]|/]/); print a[1] "|" $2 }' a.tsv
++OTHER|data for a script: awk compares a quote after = and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ q = /"/; if (q) print | "sh" }' a.tsv
++OTHER|data for a script: awk prints a match with a quote to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print /"/ | "sh" }' a.tsv
++OTHER|data for a script: awk has a named class before a slash in brackets and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/[[:space:]/"]/ { print | "sh" }' a.tsv
++OTHER|data for a script: awk divides after ++ and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print n++ / 2 | "sh"; x = 1 / 3 }' a.tsv
++SILENT|data for a script: awk divides, counts and has a bar in a named class|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk -v d=/tmp '/[[:space:]|/]/ { print n++ / 2 "|" $2 / 3, d "/" $1 "|" }' a.tsv
+ SILENT|data for a script: a list of hosts for SSH|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; SSH_HOSTS=a.tsv python3 check.py a.tsv
+ OTHER|data for a script: awk matches a quote and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/"/ { print | "sh" }' a.tsv
+ OTHER|data for a script: the program for SSH runs it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; GIT_SSH=./a.tsv git push
+diff --git a/craftsman-testbed/integration-first/negative-controls.sh b/craftsman-testbed/integration-first/negative-controls.sh
+index ee9e2b8..9c8aba6 100755
+--- a/craftsman-testbed/integration-first/negative-controls.sh
++++ b/craftsman-testbed/integration-first/negative-controls.sh
+@@ -741,14 +741,24 @@ py_mutant 'a git setting runs nothing' 'POLICY-STATE data for a script: a git se
+ py_mutant 'a git setting that is saved runs nothing' 'POLICY-STATE data for a script: a git alias' '"if sub == \"config\":"' '"if False:"'
+ py_mutant 'awk starts nothing' 'POLICY-STATE data for a script: awk runs' '"any(AWK_STARTS.search(p) for p in progs)"' '"False"'
+ py_mutant 'a print into a pipe starts nothing in awk' 'POLICY-STATE data for a script: awk pipes' '"m and AWK_PIPE.search(part, m.end())"' '"False"'
+-py_mutant 'a text between quotes is a pipe in awk' 'POLICY-STATE data for a script: awk (reads|prints)' '"[AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == \"\\\\\" else (m.group(1) or \"\") + \x27\"\"\x27, w) for w in toks[1:]]"' '"toks[1:]"'
+-py_mutant 'an escaped quote ends a text in awk' 'POLICY-STATE data for a script: awk escapes' '"\"(?:\\\\.|[^\"\\\\\\n])*\"|((?:^|[(,{};!~&|\\n])[ \\t]*)/(?:"' '"\"[^\"\\n]*\"|((?:^|[(,{};!~&|\\n])[ \\t]*)/(?:"'
+-py_mutant 'a quote in a pattern starts a text in awk' 'POLICY-STATE data for a script: awk matches' '"|((?:^|[(,{};!~&|\\n])[ \\t]*)/(?:"' '"|((?:^|[(,{};!~&|\\n])[ \\t]*)/{9}(?:"'
+-py_mutant 'no pattern starts after a block in awk' 'POLICY-STATE data for a script: awk matches a quote after' '"|((?:^|[(,{};!~&|\\n])[ \\t]*)/(?:"' '"|((?:^|[(,{;!~&|\\n])[ \\t]*)/(?:"'
++py_mutant 'a text between quotes is a pipe in awk' 'POLICY-STATE data for a script: awk (reads|prints)' '"[AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == \"\\\\\" or m.group(3) == \"\" else (m.group(1) or \"\") + \x27\"\"\x27, w)\n                 for w in toks[1:]]"' '"toks[1:]"'
++py_mutant 'an escaped quote ends a text in awk' 'POLICY-STATE data for a script: awk escapes' '"\"(?:\\\\.|[^\"\\\\\\n])*\"|((?:^"' '"\"[^\"\\n]*\"|((?:^"'
++py_mutant 'a quote in a pattern starts a text in awk' 'POLICY-STATE data for a script: awk matches' '"(?:[ \\t]|\\\\\\n)*)/(?:"' '"(?:[ \\t]|\\\\\\n)*)/{9}(?:"'
++py_mutant 'no pattern starts after a block in awk' 'POLICY-STATE data for a script: awk matches a quote after' '"[({\\[},;:?!~&|=<>*%^\\n]"' '"[({\\[,;:?!~&|=<>*%^\\n]"'
++py_mutant 'no pattern starts after = in awk' 'POLICY-STATE data for a script: awk compares' '"[({\\[},;:?!~&|=<>*%^\\n]"' '"[({\\[},;:?!~&|<>*%^\\n]"'
++py_mutant 'no pattern starts after print in awk' 'POLICY-STATE data for a script: awk prints a match' '"\\b(?:printf?|return|"' '"\\b(?:return|"'
++py_mutant 'a slash after ++ starts a pattern in awk' 'POLICY-STATE data for a script: awk divides after' '"(?<![-+])[-+]"' '"[-+]"'
++py_mutant 'a named class ends the brackets around it in awk' 'POLICY-STATE data for a script: awk has a named class' '"(?:\\[:\\w{1,9}:\\]|\\\\."' '"(?:\\\\."'
++py_mutant 'a pattern that never ends is read again from every slash in it' 'SPEED a stored data file' '"[^/\\\\\\n])*(/?)"' '"[^/\\\\\\n])*(/)"'
++py_mutant 'the files of a pipeline are listed again for each command in it' 'SPEED a stored data file' '("may_run_data(text, toks, named) for p in everything\n", "for _, t in redirs]))]\n                    for text, toks, _ in p):")' '("may_run_data(text, toks, named) for p in everything for text, toks, _ in p\n", "for _, t in redirs]))]):")'
++py_mutant 'the settings of a call are looked for again for each written file' 'SPEED a stored data file' '"for name, text in setters:"' '"for name, text in [(m.group(1) or m.group(3), x) for x, _, _ in commands for m in [SETS.match(x)] if m]:"'
++py_mutant 'every group around a command is looked up' 'SPEED a stored data file' '"for n in sorted(deep, reverse=True) if"' '"for n in range(len(g), -1, -1) if"'
+ py_mutant 'a slash in brackets ends a pattern in awk' 'POLICY-STATE data for a script: awk matches a slash' '"_AWK_SET = r\""' '"_AWK_SET = r\"(?!)"'
+ py_mutant 'a program that a field names starts nothing in awk' 'POLICY-STATE data for a script: awk pipes to a program' '"[\\\"\\w($]"' '"[\\\"\\w(]"'
+ posix_mutant 'the project of a folder is looked for again for each install' 'SPEED a chain of cds and installs' '"PROJECTS.update(((p, tool), found) for p in passed)"' '"PROJECTS.clear()"'
+-py_mutant 'git is asked for the root of every missing folder' 'SPEED a chain of cds and installs' '"return root_of(d)"' '"return root_of.__wrapped__(d)"'
++py_mutant 'git is asked for the root of every missing folder' 'SPEED a chain of cds and installs' '"if d not in ROOTS:\n        ROOTS[d]"' '"if True:\n        ROOTS[d]"'
++posix_mutant 'the root of a missing folder is looked for from it each time' 'SPEED a chain of cds and installs' '"ROOTS.update(dict.fromkeys(passed, ROOTS[d]))"' '"pass"'
++posix_mutant 'the links of the root are looked up for each command' 'SPEED a chain of cds and installs' '"return real_folder(find_root(base))"' '"return os.path.realpath(find_root(base))"'
+ py_mutant 'the new line before a closing backquote is lost' 'POLICY-STATE stray backquote: one on its own line' '"cmd[:cmd.index(\"`\", end) + 1 if live % 2 else end]"' '"cmd[:end] + \"`\" * (live % 2)"'
+ py_mutant 'a heredoc counts for the backquote at the end' 'POLICY-STATE stray backquote: (after a heredoc|one that closes it after a heredoc)' '"TICKS.findall(split_heredocs(cmd[:end])[0])"' '"TICKS.findall(cmd[:end])"'
+ py_mutant 'any variable that names SSH holds a program' 'POLICY-STATE data for a script: a list of hosts' '"[RS]SH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF)$|"' '"[RS]SH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF)|"'
