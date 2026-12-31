@@ -210,10 +210,8 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 **(c) Not enforced by the hook — needs a host control:**
 - **Variables, aliases, functions, script files and other encodings** (`$CMD`, `alias i='npm i'`,
   `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), a program or subcommand that a substitution or a variable
-  names (`$(which npm) ci`, `npm $ARGS ci`), a program or subcommand in the same command after a substitution, an
-  expansion or arithmetic that has a space in it and stands outside double quotes or has quotes in it
-  (`TOKEN=$(cat .token) npm ci`, `npm --prefix $(git rev-parse --show-toplevel) ci`; with double quotes around the
-  `$(…)` the guard sees both), an install after `X+=1` or `X[0]=1`, or one that `echo`
+  names (`$(which npm) ci`, `npm $ARGS ci`) or that comes after what one gives `env` or `sudo`
+  (`env $(cat .env) npm ci`), an install after `X+=1` or `X[0]=1`, or one that `echo`
   or `printf` pipes to a shell, `npm pkg set`, vendored copies,
   unrecognised installers and wrappers it doesn't know (`su -c`, `parallel`, `watch`, `docker exec`,
   `npm run` scripts …), and a subshell in double quotes that starts like arithmetic (`"$((cmd) )"`).
@@ -269,8 +267,7 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   (`ls -d {a,.craftsman} | xargs rm -r`), an array, or a
   list that also holds the command (`{rm,-r,.craftsman}`). Reading such a list everywhere stops harmless commands. The
   guard reads only a part of the lists in a word when they make more than 64 words (`{a,b}{c,d}…`) or thousands of
-  copies of a long one, or when a list has a `$(…)`, a quoted brace or a `${…}` with a space in it. Control: the
-  sandbox's write rules.
+  copies of a long one, or when a list has a quoted `}` in it. Control: the sandbox's write rules.
 - **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`), or from
   that folder with a command that 7(a) doesn't list (`cd docs && git clean -fd decisions`, `find decisions … -delete`,
   `prettier --write decisions/*.md`), or from one the text doesn't settle
