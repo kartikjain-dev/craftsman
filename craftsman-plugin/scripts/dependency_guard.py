@@ -361,11 +361,6 @@ GLOB = re.compile(r"(?:%s|\{[^{}]*(?:,|\.\.)[^{}]*\}|\$\(.*\)|\$\(.*|`.*`|`.*|\$
 VARIABLE = re.compile(r"\$(?:\{=?(\w+)(?::?-([\w./ -]*))?\}|(\w+))")
 SETS = re.compile(r"^\W*(?:\w+\s+(?:-\w+\s+)*)?(\w+)\+?=(.*)|^\W*printf\s+-v\s+(\w+)(.*)", re.S)
 SHOWS = {"cat", "wc", "head", "tail", "grep", "ls", "echo", "diff", "cmp", "file", "stat", "jq", "test", "["}
-# Git commands that store, fetch or move files and start no program that the command line names.
-STORES_GIT = {"", "add", "am", "apply", "branch", "check-ignore", "checkout", "cherry-pick", "clean", "clone", "commit",
-              "describe", "fetch", "for-each-ref", "hash-object", "init", "ls-remote", "merge", "merge-base", "mv", "pull",
-              "push", "remote", "reset", "restore", "rev-list", "revert", "rm", "show-ref", "stash", "switch", "tag",
-              "update-index", "worktree"}
 READ_ONLY_GIT = {"diff", "log", "show", "status", "blame", "ls-files", "ls-tree", "grep", "cat-file",
                  "rev-parse", "whatchanged", "shortlog"}
 
@@ -595,7 +590,7 @@ GROUP_WORDS = {"while", "until", "if", "then", "else", "elif", "do", "!", "time"
 HELD = re.compile("[\U000f0000-\U000ffffd]")
 ANSI_QUOTED = re.compile(r"\$'(?:[^'\\]|\\.)*'", re.S)
 BRACE_NEXT = re.compile(r"[\\}\"'`$]")
-SQUARE = re.compile(r"\$\[(?:[^\[\]]|\[[^\[\]]*\])*\]")
+SQUARE = re.compile(r"[\[\]]")
 
 
 def expansion_end(cmd, i, quoted):
@@ -604,8 +599,12 @@ def expansion_end(cmd, i, quoted):
         body, j = _balanced(cmd, i + 2)
         return j if j > i + 2 + len(body) else None
     if cmd.startswith("$[", i):
-        m = SQUARE.match(cmd, i)
-        return m.end() if m else None
+        depth = 0
+        for m in SQUARE.finditer(cmd, i):
+            depth += 1 if m.group() == "[" else -1
+            if not depth:
+                return m.end()
+        return None
     if not cmd.startswith("${", i):
         return None
     ends, m = ["}"], BRACE_NEXT.search(cmd, i + 2)  # what closes each part that is open
@@ -650,7 +649,8 @@ def shell_parts(cmd, powershell=False, state=None):
     state["where"] the groups of each of its commands. A case pattern is not a
     command: `case x in a|b) cmd;; esac` gives `case x in`, `cmd` and `esac`.
     state["whole"] holds, by (pipeline, command), each command with a substitution
-    or an expansion that tokens_of() would split at a space: see whole_words()."""
+    or an expansion that tokens_of() would split at a space: see whole_words().
+    state["split"] says where the other pieces of such a command stand."""
     pipelines, pipe, cur, nested, where = [], [], [], [], []
     i, n, q = 0, len(cmd), None
     ands, joined, closed, piped = [], False, False, False
@@ -663,7 +663,8 @@ def shell_parts(cmd, powershell=False, state=None):
     # For state["whole"]: the text so far with a mark for each substitution, what the marks stand for, how much of `cur`
     # that text holds, and where the ${...} or $((...)) being read ends.
     whole, pieces, held, taken, span = {}, [], [], 0, None
-    later, cut, unclosed = False, False, 0  # a later part of a pipeline; split inside a span
+    later, unclosed = False, 0  # a later part of a pipeline
+    cut, split = [], set()  # where the pieces of a command split inside a span stand; those of every such command
 
     def hold(literal, bodies):
         """Let one mark stand for `literal`, which comes next and runs `bodies`."""
@@ -680,15 +681,16 @@ def shell_parts(cmd, powershell=False, state=None):
         span, taken = None, len(cur)
 
     def keep_whole():
-        nonlocal cut, taken
-        cut = cut or bool(span)
-        if span:
-            return
+        nonlocal taken
         at = (len(pipelines), len(pipe) - 1) if pipe else (len(pipelines) - 1, len(pipelines[-1]) - 1) if pipelines else None
+        if span:
+            cut.append(at)
+            return
         if held and at and len(held) < 0xfff0 and (cut or any(re.search(r"\s", text) for text, _ in held)):
             whole[at] = ("".join(pieces) + HELD.sub("\u2423", "".join(cur[taken:])).rstrip(), list(held), later)
-        del held[:], pieces[:]
-        cut, taken = False, 0
+            split.update(place for place in cut if place not in (at, None))
+        del held[:], pieces[:], cut[:]
+        taken = 0
 
     def last():
         return cur[-1][-1:] if cur else ""
@@ -808,6 +810,8 @@ def shell_parts(cmd, powershell=False, state=None):
             if re.search(r"[$`]", "".join(cur)[head.end(1) if head else 0:]):  # and the shell expands it
                 odd.add(len(pipelines))
             cur[:] = [head.group(1)] if head else []
+            del held[:], pieces[:], cut[:]
+            taken, span = 0, None
             flush_pipe()
             pattern = False
             i += 1
@@ -877,7 +881,7 @@ def shell_parts(cmd, powershell=False, state=None):
     flush_pipe()
     if state is not None:
         state["open"], state["and"], state["subshell"], state["where"] = q is not None, ands, groups, wheres
-        state["braced"], state["odd"], state["whole"] = braced, odd, whole
+        state["braced"], state["odd"], state["whole"], state["split"] = braced, odd, whole, split
     return pipelines
 
 
@@ -1883,6 +1887,10 @@ def code_words(toks, redirs):
     return words
 
 
+# What whole_words() leaves of the other pieces of a command that $((...)) split.
+NOTHING = ("", [], [], [], [], [], False)
+
+
 def readings(cmd, powershell=False, state=None, words=simple):
     """shell_parts() with the words of each command: the pipelines, and those of whole_words() that read differently, by
     (pipeline, command)."""
@@ -1890,12 +1898,25 @@ def readings(cmd, powershell=False, state=None, words=simple):
     pipes = [[(text, nested) + (words(text, nested) if words is simple_part else words(text)) for text, nested in pipe]
              for pipe in shell_parts(cmd, powershell, state)]
     again = {(i, n): whole_words(*found) for (i, n), found in state["whole"].items()}
-    return pipes, {at: found for at, found in again.items() if found[2:5] != pipes[at[0]][at[1]][2:]}
+    again = {at: found for at, found in again.items() if found[2:5] != pipes[at[0]][at[1]][2:]}
+    return pipes, {**dict.fromkeys(state["split"], NOTHING), **again}
 
 
 def with_whole(pipes, whole):
     """The pipelines as readings() gives them, with the words of whole_words() where there are any."""
     return [[whole.get((i, n), part)[:5] for n, part in enumerate(parsed)] for i, parsed in enumerate(pipes)] if whole else pipes
+
+
+def reading_pipes(others, whole, exact):
+    """only_reads() for each pipeline of with_whole(). The pieces of a command that $((...)) split stand in more than one:
+    those are one pipeline."""
+    out, joined = [], []
+    for i, parsed in enumerate(others):
+        joined.append(parsed)
+        if whole.get((i, len(parsed) - 1)) is not NOTHING or i + 1 == len(others):
+            out += [only_reads(list(itertools.chain(*joined)), exact)] * len(joined)
+            joined = []
+    return out
 
 
 def _has_fetch_or_decode(body, depth):
@@ -2186,19 +2207,44 @@ def commands_in(toks):
     return out
 
 
-def only_uses_data(text, toks):
-    """Can this command do no more with a data file than read, copy or store it, or give it to a script to read?"""
-    if not toks or toks[0] in ("export", "local"):  # sudo -s: a shell that runs what it reads; EDITOR="sh a.json"
-        return not re.search(r"(^|[\s;&|({!])(sudo|doas)\s", text) and not any(
-            cmd_name(w) in SHELLS for value in re.findall(r"=[\"']([^\"'$`]*)", text) for w in value.split())
-    if toks[0] in COPIES:
-        return True
-    if toks[0] not in NEVER_RUN:
-        return toks[0] in CODE_RUNNERS and os.path.splitext((toks + [""])[1])[1].lower() in CODE_EXT
-    if toks[0] == "git" and git_subcommand(toks)[0] not in READ_ONLY_GIT | STORES_GIT:  # git bisect run sh a.json
-        return False
-    given = re.match(r"^\s*(\w+=\S*)\s+\S", text)  # PAGER="sh a.json" git log
-    return not runs_program(toks) and (not given or SAFE_ENV.match(given.group(1)) is not None)
+# Settings that name a program, and those of git that only hold a value.
+RUNS_SETTING = re.compile(r"PAGER|EDITOR|VISUAL|BROWSER|SSH|ASKPASS|EXTERNAL_DIFF|^LESS(OPEN|CLOSE)$|^(BASH_)?ENV$|^PROMPT_COMMAND$")
+GIT_VALUES = re.compile(r"^(-c)?(user|author|committer|commit|advice|color)\.", re.I)
+# What starts another program in awk: these anywhere, a pipe after a print. And the sed commands that do.
+AWK_STARTS = re.compile(r"\bsystem\s*\(|(?<!\|)\|&?\s*getline\b")
+AWK_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*[\"\w(]")
+SED_STARTS = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:e(?:\s|$)|"
+                        r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiImM0-9]*e)", re.S)
+
+
+def git_code(toks):
+    """What git may run as a command: the values of its settings, and what some subcommands are given to run."""
+    sub, args = git_subcommand(toks)
+    settings = [w.partition("=")[::2] for w in toks[1:len(toks) - len(args)] if "=" in w]
+    if sub == "config":
+        settings += [(k, v) for k, v in zip(args, args[1:]) if "." in k and not k.startswith("-")]
+    out = [value.lstrip("!") for name, value in settings if not GIT_VALUES.match(name)]
+    start = {"bisect": "run", "submodule": "foreach"}.get(sub)
+    if start in args:
+        rest = args[args.index(start) + 1:]
+        out.append(rest[0] if len(rest) == 1 else " ".join(map(shlex.quote, rest)))
+    if sub in ("rebase", "difftool"):  # -x CMD, --exec=CMD, --extcmd CMD
+        for word, after in zip(args, args[1:] + [""]):
+            m = re.match(r"^(?:-\w*?x|--ex\w*(=)?)(.*)$", word, re.S)
+            out += [m.group(2) if m.group(1) or m.group(2) else after] if m else []
+    return out + (args if sub == "filter-branch" else [])
+
+
+def starts_programs(toks):
+    """Can this reader, filter or git command start a program that its own words name?"""
+    if toks[0] in ("awk", "gawk", "mawk", "nawk"):
+        progs = [re.sub(r'"[^"\w]*"', '""', w) for w in toks[1:]]  # print $1 "|" $2
+        return any(AWK_STARTS.search(p) for p in progs) or any(
+            m and AWK_PIPE.search(part, m.end()) for p in progs for part in re.split(r"[;}\n]", p) for m in [AWK_PRINT.search(part)])
+    if toks[0] in ("sed", "gsed"):
+        return any(SED_STARTS.match(part.strip()) for w in toks[1:] for script in [re.sub(r"^(-e|--expression=)", "", w)]
+                   for part in [script] + re.split(r"[;\n]", script))
+    return git_runs_program(git_subcommand(toks)[0], toks) if toks[0] == "git" else runs_program(toks)
 
 
 def may_run(head, everything):
@@ -2257,6 +2303,30 @@ def may_run(head, everything):
         return depth < MAX_DEPTH and any(
             unsure and reads_code(toks) or any(runs_stored(inner, [FILLED], names, words, fed, depth + 1) for inner in commands_in(toks))
             for p in all_pipes(body) for _, toks, _ in p if toks and toks[0] != "*")
+
+    def may_run_data(text, toks, words):
+        """Can this command do more with a data file than read, copy or store it, or give it to a script to read?"""
+        if toks and toks[0] not in COPIES | NEVER_RUN:
+            return not (toks[0] in CODE_RUNNERS and os.path.splitext((toks + [""])[1])[1].lower() in CODE_EXT) or runs_setting(text, toks, words)
+        if not toks:  # sudo -s: a shell that runs what it reads
+            given = split_redirects(tokens_of(text))[0]
+            if any(cmd_name(w) in ("sudo", "doas") for w in given) and any(re.match(r"^(-\w*[si]|--(sh|lo))", w) for w in given):
+                return True
+        return bool(toks) and (starts_programs(toks) or toks[0] == "git" and any(
+            runs_stored(c, (), (), words, ()) for code in git_code(toks) for c in calls_in(code))) or runs_setting(text, toks, words)
+
+    def calls_in(code):
+        return [c for p in all_pipes(code) for _, toks, _ in p if toks for c in commands_in(toks)]
+
+    def runs_setting(text, toks, words):
+        """Does a setting in this command name code that runs a stored file: PAGER="sh a.json" git log?"""
+        given = simple(text)[1] + (toks[1:] if toks[:1] in (["export"], ["local"]) else [])
+        for name, value in [w.partition("=")[::2] for w in given if ASSIGNMENT.match(w)]:
+            program = RUNS_SETTING.search(name)
+            if any((program or c[0] in SHELLS | {"eval", "source", "."}) and runs_stored(c, (), (), words if program else (), ())
+                   for c in calls_in(value)):
+                return True
+        return False
 
     def found_names(toks, pipe):
         """The name patterns that the files reaching a placeholder must match, if they are sure."""
@@ -2349,11 +2419,15 @@ def may_run(head, everything):
                 held.setdefault(name, []).extend([t for _, t in redirs] + looped)
         elif toks[:1] == ["for"] and re.search(r"\$\(|`", text):  # for f in $(ls *.tpl)
             held.setdefault(toks[1], []).extend(re.split(r"[\s\"'()`;|&<>]+", text.split(" in ", 1)[-1]))
-    for _ in sets:  # Y="$X"
-        for name, source in sets:
-            more = {w for v in source for w in held.get(v, [])} - set(held.get(name, []))
-            if more:
-                held.setdefault(name, []).extend(more)
+    held = {name: list(dict.fromkeys(found)) for name, found in held.items()}
+    more = True
+    while more:  # Y="$X"
+        more = False
+        for name, uses in {(name, frozenset(uses)) for name, uses in sets if uses}:
+            new = {w for v in uses for w in held.get(v, [])} - set(held.get(name, []))
+            if new:
+                held.setdefault(name, []).extend(new)
+                more = True
     held = {name: {x for w in found if w for x in {w, *spellings(said, w)}} for name, found in held.items()}
     moves, before, shown, unsure = [], [], set(), False  # what each pipeline that writes a file can have read
     for p in everything:
@@ -2424,7 +2498,8 @@ def may_run(head, everything):
         if OUTSIDE not in w and w != FILLED for b in shapes)}
     # Data for a script (`python3 check.py cases.tsv`) is only read when nothing in the call but such scripts could run it.
     data = {b for b in bases - docs if os.path.splitext(b)[1].lower() in DATA_EXT}
-    if not all(only_uses_data(text, toks) for text, toks, _ in commands):
+    if data and any(may_run_data(text, toks, [w for _, words, redirs in p for w in words + [t for _, t in redirs]])
+                    for p in everything for text, toks, _ in p):
         data = set()
     grown = None
     while grown != len(carriers):  # n=$(basename "$f")
@@ -2663,7 +2738,7 @@ def word_hashes(cmd):
 PS_SPACE = re.compile(r"[^\S \t\r\n\x1c-\x1f]")
 PS_CHARS = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u2013\u2014\u2015", "''''" + '"""' + "---")
 
-# A backquote at the end of a line joins it with the next one, but not in quotes or in a comment.
+# In PowerShell a backquote at the end of a line joins it with the next one, but not in quotes or in a comment.
 PS_JOINS = re.compile(r"""'[^']*'|"(?:`.|[^"`])*"|(?<![^\s;|&(){},])#[^\n]*|`.""", re.S)
 
 
@@ -2674,11 +2749,20 @@ def as_shell_reads(cmd, powershell):
         # A character the second reading of a Bash command around it has marked is itself again.
         cmd = re.sub(r"\r(?!\n)", "\n", cmd.replace(CR, "\r").replace("\u2423", " "))
         cmd = PS_SPACE.sub(" ", cmd).translate(PS_CHARS)
-        cmd = PS_JOINS.sub(lambda m: m.group() if m.group()[0] == "`" else re.sub(r"`+(?=\r?\n|$)", "", m.group()), cmd)
         return re.sub("`[ \t]#", "\u2423", cmd).replace(OP, "\u2423")
-    cmd = re.sub(r"`\s*$", "", cmd)  # ksh takes a backquote that is never closed to end with the text
     # Bash has no `*>`: that is a word with a glob in it, and then a redirect.
     return word_hashes(ODD_SPACE.sub(lambda m: CR if m.group() == "\r" else "\u2423", re.sub(r"\*(?=>)", "* ", cmd)))
+
+
+def without_idle_backquotes(cmd, powershell):
+    """The command without the backquotes that may stand for nothing: one that joins no lines in PowerShell, and one at the
+    end of the text, which ksh takes for a substitution that ends there. They may count after all, so this is one more
+    reading, never the only one."""
+    if powershell:
+        return PS_JOINS.sub(lambda m: m.group() if m.group()[0] == "`" else re.sub(r"(?<!`)`+(?=\r?\n|$)", "", m.group()), cmd)
+    end = len(cmd.rstrip("` \t\r\n"))
+    end += (end - len(cmd[:end].rstrip("\\"))) % 2  # \` is a letter
+    return cmd[:end] if "`" in cmd[end:] else cmd
 
 
 def read_again(cmd, scan, depth, powershell, escapes):
@@ -2779,8 +2863,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                     packages_from_bash(_balanced(body, m.end())[0], scan, depth + 1)
                 for part in body.split("`")[1::2]:
                     packages_from_bash(part, scan, depth + 1)
-    scan.sources += [(n.lower(), v.strip("'\"")) for form in SOURCE_SET for n, v in form.findall(cmd)
-                     if v.strip("'\"") and not DEFAULT_SOURCE.match(v.strip("'\""))]
+    scan.sources += [s for s in dict.fromkeys((n.lower(), v.strip("'\"")) for form in SOURCE_SET for n, v in form.findall(cmd))
+                     if s[1] and not DEFAULT_SOURCE.match(s[1]) and s not in scan.sources]
     state, fetched = {}, False
     pipes, whole = readings(cmd, powershell, state, simple if powershell else simple_part)
     others = with_whole(pipes, whole)
@@ -2801,6 +2885,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     exact = not re.search(r"\$['\"]", cmd)
     loop_reads = for_loops_read(pipes, cmd, exact)
     other_reads = for_loops_read(others, cmd, exact) if whole else {}
+    others_read = reading_pipes(others, whole, exact) if whole else []
     git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
     if git_calls and any(sets_git_config(toks, assigns, git_calls & {"fetch", "pull", "push", "remote"})
                          for parsed in every for _, _, toks, assigns, _ in parsed):
@@ -2823,9 +2908,9 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         scan.steady = settled and not any(strays[i:rounds.get(i, i) + 1])
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
         scan.dirs = here = here if after else possible
-        read = [(parsed, [], loop_reads, only_reads(parsed, exact))]
+        read = [(parsed, [], loop_reads, only_reads(parsed, exact) and (not whole or others_read[i]))]
         if any((i, n) in whole for n in range(len(parsed))):
-            read.append((others[i], [], other_reads, only_reads(others[i], exact)))
+            read.append((others[i], [], other_reads, others_read[i]))
         for n in range(len(parsed)):
             scan.course, start = row[n], here  # a package runner is judged where the cds lead when each works
             for again, (parts, kinds, reads, read_only_pipe) in enumerate(read):
@@ -2875,6 +2960,10 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     first = not ESCAPES[0] and not powershell and "\\" in typed
     again, escaped = as_shell_reads(typed, powershell), first and "$'" in typed
     old = escaped and re.search(r"\\[uU]", typed)
+    whole_text = again if powershell else typed
+    bare = without_idle_backquotes(whole_text, powershell)
+    if bare != whole_text:
+        read_again(as_shell_reads(bare, powershell), scan, depth, powershell, ESCAPES[0] or ("all" if escaped else ""))
     if again != typed or escaped:
         read_again(again, scan, depth, powershell, ESCAPES[0] or ("all" if escaped else ""))
         if old:

@@ -10,15 +10,17 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [Unreleased]
 
 ### Fixed
-- The dependency guard judges each part of a deeply nested command once, instead of again for every level around it: an
-  11 kB command that took 5.6 s now takes 1 s.
+- The dependency guard no longer judges the parts of a deeply nested command again for every level around them: an 11 kB
+  command that took 5.6 s now takes 1 s. A command that writes a file and sets the same variable from a substitution 600
+  times took 7 s and now takes 0.2 s.
 
 ### Security
 - The dependency guard now takes a substitution, an expansion or arithmetic with a space in it for one word, as the shell
   does. It missed the program after one, as in `TOKEN=$(cat .token) npm ci`, and what followed one, as in
   `npm --prefix $(git rev-parse --show-toplevel) ci`, unless double quotes stood around it.
 - A data file (`.json`, `.jsonl`, `.ndjson` or `.tsv`) that a command writes for a script is judged as commands again when
-  `git bisect run`, a shell behind `sudo`, or a setting such as `PAGER="sh a.json"` may run it. 0.21.1 took it for data.
+  the same command also runs it another way: with `git bisect run` or `git rebase -x`, a shell behind `sudo`, or a setting
+  such as `PAGER="sh a.json"`. 0.21.1 took it for data.
 - A backquote that never closes no longer hides the word right before it. In PowerShell, one at the end of a comment no
   longer joins the next line to the comment.
 
