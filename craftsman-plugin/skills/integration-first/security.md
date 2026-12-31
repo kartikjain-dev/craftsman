@@ -210,10 +210,10 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 **(c) Not enforced by the hook — needs a host control:**
 - **Variables, aliases, functions, script files and other encodings** (`$CMD`, `alias i='npm i'`,
   `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), a program or subcommand that a substitution or a variable
-  names (`$(which npm) ci`, `npm $ARGS ci`), a program or subcommand in the same command after a substitution, an
-  expansion or arithmetic that has a space in it and stands outside double quotes or has quotes in it
-  (`TOKEN=$(cat .token) npm ci`, `npm --prefix $(git rev-parse --show-toplevel) ci`; with double quotes around the
-  `$(…)` the guard sees both), an install after `X+=1` or `X[0]=1`, or one that `echo`
+  names (`$(which npm) ci`, `npm $ARGS ci`) or that comes after what one gives `env` or `sudo`
+  (`env $(cat .env) npm ci`), an install after `X+=1` or `X[0]=1`, one after a
+  `#` in an expansion with three more nested in each other before it, one after an
+  expansion with a space in it when the guard found no end for eight earlier `${`, `$((` or `$[`, or one that `echo`
   or `printf` pipes to a shell, `npm pkg set`, vendored copies,
   unrecognised installers and wrappers it doesn't know (`su -c`, `parallel`, `watch`, `docker exec`,
   `npm run` scripts …), and a subshell in double quotes that starts like arithmetic (`"$((cmd) )"`).
@@ -223,8 +223,12 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   copying a whole directory or a glob. Control: the base branch's review and the preflight.
 - **A heredoc saved by one call and run by a later one**, run by a program that finds the file by
   itself (`make` without `-f`), piped as a group into anything but a shell or interpreter
-  (`{ cat <<EOF … } | docker exec -i app sh`, `| make -f -`, `| ssh host`), or written as `crontab`
-  schedule lines. Control: the sandbox.
+  (`{ cat <<EOF … } | docker exec -i app sh`, `| make -f -`, `| ssh host`), or written as `crontab` schedule
+  lines. Control: the sandbox.
+- **A stored file run by `git bisect run`, `sudo -s <` or a setting** (`PAGER="sh notes.txt" git log`). The guard
+  sees that only when the same call gives the file to a script or to a program the guard doesn't know, or starts one
+  and the file has a shell's extension or none. It never does for a document (`.txt`, `.md`, `.csv`, `.log` and the
+  like, a `Dockerfile` or a workflow file). Control: the sandbox.
 - **A `.txt` or `.md` file stored in the same call** and run by an interpreter other than a shell
   (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`), by another user or container
   (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or
@@ -269,8 +273,7 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   (`ls -d {a,.craftsman} | xargs rm -r`), an array, or a
   list that also holds the command (`{rm,-r,.craftsman}`). Reading such a list everywhere stops harmless commands. The
   guard reads only a part of the lists in a word when they make more than 64 words (`{a,b}{c,d}…`) or thousands of
-  copies of a long one, or when a list has a `$(…)`, a quoted brace or a `${…}` with a space in it. Control: the
-  sandbox's write rules.
+  copies of a long one, or when a list has a quoted `}` in it. Control: the sandbox's write rules.
 - **A decision record changed through a folder above `docs/decisions/`** (`rm -rf docs`, `git restore .`), or from
   that folder with a command that 7(a) doesn't list (`cd docs && git clean -fd decisions`, `find decisions … -delete`,
   `prettier --write decisions/*.md`), or from one the text doesn't settle

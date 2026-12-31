@@ -586,6 +586,57 @@ def ansi_c(m):
 GROUP_WORDS = {"while", "until", "if", "then", "else", "elif", "do", "!", "time", "{"}  # may stand before a ( ) group
 
 
+# What stands in a command's text, while it is split into words, for a substitution or an expansion with a space in it.
+HELD = re.compile("[\U000f0000-\U000ffffd]")
+ANSI_QUOTED = re.compile(r"\$'(?:[^'\\]|\\.)*'", re.S)
+BRACE_NEXT = re.compile(r"[\\}\"'`$]")
+SQUARE = re.compile(r"[\[\]]")
+
+
+def expansion_end(cmd, i, quoted):
+    """The index after the ${...}, $((...)) or $[...] that starts at i; None when there is none or it never closes."""
+    if cmd.startswith("$((", i):
+        body, j = _balanced(cmd, i + 2)
+        return j if j > i + 2 + len(body) else None
+    if cmd.startswith("$[", i):
+        depth = 0
+        for m in SQUARE.finditer(cmd, i):
+            depth += 1 if m.group() == "[" else -1
+            if not depth:
+                return m.end()
+        return None
+    if not cmd.startswith("${", i):
+        return None
+    ends, m = ["}"], BRACE_NEXT.search(cmd, i + 2)  # what closes each part that is open
+    inside = int(quoted)  # the double quotes around this part, in which a ' is only a letter
+    while m:
+        c, at = m.group(), m.start()
+        if c == ends[-1]:
+            inside -= ends.pop() == '"'
+            at += 1
+            if not ends:
+                return at
+        elif c == "\\":
+            at += 2
+        elif c == '"':
+            ends.append(c)
+            inside, at = inside + 1, at + 1
+        elif c == "`" or c == "'" and not inside:
+            at = cmd.find(c, at + 1) + 1 or len(cmd)
+        elif cmd.startswith("$'", at) and not inside:
+            quote = ANSI_QUOTED.match(cmd, at)
+            at = quote.end() if quote else len(cmd)
+        elif cmd.startswith("$(", at):
+            at = _balanced(cmd, at + 2)[1]
+        elif cmd.startswith("${", at):
+            ends.append("}")
+            at += 2
+        else:
+            at += 1
+        m = BRACE_NEXT.search(cmd, at)
+    return None
+
+
 def shell_parts(cmd, powershell=False, state=None):
     """Parse shell syntax before anything is classified. Returns a list of
     pipelines; each pipeline is a list of (simple command text, [bodies of the
@@ -596,7 +647,10 @@ def shell_parts(cmd, powershell=False, state=None):
     says per pipeline whether it runs only after the one before it succeeded,
     in the same shell; state["subshell"] names the ( ) groups it stands in, and
     state["where"] the groups of each of its commands. A case pattern is not a
-    command: `case x in a|b) cmd;; esac` gives `case x in`, `cmd` and `esac`."""
+    command: `case x in a|b) cmd;; esac` gives `case x in`, `cmd` and `esac`.
+    state["whole"] holds, by (pipeline, command), each command with a substitution
+    or an expansion that tokens_of() would split at a space: see whole_words().
+    state["split"] says where the other pieces of such a command stand."""
     pipelines, pipe, cur, nested, where = [], [], [], [], []
     i, n, q = 0, len(cmd), None
     ands, joined, closed, piped = [], False, False, False
@@ -606,6 +660,37 @@ def shell_parts(cmd, powershell=False, state=None):
     # or a $'\\x2d' the text hides.
     odd = set()
     braces, braced = [], set()  # open { } groups: True for one that is a later part of a pipeline
+    # For state["whole"]: the text so far with a mark for each substitution, what the marks stand for, how much of `cur`
+    # that text holds, and where the ${...} or $((...)) being read ends.
+    whole, pieces, held, taken, span = {}, [], [], 0, None
+    later, unclosed = False, 0  # a later part of a pipeline; how many ${, $(( or $[ never close
+    cut, split = [], set()  # where the pieces of a command split inside a span stand; those of every such command
+
+    def hold(literal, bodies):
+        """Let one mark stand for `literal`, which comes next and runs `bodies`."""
+        nonlocal later
+        if span:
+            held[-1][1].extend(bodies)
+            return
+        later = later if held else bool(pipe)
+        pieces.extend([HELD.sub("\u2423", "".join(cur[taken:])), chr(0xf0000 + min(len(held), 0xfff0))])
+        held.append((literal, list(bodies)))
+
+    def close_span():
+        nonlocal span, taken
+        span, taken = None, len(cur)
+
+    def keep_whole():
+        nonlocal taken
+        at = (len(pipelines), len(pipe) - 1) if pipe else (len(pipelines) - 1, len(pipelines[-1]) - 1) if pipelines else None
+        if span:
+            cut.append(at)
+            return
+        if held and at and len(held) < 0xfff0 and (cut or any(re.search(r"\s", text) for text, _ in held)):
+            whole[at] = (("".join(pieces) + HELD.sub("\u2423", "".join(cur[taken:]))).strip(), list(held), later)
+            split.update(place for place in cut if place not in (at, None))
+        del held[:], pieces[:], cut[:]
+        taken = 0
 
     def last():
         return cur[-1][-1:] if cur else ""
@@ -625,6 +710,7 @@ def shell_parts(cmd, powershell=False, state=None):
             cases, pattern = cases + 1, True
         elif not powershell and re.match(r"^esac\b", text):
             cases, pattern = max(0, cases - 1), False
+        keep_whole()
         del cur[:], nested[:]
 
     def flush_pipe(is_and=False):
@@ -642,6 +728,8 @@ def shell_parts(cmd, powershell=False, state=None):
 
     while i < n:
         c = cmd[i]
+        if span and i >= span:
+            close_span()
         if q == "'":
             cur.append(c)
             if c == "'":
@@ -658,16 +746,24 @@ def shell_parts(cmd, powershell=False, state=None):
         if c == "$" and cmd[i + 1:i + 2] == "(" and cmd[i + 2:i + 3] != "(":
             body, j = _balanced(cmd, i + 2)
             nested.append(body)
+            hold(cmd[i:j], [body])
             cur.append(cmd[i:j])
-            i = j
+            i, taken = j, len(cur)
             continue
         if c == "`":
             j = cmd.find("`", i + 1)
             j = n if j < 0 else j
             nested.append(cmd[i + 1:j])
+            hold(cmd[i:j + 1], [cmd[i + 1:j]])
             cur.append(cmd[i:j + 1])
-            i = j + 1
+            i, taken = j + 1, len(cur)
             continue
+        if c == "$" and not span and unclosed < 8 and cmd[i + 1:i + 2] in ("{", "(", "["):
+            j = expansion_end(cmd, i, q == '"')
+            unclosed += not j
+            if j:
+                hold(cmd[i:j], [])
+                span = j
         if q == '"':
             cur.append(c)
             if c == '"':
@@ -686,8 +782,9 @@ def shell_parts(cmd, powershell=False, state=None):
         if c in "<>" and cmd[i + 1:i + 2] == "(":
             body, j = _balanced(cmd, i + 2)
             nested.append(body)
+            hold("/dev/fd/63", [body])
             cur.append("/dev/fd/63")
-            i = j
+            i, taken = j, len(cur)
             continue
         if c in "'\"":
             q = c
@@ -713,6 +810,8 @@ def shell_parts(cmd, powershell=False, state=None):
             if re.search(r"[$`]", "".join(cur)[head.end(1) if head else 0:]):  # and the shell expands it
                 odd.add(len(pipelines))
             cur[:] = [head.group(1)] if head else []
+            del held[:], pieces[:], cut[:]
+            taken, span = 0, None
             flush_pipe()
             pattern = False
             i += 1
@@ -777,10 +876,12 @@ def shell_parts(cmd, powershell=False, state=None):
                 continue
         cur.append(c)
         i += 1
+    if span:
+        close_span()
     flush_pipe()
     if state is not None:
         state["open"], state["and"], state["subshell"], state["where"] = q is not None, ands, groups, wheres
-        state["braced"], state["odd"] = braced, odd
+        state["braced"], state["odd"], state["whole"], state["split"] = braced, odd, whole, split
     return pipelines
 
 
@@ -1004,33 +1105,66 @@ LOOP_FIRST = re.compile(r"^(?:(?:\{|then|else|do|if|!)\s+)*(?:for|while|until|se
 FUNCTION = re.compile(r"(?:^|[;&|{\n])\s*[\w-]+\s*\(\s*\)")
 
 
+REAL = {}
+
+
+def real_folder(path):
+    """os.path.realpath, which looks at a folder once, however many paths go through it."""
+    up = path = os.path.normpath(path) if os.name == "nt" else path
+    left = []
+    while up not in REAL:
+        if len(left) == 50 or os.path.dirname(up) == up:
+            REAL[up] = os.path.realpath(up)
+        else:
+            left.append(up)
+            up = os.path.dirname(up)
+    for path in reversed(left):
+        up, name = os.path.split(path)
+        real = REAL[up]
+        if name == "..":
+            real = os.path.dirname(real)
+        elif name not in ("", "."):
+            up, real = real, os.path.join(real, name)
+            if os.path.exists(up) if os.name == "nt" else os.path.islink(real):  # no link and no short name in what isn't there
+                real = os.path.realpath(real)
+        REAL[path] = real
+    return REAL[path]
+
+
 @functools.lru_cache(maxsize=8192)
 def resolve_dir(base, path):
     """`path` as `cd` or a --prefix flag sees it from `base`, links resolved;
     None when the text doesn't settle it."""
     if re.match(r"^\$\(git rev-parse --show-toplevel\)$", path or "") and base:
-        return os.path.realpath(find_root(base))
+        return real_folder(find_root(base))
     if base is None or base == STRICT or not path or path == "-" or re.search(r"[$`*?\[{%]", path):
         return None
     if os.name == "nt":  # Git Bash spells C:\\x as /c/x
         path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", path) + ("/" if re.match(r"^/[A-Za-z]$", path) else "")
     path = os.path.join(base, os.path.expanduser(path))
-    real = os.path.realpath(path)
+    real = real_folder(path)
     # `link/..` is one place to a shell's cd and another to everything else.
-    return real if real == os.path.realpath(os.path.normpath(path)) else None
+    return real if ".." not in path or real == real_folder(os.path.normpath(path)) else None
+
+
+PROJECTS = {}
 
 
 def project_dir(d, tool):
     """The project a package manager started in `d` works on: the nearest
     directory up the tree with its project file, else `d`."""
-    here = d
-    while here and tool in PROJECT_FILES:
+    here, passed = d, []
+    while here and tool in PROJECT_FILES and (here, tool) not in PROJECTS:
+        passed.append(here)
         if any(os.path.exists(os.path.join(here, f)) for f in PROJECT_FILES[tool]):
-            return here
-        if os.path.dirname(here) == here:
-            break
-        here = os.path.dirname(here)
-    return d
+            PROJECTS[here, tool] = here
+        elif os.path.dirname(here) == here:
+            PROJECTS[here, tool] = None
+        else:
+            here = os.path.dirname(here)
+    found = PROJECTS.get((here, tool))
+    PROJECTS.update(((p, tool), found) for p in passed)
+    return found or d
 
 
 def flag_is(flag, names):
@@ -1344,15 +1478,16 @@ def courses_along(pipes, state, entry, start, powershell=False, said=""):
     folder a package runner is judged in: where the cds before it lead when each
     works. A cd ends with its ( ) group, and in a pipeline of several parts with
     the part it stands in. A place the text doesn't settle counts as `start`."""
-    courses, rows = {(): entry}, []
+    courses, rows, deep = {(): entry}, [], {0}  # deep: how many groups the keys of courses stand in
     for parsed, group, where in zip(pipes, state["subshell"], state["where"]):
         row = []
         for (text, _, toks, assigns, _), g in zip(parsed, where):
-            course = next(courses[g[:n]] for n in range(len(g), -1, -1) if g[:n] in courses)
+            course = next(courses[g[:n]] for n in sorted(deep, reverse=True) if g[:n] in courses)
             row.append(start if course == [None] else course)
             moves = toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text))
             if moves and (len(parsed) == 1 or len(g) > len(group)):
                 full = any(os.path.isabs(os.path.expanduser(t)) for t in toks[1:])  # settles the place wherever it was
+                deep.update(range(len(g) + 1))
                 courses[g] = list(dict.fromkeys(x for d in course for x in (
                     moves_to(toks, assigns, start[0] if full else d, powershell, said) if toks[0] in CD_CMDS
                     else [STRICT] if d == STRICT else [None])))
@@ -1379,6 +1514,7 @@ class Scan:
         self.runners = []  # (eco, name, spec, how, dirs) how: "bin" | "pkg"
         self.project_installs = []  # (command, dirs): installs of the whole project with scripts on
         self.judged = set()  # commands behind a wrapper already judged: (words, environment, dirs)
+        self.read = set()  # texts already judged, with all that decides the answer; reading one again finds nothing new
         self.reading = False  # every command in the text being read only reads
         self.steady = True  # nothing so far in the call can change what a later command word runs
         self.defined = set()  # names this call gives a function or an alias
@@ -1757,11 +1893,82 @@ def simple_part(text, nested):
     return simple(text)
 
 
+def whole_words(marked, held, later):
+    """simple() for a command of state["whole"], in which each substitution is one word or a part of one, as it is for the
+    shell: (text, all bodies, words, assignments, redirects, the bodies whose output it runs, is it a later part of a
+    pipeline)."""
+    def fill(word):
+        return HELD.sub(lambda m: held[ord(m.group()) - 0xf0000][0], word)
+    toks, assigns, redirs = simple(marked)
+    runs = [body for word in code_words(toks, redirs) for m in HELD.finditer(word) for body in held[ord(m.group()) - 0xf0000][1]]
+    toks = [cmd_name(fill(t)) if not i and HELD.search(t) else fill(t) for i, t in enumerate(toks)]
+    return (fill(marked), [body for _, bodies in held for body in bodies], toks, [fill(a) for a in assigns],
+            [(op, fill(t)) for op, t in redirs], runs, later)
+
+
+def code_words(toks, redirs):
+    """The words of a command that may hold code it runs. A script gets the words after its own name as data."""
+    if not toks or not (toks[0] in INTERPRETERS or HELD.match(toks[0])):
+        return []
+    words = toks + [t for _, t in redirs]
+    if toks[0] in ("eval", "iex", "invoke-expression", "source", ".") or toks[0] in SHELLS and shell_code(toks)[0] != "file":
+        return words
+    for i, t in enumerate(toks[1:], 1):
+        if HELD.search(t) or toks[0] not in SHELLS and re.match(r"^(-\w*[ceEp]|--(eval|print)|-command)$", t) or (
+                toks[0] == "php" and re.match(r"^-\w*r$", t)):
+            return words
+        if toks[0] not in SHELLS and toks[i - 1] in ("-r", "--require", "--import"):  # node -r dotenv/config
+            continue
+        if not t.startswith("-") and re.search(r"[./\\]", t) or toks[i - 1] == "-m":
+            return toks[:i]
+    return words
+
+
+# What whole_words() leaves of the other pieces of a command that was split inside $((...)) or ${...}.
+NOTHING = ("", [], [], [], [], [], False)
+
+
+def readings(cmd, powershell=False, state=None, words=simple):
+    """shell_parts() with the words of each command: the pipelines, and those of whole_words() that read differently, by
+    (pipeline, command)."""
+    state = {} if state is None else state
+    pipes = [[(text, nested) + (words(text, nested) if words is simple_part else words(text)) for text, nested in pipe]
+             for pipe in shell_parts(cmd, powershell, state)]
+    again = {(i, n): whole_words(*found) for (i, n), found in state["whole"].items()}
+    again = {at: found for at, found in again.items() if found[2:5] != pipes[at[0]][at[1]][2:]}
+    return pipes, {**dict.fromkeys(state["split"], NOTHING), **again}
+
+
+def with_whole(pipes, whole):
+    """The pipelines as readings() gives them, with the words of whole_words() where there are any."""
+    return [[whole.get((i, n), part)[:5] for n, part in enumerate(parsed)] for i, parsed in enumerate(pipes)] if whole else pipes
+
+
+def reading_pipes(others, whole, exact):
+    """only_reads() for each pipeline of with_whole(). The pieces of a command that $((...)) split stand in more than one:
+    those are one pipeline."""
+    out, joined = [], []
+    for i, parsed in enumerate(others):
+        joined.append(parsed)
+        if whole.get((i, len(parsed) - 1)) is not NOTHING or i + 1 == len(others):
+            out += [only_reads(list(itertools.chain(*joined)), exact)] * len(joined)
+            joined = []
+    return out
+
+
 def _has_fetch_or_decode(body, depth):
+    return fetches(body, depth, ESCAPES[0])
+
+
+@functools.lru_cache(maxsize=4096)
+def fetches(body, depth, _):
+    """Does a substitution download or decode? Each level around it asks, so the answer is kept for each reading of `$'...'`."""
     if depth > MAX_DEPTH:
         return True
-    return any(_kind_of(simple(text)[0]) in ("fetch", "decode") or any(_has_fetch_or_decode(b, depth + 1) for b in nested)
-               for pipe in shell_parts(split_heredocs(body)[0]) for text, nested in pipe)
+    pipes, whole = readings(split_heredocs(body)[0])
+    return any(_kind_of(part[2]) in ("fetch", "decode") for part in whole.values()) or any(
+        _kind_of(toks) in ("fetch", "decode") or any(_has_fetch_or_decode(b, depth + 1) for b in nested)
+        for pipe in pipes for _, nested, toks, _, _ in pipe)
 
 
 def uploads(toks, redirs, piped):
@@ -1792,9 +1999,11 @@ def uploads(toks, redirs, piped):
 def all_pipes(cmd, depth=0):
     """Every pipeline in the text, those inside substitutions included:
     [(text, words, redirects)] each."""
-    for pipe in shell_parts(cmd) if depth <= MAX_DEPTH else ():
-        yield [(text,) + simple(text)[::2] for text, _ in pipe]
-        for body in [b for _, nested in pipe for b in nested]:
+    pipes, whole = readings(cmd) if depth <= MAX_DEPTH else ([], {})
+    for i, (pipe, other) in enumerate(zip(pipes, with_whole(pipes, whole))):
+        for parsed in (pipe, other) if any((i, n) in whole for n in range(len(pipe))) else (pipe,):
+            yield [(text, toks, redirs) for text, _, toks, _, redirs in parsed]
+        for body in [b for _, nested, _, _, _ in pipe for b in nested]:
             yield from all_pipes(split_heredocs(body)[0], depth + 1)
 
 
@@ -2035,6 +2244,52 @@ def commands_in(toks):
     return out
 
 
+# Settings that name a program, and those of git that only hold a value.
+RUNS_SETTING = re.compile(r"(PAGER|EDITOR|VISUAL|BROWSER|[RS]SH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF)$|^LESS(OPEN|CLOSE)$|^(BASH_)?ENV$|"
+                          r"^PROMPT_COMMAND$")
+GIT_VALUES = re.compile(r"^(-c)?(user|author|committer|commit|advice|color)\.", re.I)
+# What starts another program in awk: these anywhere, a pipe after a print. And the sed commands that do.
+AWK_STARTS = re.compile(r"\bsystem\s*\(|(?<!\|)\|&?\s*getline\b")
+# In awk "a|b", /a|b/ and /[/|]/ are text. A / starts a pattern where no value came before it; one that doesn't end stays.
+_AWK_SET = r"\[\^?\]?(?:\[:\w{1,9}:\]|\\.|[^\]\\\n]){0,99}\]"
+AWK_TEXT = re.compile(r'\\.|"(?:\\.|[^"\\\n])*"|((?:^|[({\[},;:?!~&|=<>*%^\n]|(?<![-+])[-+]|\b(?:printf?|return|case|else|do|in)\b)'
+                      r'(?:[ \t]|\\\n)*)/(?:\\.|(?=(' + _AWK_SET + r'))\2|(?!' + _AWK_SET + r')[^/\\\n])*(/?)', re.S)
+AWK_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*[\"\w($]")
+SED_STARTS = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:e(?:\s|$)|"
+                        r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiImM0-9]*e)", re.S)
+
+
+def git_code(toks):
+    """What git may run as a command: the values of its settings, and what some subcommands are given to run."""
+    sub, args = git_subcommand(toks)
+    settings = [w.partition("=")[::2] for w in toks[1:len(toks) - len(args)] if "=" in w]
+    if sub == "config":
+        settings += [(k, v) for k, v in zip(args, args[1:]) if "." in k and not k.startswith("-")]
+    out = [value.lstrip("!") for name, value in settings if not GIT_VALUES.match(name)]
+    start = {"bisect": "run", "submodule": "foreach"}.get(sub)
+    if start in args:
+        rest = args[args.index(start) + 1:]
+        out.append(rest[0] if len(rest) == 1 else " ".join(map(shlex.quote, rest)))
+    if sub in ("rebase", "difftool"):  # -x CMD, --exec=CMD, --extcmd CMD
+        for word, after in zip(args, args[1:] + [""]):
+            m = re.match(r"^(?:-\w*?x|--ex\w*(=)?)(.*)$", word, re.S)
+            out += [m.group(2) if m.group(1) or m.group(2) else after] if m else []
+    return out + (args if sub == "filter-branch" else [])
+
+
+def starts_programs(toks):
+    """Can this reader, filter or git command start a program that its own words name?"""
+    if toks[0] in ("awk", "gawk", "mawk", "nawk"):
+        progs = [AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == "\\" or m.group(3) == "" else (m.group(1) or "") + '""', w)
+                 for w in toks[1:]]
+        return any(AWK_STARTS.search(p) for p in progs) or any(
+            m and AWK_PIPE.search(part, m.end()) for p in progs for part in re.split(r"[;}\n]", p) for m in [AWK_PRINT.search(part)])
+    if toks[0] in ("sed", "gsed"):
+        return any(SED_STARTS.match(part.strip()) for w in toks[1:] for script in [re.sub(r"^(-e|--expression=)", "", w)]
+                   for part in [script] + re.split(r"[;\n]", script))
+    return git_runs_program(git_subcommand(toks)[0], toks) if toks[0] == "git" else runs_program(toks)
+
+
 def may_run(head, everything):
     """Can the text of a heredoc opened on the line `head` run as commands? Yes,
     unless that line only stores or shows it and nothing else in the same call
@@ -2091,6 +2346,30 @@ def may_run(head, everything):
         return depth < MAX_DEPTH and any(
             unsure and reads_code(toks) or any(runs_stored(inner, [FILLED], names, words, fed, depth + 1) for inner in commands_in(toks))
             for p in all_pipes(body) for _, toks, _ in p if toks and toks[0] != "*")
+
+    def may_run_data(text, toks, words):
+        """Can this command do more with a data file than read, copy or store it, or give it to a script to read?"""
+        if toks and toks[0] not in COPIES | NEVER_RUN:
+            return not (toks[0] in CODE_RUNNERS and os.path.splitext((toks + [""])[1])[1].lower() in CODE_EXT) or runs_setting(text, toks, words)
+        if not toks:  # sudo -s: a shell that runs what it reads
+            given = split_redirects(tokens_of(text))[0]
+            if any(cmd_name(w) in ("sudo", "doas") for w in given) and any(re.match(r"^(-\w*[si]|--(sh|lo))", w) for w in given):
+                return True
+        return bool(toks) and (starts_programs(toks) or toks[0] == "git" and any(
+            runs_stored(c, (), (), words, ()) for code in git_code(toks) for c in calls_in(code))) or runs_setting(text, toks, words)
+
+    def calls_in(code):
+        return [c for p in all_pipes(code) for _, toks, _ in p if toks for c in commands_in(toks)]
+
+    def runs_setting(text, toks, words):
+        """Does a setting in this command name code that runs a stored file: PAGER="sh a.json" git log?"""
+        given = simple(text)[1] + (toks[1:] if toks[:1] in (["export"], ["local"]) else [])
+        for name, value in [w.partition("=")[::2] for w in given if ASSIGNMENT.match(w)]:
+            program = RUNS_SETTING.search(name)
+            if any((program or c[0] in SHELLS | {"eval", "source", "."}) and runs_stored(c, (), (), words if program else (), ())
+                   for c in calls_in(value)):
+                return True
+        return False
 
     def found_names(toks, pipe):
         """The name patterns that the files reaching a placeholder must match, if they are sure."""
@@ -2183,11 +2462,15 @@ def may_run(head, everything):
                 held.setdefault(name, []).extend([t for _, t in redirs] + looped)
         elif toks[:1] == ["for"] and re.search(r"\$\(|`", text):  # for f in $(ls *.tpl)
             held.setdefault(toks[1], []).extend(re.split(r"[\s\"'()`;|&<>]+", text.split(" in ", 1)[-1]))
-    for _ in sets:  # Y="$X"
-        for name, source in sets:
-            more = {w for v in source for w in held.get(v, [])} - set(held.get(name, []))
-            if more:
-                held.setdefault(name, []).extend(more)
+    held = {name: list(dict.fromkeys(found)) for name, found in held.items()}
+    more = True
+    while more:  # Y="$X"
+        more = False
+        for name, uses in {(name, frozenset(uses)) for name, uses in sets if uses}:
+            new = {w for v in uses for w in held.get(v, [])} - set(held.get(name, []))
+            if new:
+                held.setdefault(name, []).extend(new)
+                more = True
     held = {name: {x for w in found if w for x in {w, *spellings(said, w)}} for name, found in held.items()}
     moves, before, shown, unsure = [], [], set(), False  # what each pipeline that writes a file can have read
     for p in everything:
@@ -2258,21 +2541,21 @@ def may_run(head, everything):
         if OUTSIDE not in w and w != FILLED for b in shapes)}
     # Data for a script (`python3 check.py cases.tsv`) is only read when nothing in the call but such scripts could run it.
     data = {b for b in bases - docs if os.path.splitext(b)[1].lower() in DATA_EXT}
-    if not all(toks[0] in CODE_RUNNERS and os.path.splitext((toks + [""])[1])[1].lower() in CODE_EXT
-               for p in everything for _, toks, _ in p if toks and toks[0] not in COPIES | NEVER_RUN):
+    if data and any(may_run_data(text, toks, named) for p in everything
+                    for named in [list(dict.fromkeys(w for _, words, redirs in p for w in words + [t for _, t in redirs]))]
+                    for text, toks, _ in p):
         data = set()
     grown = None
     while grown != len(carriers):  # n=$(basename "$f")
         grown = len(carriers)
         carriers |= {name for name, uses in sets if uses & carriers}
     named = set()  # files whose name comes from that of a stored one
+    setters = [(m.group(1) or m.group(3), text) for text, _, _ in commands for m in [SETS.match(text)] if m]
     for b in loose & set(built):
         how = built[b]
         for _ in range(3):  # o=$(basename "$f" .tpl); cp "$f" "$o"
-            for text, _, _ in commands:
-                m = SETS.match(text)
-                if m and (m.group(1) or m.group(3)) in carriers and text not in how and re.search(
-                        r"\$\{?%s\b" % re.escape(m.group(1) or m.group(3)), how):
+            for name, text in setters:
+                if name in carriers and text not in how and re.search(r"\$\{?%s\b" % re.escape(name), how):
                     how += " " + text
         for _ in range(4):  # $(git rev-parse --show-toplevel)/site/$f: a command that gets no stored name changes none
             how = re.sub(r"\$\([^()]*\)|`[^`]*`", lambda m: m.group(0) if carriers & set(re.findall(r"\$\{?(\w+)", m.group(0))) else "x", how)
@@ -2463,7 +2746,8 @@ HOLDS_CLOSED = re.compile(r"\$\{[^{}'\"\\`]*\}|\$\[[^\[\]'\"\\`]*\]|\(\([^()'\"\
 
 
 # ${...} outside quotes: a # in it, also one after a space, is text.
-WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|\{[^{}'"\\]*\})*\}""", re.S)
+_IN_BRACES = r"""[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*\""""
+WHOLE_EXPANSION = re.compile(r"(?<!\\)\$\{(?:%s|\{(?:%s|\{(?:%s)*\})*\})*\}" % ((_IN_BRACES,) * 3), re.S)
 
 
 COMMENT_LINE = re.compile(r"[ \t]*#")
@@ -2498,6 +2782,9 @@ def word_hashes(cmd):
 PS_SPACE = re.compile(r"[^\S \t\r\n\x1c-\x1f]")
 PS_CHARS = str.maketrans("\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u2013\u2014\u2015", "''''" + '"""' + "---")
 
+# In PowerShell a backquote at the end of a line joins it with the next one, but not in quotes or in a comment.
+PS_JOINS = re.compile(r"""'[^']*'|"(?:`.|[^"`])*"|(?<![^\s;|&(){},])#[^\n]*|`.""", re.S)
+
 
 @functools.lru_cache(maxsize=256)
 def as_shell_reads(cmd, powershell):
@@ -2509,6 +2796,25 @@ def as_shell_reads(cmd, powershell):
         return re.sub("`[ \t]#", "\u2423", cmd).replace(OP, "\u2423")
     # Bash has no `*>`: that is a word with a glob in it, and then a redirect.
     return word_hashes(ODD_SPACE.sub(lambda m: CR if m.group() == "\r" else "\u2423", re.sub(r"\*(?=>)", "* ", cmd)))
+
+
+# Quotes, comments and escapes, to find the backquotes that count: `"` leaves them alive.
+TICKS = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?<![^\s;|&()])#[^\n]*|`""", re.S)
+
+
+def without_idle_backquotes(cmd, powershell):
+    """The command without the backquotes that may stand for nothing: one that joins no lines in PowerShell, and one at the
+    end of the text, which ksh takes for a substitution that ends there. They may count after all, so this is one more
+    reading, never the only one."""
+    if powershell:
+        return PS_JOINS.sub(lambda m: m.group() if m.group()[0] == "`" else re.sub(r"(?<!`)`+(?=\r?\n|$)", "", m.group()), cmd)
+    end = len(cmd.rstrip("` \t\r\n"))
+    end += (end - len(cmd[:end].rstrip("\\"))) % 2  # \` is a letter
+    if "`" not in cmd[end:]:
+        return cmd
+    live = sum(re.sub(r"\\.", "", m, flags=re.S).count("`") for m in TICKS.findall(split_heredocs(cmd[:end])[0]) if m[0] in '`"')
+    bare = cmd[:cmd.index("`", end) + 1 if live % 2 else end]  # X=`which yarn`: that one closes a substitution
+    return cmd if bare == cmd.rstrip() else bare
 
 
 def read_again(cmd, scan, depth, powershell, escapes):
@@ -2527,6 +2833,26 @@ def read_again(cmd, scan, depth, powershell, escapes):
         mine += [x for x in getattr(other, name) if x not in mine]
 
 
+def all_courses(pipes, whole, state, scan, powershell):
+    """courses_along() for both readings of each command, the folders of one next to those of the other."""
+    rows = [courses_along(p, state, scan.course, scan.start, powershell, scan.said) for p in [pipes] + [with_whole(pipes, whole)] * bool(whole)]
+    return [[list(dict.fromkeys(itertools.chain(*found))) for found in zip(*row)] for row in zip(*rows)] if whole else rows[0]
+
+
+def only_reads(parsed, exact):
+    """Does every command of a pipeline only read?"""
+    # A find lists names for what follows it. It counts as reading only next to sinks that run nothing and
+    # write nothing: no filter (awk system(), sed e/w), no git, no reader that can run a program (rg --pre,
+    # view -c), nothing fed through xargs.
+    if any(toks and toks[0] in FIND_CMDS for _, _, toks, _, _ in parsed):
+        return all(not toks or (reads_only(toks, exact and text, assigns) if toks[0] in FIND_CMDS else
+                                toks[0] in FIND_SINKS and not assigns and sorts_only(toks))
+                   for text, _, toks, assigns, _ in parsed)
+    return all(not toks or (toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or
+                            validates(toks)) and quiet(toks, assigns)
+               for _, _, toks, assigns, _ in parsed)
+
+
 def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     scan = scan if scan is not None else Scan()
     # Only the text of the tool call itself: a nested shell's has lost its quotes, and PowerShell splits words its own way.
@@ -2536,6 +2862,12 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         return scan
     typed, cmd, built = cmd, cmd.replace(OP, ""), False
     scan.said = scan.said or ("" if powershell else cmd)
+    # The other readings of an outer text reach a nested one again, once for each level around it.
+    key = (typed, depth, powershell, ESCAPES[0], scan.said, scan.reading, scan.steady, len(scan.defined), len(scan.sources),
+           tuple(scan.dirs), tuple(scan.course), tuple(scan.start))
+    if key in scan.read:
+        return scan
+    scan.read.add(key)
     outer_steady = scan.steady
     if not powershell and "<<" in cmd:  # a heredoc's body is judged first, by all of the command around it
         scan.steady = outer_steady and steady_line(cmd, depth)
@@ -2562,15 +2894,16 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
         spots = []
         if docs:
             st = {}
-            parts = [[(t, b) + simple(t) for t, b in pipe] for pipe in shell_parts(cmd, powershell, st)]
-            spots = [c for p, row in zip(parts, courses_along(parts, st, scan.course, scan.start, powershell, scan.said))
+            parts, whole = readings(cmd, powershell, st)
+            spots = [c for p, row in zip(parts, all_courses(parts, whole, st, scan, powershell))
                      for (t, *_), c in zip(p, row) for _ in re.findall(re.escape(OP) + r"<<(?!<)", t)]
         any_spot = list(dict.fromkeys(d for c in spots for d in c)) or scan.course
         for k, (head, quoted, body) in enumerate(docs):
             if quoted is None:
                 scan.floor("ask", "unparsed heredoc: shells disagree on where it ends, so the guard can't tell which "
                                   "lines are commands")
-            cmds = [simple(t)[:2] for pipe in shell_parts(head) for t, _ in pipe]
+            parts, whole = readings(head)
+            cmds = [part[2:4] for part in itertools.chain(*parts, whole.values())]
             if may_run(head, everything):
                 here, course = scan.dirs, scan.course
                 scan.dirs = list(here) + [None] if moves or any(moved_by(a, here) != here for _, a in cmds) else here
@@ -2582,93 +2915,97 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                     packages_from_bash(_balanced(body, m.end())[0], scan, depth + 1)
                 for part in body.split("`")[1::2]:
                     packages_from_bash(part, scan, depth + 1)
-    scan.sources += [(n.lower(), v.strip("'\"")) for form in SOURCE_SET for n, v in form.findall(cmd)
-                     if v.strip("'\"") and not DEFAULT_SOURCE.match(v.strip("'\""))]
+    scan.sources += [s for s in dict.fromkeys((n.lower(), v.strip("'\"")) for form in SOURCE_SET for n, v in form.findall(cmd))
+                     if s[1] and not DEFAULT_SOURCE.match(s[1]) and s not in scan.sources]
     state, fetched = {}, False
-    pipes = [[(text, nested) + (simple(text) if powershell else simple_part(text, nested)) for text, nested in pipe]
-             for pipe in shell_parts(cmd, powershell, state)]
+    pipes, whole = readings(cmd, powershell, state, simple if powershell else simple_part)
+    others = with_whole(pipes, whole)
+    every = pipes + (others if whole else [])  # both readings of each command: what either finds counts
     entry_dirs = possible = here = scan.dirs
     entry_course = scan.course
-    rows = courses_along(pipes, state, scan.course, scan.start, powershell, scan.said)
-    words = [(text, toks) for parsed in pipes for text, _, toks, _, _ in parsed if toks]
+    rows = all_courses(pipes, whole, state, scan, powershell)
+    words = [(text, toks) for parsed in every for text, _, toks, _, _ in parsed if toks]
     scan.defined |= defines(cmd, [toks for _, toks in words])
     if any(toks[0] in CD_CMDS for _, toks in words) and (
             "CDPATH" in cmd or FUNCTION.search(cmd) or any(LOOP_FIRST.match(text) for text, _ in words)) or \
             any(toks[0] in ("ln", "mklink", "junction", "mount", "new-item", "ni") for _, toks in words) or \
-            any(sets_target(toks, assigns) for parsed in pipes for _, _, toks, assigns, _ in parsed) or \
+            any(sets_target(toks, assigns) for parsed in every for _, _, toks, assigns, _ in parsed) or \
             TARGET_SET.search(cmd):
         possible = here = list(possible) + [None]  # a second round, a function, a new link or setting: can't be followed
     outer_reading = scan.reading
     # `$'...'` reaches the parts already decoded as plain quotes, so a find written with one is never read.
     exact = not re.search(r"\$['\"]", cmd)
     loop_reads = for_loops_read(pipes, cmd, exact)
+    other_reads = for_loops_read(others, cmd, exact) if whole else {}
+    others_read = reading_pipes(others, whole, exact) if whole else []
     git_calls = {git_subcommand(toks)[0] for _, toks in words if toks[0] == "git"}
     if git_calls and any(sets_git_config(toks, assigns, git_calls & {"fetch", "pull", "push", "remote"})
-                         for parsed in pipes for _, _, toks, assigns, _ in parsed):
+                         for parsed in every for _, _, toks, assigns, _ in parsed):
         scan.floor("ask", "approval-source change: GIT_CONFIG_* variables can point origin, and so every owner "
                           "approval, somewhere else")
     scan.steady = outer_steady and not built and (powershell or not state["open"])
     strays = [any(runs_stray(*part[:2]) for part in parsed) for parsed in pipes]
     calm = [powershell or i not in state["odd"] and all(steady(*part, depth) for part in parsed) for i, parsed in enumerate(pipes)]
+    for (i, _), part in whole.items():
+        calm[i] = calm[i] and (powershell or steady(*part[:5], depth))
     if not powershell and docs and pipes:  # the nth body is expanded by the pipeline with the nth <<
         opens = [i for i, parsed in enumerate(pipes) for part in parsed for _ in re.findall(re.escape(OP) + r"<<(?!<)", part[0])]
         for k, doc in enumerate(docs):
             calm[opens[k] if len(opens) == len(docs) else 0] &= steady_docs([doc], depth)
     rounds = {} if powershell else loop_rounds(pipes)
     for i, (parsed, after, row) in enumerate(zip(pipes, state["and"], rows)):
-        kinds = []
         # This pipeline counts too: its own environment and substitutions come before what it runs. So does the rest of
         # a loop it opens, which comes before the loop's next round.
         settled = scan.steady = scan.steady and all(calm[i:rounds.get(i, i) + 1])
         scan.steady = settled and not any(strays[i:rounds.get(i, i) + 1])
         # `cd x && y` runs y in x. Past any other separator the cd may not have happened.
         scan.dirs = here = here if after else possible
-        read_only_pipe = all(not toks or (toks[0].lower() in READ_ONLY_CMDS | FILTERS | {"for"} or toks[0] == "git" or
-                                          validates(toks)) and quiet(toks, assigns)
-                             for _, _, toks, assigns, _ in parsed)
-        # A find lists names for what follows it. It counts as reading only next to sinks that run nothing and
-        # write nothing: no filter (awk system(), sed e/w), no git, no reader that can run a program (rg --pre,
-        # view -c), nothing fed through xargs.
-        if any(toks and toks[0] in FIND_CMDS for _, _, toks, _, _ in parsed):
-            read_only_pipe = all(not toks or (reads_only(toks, exact and text, assigns) if toks[0] in FIND_CMDS else
-                                              toks[0] in FIND_SINKS and not assigns and sorts_only(toks))
-                                 for text, _, toks, assigns, _ in parsed)
-        for n, (text, nested, toks, assigns, redirs) in enumerate(parsed):
-            scan.course = row[n]  # a package runner is judged where the cds lead when each works
-            kind = _kind_of(toks)
-            # Remote or decoded code executed: fetch/decode | interpreter, or an
-            # interpreter / eval / source over $(curl ...) or <(curl ...).
-            if kind == "code-from-stdin" and any(k in ("fetch", "decode") for k in kinds):
-                scan.floor("deny", "remote or decoded execution: `%s` runs code piped in from a download or a "
-                                   "decoder" % " | ".join(t[0].split()[0] for t in parsed if t[0])[:120])
-            elif kind == "code-from-stdin" and n and fetched:  # { curl ...; } | sh
-                scan.floor("deny", "remote or decoded execution: a shell runs piped code in a command that also "
-                                   "downloads or decodes something")
-            if nested and (toks and toks[0] in INTERPRETERS or re.match(r"""^["']?(\$\(|`)""", text)) and \
-                    any(_has_fetch_or_decode(b, depth + 1) for b in nested):
-                scan.floor("deny", "remote or decoded execution: `%s` runs code from a download or a decoder "
-                                   "(command or process substitution)" % (toks or ["$("])[0])
-            if toks and uploads(toks, redirs, n > 0):
-                scan.floor("ask", OUTBOUND)
-            host = registry_fetch(toks, cmd)
-            if host:
-                scan.floor("deny", "package facts through Bash: `%s` fetches from %s. Look a package up with "
-                                   "WebFetch or the researcher agent (the approved read-only lookup), or mark the fact "
-                                   "unknown; don't fetch it another way after a refusal" % (toks[0], host))
-            kinds.append(kind)
-            for body in nested:  # substitutions run too
-                packages_from_bash(body, scan, depth + 1, powershell)
-            if toks or redirs:
-                scan.reading = loop_reads.get((i, n), False)
-                classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, exact and text,
-                         as_typed and bool(SED_PRINTS.fullmatch(text) or toks and AWK_FORM.fullmatch(text) and not runs_program(toks)))
-            if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
-                moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in here]
-                new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
-                # Every cd may or may not have happened, so the list can double each time. Past the limit: can't be followed.
-                possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None][None in possible:])
-                here = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
-        fetched = fetched or any(k in ("fetch", "decode") for k in kinds)
+        read = [(parsed, [], loop_reads, only_reads(parsed, exact) and (not whole or others_read[i]))]
+        if any((i, n) in whole for n in range(len(parsed))):
+            read.append((others[i], [], other_reads, others_read[i]))
+        for n in range(len(parsed)):
+            scan.course, start = row[n], here  # a package runner is judged where the cds lead when each works
+            for again, (parts, kinds, reads, read_only_pipe) in enumerate(read):
+                text, nested, toks, assigns, redirs = parts[n]
+                runs, later = whole[(i, n)][5:] if again and (i, n) in whole else (nested, n > 0)
+                kind = _kind_of(toks)
+                # Remote or decoded code executed: fetch/decode | interpreter, or an
+                # interpreter / eval / source over $(curl ...) or <(curl ...).
+                if kind == "code-from-stdin" and any(k in ("fetch", "decode") for k in kinds):
+                    scan.floor("deny", "remote or decoded execution: `%s` runs code piped in from a download or a "
+                                       "decoder" % " | ".join(t[0].split()[0] for t in parts if t[0])[:120])
+                elif kind == "code-from-stdin" and later and fetched:  # { curl ...; } | sh
+                    scan.floor("deny", "remote or decoded execution: a shell runs piped code in a command that also "
+                                       "downloads or decodes something")
+                kinds.append(kind)
+                if again and (i, n) not in whole:
+                    continue
+                if runs and (again or toks and toks[0] in INTERPRETERS or re.match(r"""^["']?(\$\(|`)""", text)) and \
+                        any(_has_fetch_or_decode(b, depth + 1) for b in runs):
+                    scan.floor("deny", "remote or decoded execution: `%s` runs code from a download or a decoder "
+                                       "(command or process substitution)" % (toks or ["$("])[0])
+                if toks and uploads(toks, redirs, later):
+                    scan.floor("ask", OUTBOUND)
+                host = registry_fetch(toks, cmd)
+                if host:
+                    scan.floor("deny", "package facts through Bash: `%s` fetches from %s. Look a package up with "
+                                       "WebFetch or the researcher agent (the approved read-only lookup), or mark the fact "
+                                       "unknown; don't fetch it another way after a refusal" % (toks[0], host))
+                for body in () if again else nested:  # substitutions run too
+                    packages_from_bash(body, scan, depth + 1, powershell)
+                if toks or redirs:
+                    scan.reading = reads.get((i, n), False)
+                    classify(toks or [":"], assigns, scan, depth, redirs, read_only_pipe, exact and text,
+                             as_typed and bool(SED_PRINTS.fullmatch(text) or toks and AWK_FORM.fullmatch(text) and not runs_program(toks)))
+                if toks and (toks[0] in CD_CMDS or toks[0] == "eval" and re.search(r"\b(cd|pushd|popd)\b", text)):
+                    moved = [moves_to(toks, assigns, d, powershell) if toks[0] in CD_CMDS else None for d in start]
+                    new = [d for d in dict.fromkeys(moved) if d not in set(possible)]
+                    # Every cd may or may not have happened, so the list can double each time. Past the limit: can't be followed.
+                    possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None][None in possible:])
+                    moved = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
+                    both = list(dict.fromkeys(list(here) + list(moved))) if again else moved
+                    here = both if not again or len(both) <= MAX_DIRS else list(here) + [None][None in here:]
+        fetched = fetched or any(k in ("fetch", "decode") for _, kinds, _, _ in read for k in kinds)
         scan.steady = settled
     scan.dirs, scan.course, scan.reading, scan.steady = entry_dirs, entry_course, outer_reading, outer_steady
     if state["open"] and depth == 0:
@@ -2676,6 +3013,10 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
     first = not ESCAPES[0] and not powershell and "\\" in typed
     again, escaped = as_shell_reads(typed, powershell), first and "$'" in typed
     old = escaped and re.search(r"\\[uU]", typed)
+    whole_text = again if powershell else typed
+    bare = without_idle_backquotes(whole_text, powershell)
+    if bare != whole_text:
+        read_again(as_shell_reads(bare, powershell), scan, depth, powershell, ESCAPES[0] or ("all" if escaped else ""))
     if again != typed or escaped:
         read_again(again, scan, depth, powershell, ESCAPES[0] or ("all" if escaped else ""))
         if old:
@@ -3070,13 +3411,20 @@ def takes_policy_folder(word, dirs):
     return False
 
 
+@functools.lru_cache(maxsize=8192)
+def records_in(folder):
+    """The folder that docs/decisions in this one is, links resolved."""
+    found = os.path.join(folder, "docs", "decisions")
+    return os.path.realpath(found) if os.path.lexists(os.path.join(folder, "docs")) else found
+
+
 @functools.lru_cache(maxsize=1024)
 def records_folder(folder):
     """The docs/decisions that is this folder, or a link to it, in one of the folders above it; else None."""
-    real = up = os.path.realpath(folder)
+    real = up = real_folder(folder)
     while True:
         found = os.path.join(up, "docs", "decisions")
-        if found == real or os.path.lexists(os.path.join(up, "docs")) and os.path.realpath(found) == real:
+        if real in (found, records_in(up)):
             return found
         if os.path.dirname(up) == up:
             return None
@@ -3482,6 +3830,7 @@ def bash_write_targets(toks, redirs=(), dirs=()):
     return out
 
 
+@functools.lru_cache(maxsize=4096)
 def canon(path):
     """A path as Windows and case-insensitive filesystems see it: one separator,
     no `.`, `..` or empty segments, no trailing dots or spaces and no NTFS
@@ -3860,13 +4209,24 @@ def name_key(eco, name):
     return name.replace("_", "-") if eco == "cargo" else name
 
 
-@functools.lru_cache(maxsize=None)
+ROOTS = {}
+
+
 def find_root(start):
     """git toplevel of the nearest existing directory, else the nearest ancestor
     holding .craftsman/ or docs/decisions/, else that directory."""
-    d = os.path.abspath(start)
-    while not os.path.isdir(d) and os.path.dirname(d) != d:
+    d, passed = os.path.abspath(start), []
+    while d not in ROOTS and not os.path.isdir(d) and os.path.dirname(d) != d:
+        passed.append(d)
         d = os.path.dirname(d)
+    if d not in ROOTS:
+        ROOTS[d] = root_of(d)
+    ROOTS.update(dict.fromkeys(passed, ROOTS[d]))
+    return ROOTS[d]
+
+
+def root_of(d):
+    """find_root of an existing directory."""
     try:
         out = git(d, "rev-parse", "--show-toplevel")
         if out.returncode == 0 and out.stdout.strip():
