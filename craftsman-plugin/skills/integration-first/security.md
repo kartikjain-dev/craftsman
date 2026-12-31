@@ -211,7 +211,8 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
 - **Variables, aliases, functions, script files and other encodings** (`$CMD`, `alias i='npm i'`,
   `./install.sh`, hex or `printf` escapes, `$'\x6e'px`), a program or subcommand that a substitution or a variable
   names (`$(which npm) ci`, `npm $ARGS ci`) or that comes after what one gives `env` or `sudo`
-  (`env $(cat .env) npm ci`), an install after `X+=1` or `X[0]=1`, one after an
+  (`env $(cat .env) npm ci`), an install after `X+=1` or `X[0]=1`, one after a
+  `#` in an expansion with three more nested in each other before it, one after an
   expansion with a space in it when the guard found no end for eight earlier `${`, `$((` or `$[`, or one that `echo`
   or `printf` pipes to a shell, `npm pkg set`, vendored copies,
   unrecognised installers and wrappers it doesn't know (`su -c`, `parallel`, `watch`, `docker exec`,
@@ -222,9 +223,11 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   copying a whole directory or a glob. Control: the base branch's review and the preflight.
 - **A heredoc saved by one call and run by a later one**, run by a program that finds the file by
   itself (`make` without `-f`), piped as a group into anything but a shell or interpreter
-  (`{ cat <<EOF … } | docker exec -i app sh`, `| make -f -`, `| ssh host`), run by `git bisect run`, `sudo -s` or a
-  setting (`PAGER="sh notes.txt" git log`) in a call that starts no script, or written as `crontab`
-  schedule lines. Control: the sandbox.
+  (`{ cat <<EOF … } | docker exec -i app sh`, `| make -f -`, `| ssh host`), or written as `crontab` schedule
+  lines. Control: the sandbox.
+- **A stored file run by `git bisect run`, `sudo -s <` or a setting** (`PAGER="sh notes.txt" git log`): any file in a call
+  that starts no script, a `.txt` or `.md` file in every call, and a data file (`.json`, `.jsonl`, `.ndjson`, `.tsv`)
+  that no script in the call is given. Control: the sandbox.
 - **A `.txt` or `.md` file stored in the same call** and run by an interpreter other than a shell
   (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`), by another user or container
   (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or

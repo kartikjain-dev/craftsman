@@ -663,7 +663,7 @@ def shell_parts(cmd, powershell=False, state=None):
     # For state["whole"]: the text so far with a mark for each substitution, what the marks stand for, how much of `cur`
     # that text holds, and where the ${...} or $((...)) being read ends.
     whole, pieces, held, taken, span = {}, [], [], 0, None
-    later, unclosed = False, 0  # a later part of a pipeline
+    later, unclosed = False, 0  # a later part of a pipeline; how many ${, $(( or $[ never close
     cut, split = [], set()  # where the pieces of a command split inside a span stand; those of every such command
 
     def hold(literal, bodies):
@@ -687,7 +687,7 @@ def shell_parts(cmd, powershell=False, state=None):
             cut.append(at)
             return
         if held and at and len(held) < 0xfff0 and (cut or any(re.search(r"\s", text) for text, _ in held)):
-            whole[at] = ("".join(pieces) + HELD.sub("\u2423", "".join(cur[taken:])).rstrip(), list(held), later)
+            whole[at] = (("".join(pieces) + HELD.sub("\u2423", "".join(cur[taken:]))).strip(), list(held), later)
             split.update(place for place in cut if place not in (at, None))
         del held[:], pieces[:], cut[:]
         taken = 0
@@ -1105,6 +1105,9 @@ LOOP_FIRST = re.compile(r"^(?:(?:\{|then|else|do|if|!)\s+)*(?:for|while|until|se
 FUNCTION = re.compile(r"(?:^|[;&|{\n])\s*[\w-]+\s*\(\s*\)")
 
 
+real_folder = functools.lru_cache(maxsize=8192)(os.path.realpath)
+
+
 @functools.lru_cache(maxsize=8192)
 def resolve_dir(base, path):
     """`path` as `cd` or a --prefix flag sees it from `base`, links resolved;
@@ -1115,10 +1118,12 @@ def resolve_dir(base, path):
         return None
     if os.name == "nt":  # Git Bash spells C:\\x as /c/x
         path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", path) + ("/" if re.match(r"^/[A-Za-z]$", path) else "")
-    path = os.path.join(base, os.path.expanduser(path))
-    real = os.path.realpath(path)
+    name, path = path, os.path.join(base, os.path.expanduser(path))
+    if os.name != "nt" and re.match(r"[^/~.][^/]*\Z", name) and real_folder(base) == base and not os.path.islink(path):
+        return path  # a plain name in a resolved folder: one look, however deep the folder is
+    real = real_folder(path)
     # `link/..` is one place to a shell's cd and another to everything else.
-    return real if real == os.path.realpath(os.path.normpath(path)) else None
+    return real if real == real_folder(os.path.normpath(path)) else None
 
 
 def project_dir(d, tool):
@@ -1880,14 +1885,17 @@ def code_words(toks, redirs):
     if toks[0] in ("eval", "iex", "invoke-expression", "source", ".") or toks[0] in SHELLS and shell_code(toks)[0] != "file":
         return words
     for i, t in enumerate(toks[1:], 1):
-        if HELD.search(t) or toks[0] not in SHELLS and re.match(r"^(-\w*[ceEpr]|--(eval|print)|-command)$", t):
+        if HELD.search(t) or toks[0] not in SHELLS and re.match(r"^(-\w*[ceEp]|--(eval|print)|-command)$", t) or (
+                toks[0] == "php" and re.match(r"^-\w*r$", t)):
             return words
+        if toks[0] not in SHELLS and toks[i - 1] in ("-r", "--require", "--import"):  # node -r dotenv/config
+            continue
         if not t.startswith("-") and re.search(r"[./\\]", t) or toks[i - 1] == "-m":
             return toks[:i]
     return words
 
 
-# What whole_words() leaves of the other pieces of a command that $((...)) split.
+# What whole_words() leaves of the other pieces of a command that was split inside $((...)) or ${...}.
 NOTHING = ("", [], [], [], [], [], False)
 
 
@@ -2208,10 +2216,12 @@ def commands_in(toks):
 
 
 # Settings that name a program, and those of git that only hold a value.
-RUNS_SETTING = re.compile(r"PAGER|EDITOR|VISUAL|BROWSER|SSH|ASKPASS|EXTERNAL_DIFF|^LESS(OPEN|CLOSE)$|^(BASH_)?ENV$|^PROMPT_COMMAND$")
+RUNS_SETTING = re.compile(r"(PAGER|EDITOR|VISUAL|BROWSER|[RS]SH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF)$|^LESS(OPEN|CLOSE)$|^(BASH_)?ENV$|"
+                          r"^PROMPT_COMMAND$")
 GIT_VALUES = re.compile(r"^(-c)?(user|author|committer|commit|advice|color)\.", re.I)
 # What starts another program in awk: these anywhere, a pipe after a print. And the sed commands that do.
 AWK_STARTS = re.compile(r"\bsystem\s*\(|(?<!\|)\|&?\s*getline\b")
+AWK_TEXT = re.compile(r'"(?:[^"\w]*|(?:(?!print)[^"{};/\n])*)"')  # not what stands between the quotes of /"/ and "sh"
 AWK_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*[\"\w(]")
 SED_STARTS = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:e(?:\s|$)|"
                         r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiImM0-9]*e)", re.S)
@@ -2238,7 +2248,7 @@ def git_code(toks):
 def starts_programs(toks):
     """Can this reader, filter or git command start a program that its own words name?"""
     if toks[0] in ("awk", "gawk", "mawk", "nawk"):
-        progs = [re.sub(r'"[^"\w]*"', '""', w) for w in toks[1:]]  # print $1 "|" $2
+        progs = [AWK_TEXT.sub('""', w) for w in toks[1:]]  # print $1 "|" $2
         return any(AWK_STARTS.search(p) for p in progs) or any(
             m and AWK_PIPE.search(part, m.end()) for p in progs for part in re.split(r"[;}\n]", p) for m in [AWK_PRINT.search(part)])
     if toks[0] in ("sed", "gsed"):
@@ -2703,7 +2713,7 @@ HOLDS_CLOSED = re.compile(r"\$\{[^{}'\"\\`]*\}|\$\[[^\[\]'\"\\`]*\]|\(\([^()'\"\
 
 
 # ${...} outside quotes: a # in it, also one after a space, is text.
-WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|\{[^{}'"\\]*\})*\}""", re.S)
+WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|\{(?:[^{}'"\\]|\{[^{}'"\\]*\})*\})*\}""", re.S)
 
 
 COMMENT_LINE = re.compile(r"[ \t]*#")
@@ -2754,6 +2764,10 @@ def as_shell_reads(cmd, powershell):
     return word_hashes(ODD_SPACE.sub(lambda m: CR if m.group() == "\r" else "\u2423", re.sub(r"\*(?=>)", "* ", cmd)))
 
 
+# Quotes, comments and escapes, to find the backquotes that count: `"` leaves them alive.
+TICKS = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?<![^\s;|&()])#[^\n]*|`""", re.S)
+
+
 def without_idle_backquotes(cmd, powershell):
     """The command without the backquotes that may stand for nothing: one that joins no lines in PowerShell, and one at the
     end of the text, which ksh takes for a substitution that ends there. They may count after all, so this is one more
@@ -2762,7 +2776,11 @@ def without_idle_backquotes(cmd, powershell):
         return PS_JOINS.sub(lambda m: m.group() if m.group()[0] == "`" else re.sub(r"(?<!`)`+(?=\r?\n|$)", "", m.group()), cmd)
     end = len(cmd.rstrip("` \t\r\n"))
     end += (end - len(cmd[:end].rstrip("\\"))) % 2  # \` is a letter
-    return cmd[:end] if "`" in cmd[end:] else cmd
+    if "`" not in cmd[end:]:
+        return cmd
+    live = sum(re.sub(r"\\.", "", m, flags=re.S).count("`") for m in TICKS.findall(cmd[:end]) if m[0] in '`"')
+    bare = cmd[:end] + "`" * (live % 2)  # X=`which yarn`: that one closes a substitution
+    return cmd if bare == cmd.rstrip() else bare
 
 
 def read_again(cmd, scan, depth, powershell, escapes):
@@ -2951,7 +2969,8 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                     # Every cd may or may not have happened, so the list can double each time. Past the limit: can't be followed.
                     possible = list(possible) + (new if len(possible) + len(new) <= MAX_DIRS else [None][None in possible:])
                     moved = moved if len(parsed) == 1 and CD_FIRST.match(text) else possible
-                    here = list(dict.fromkeys(list(here) + list(moved))) if again else moved
+                    both = list(dict.fromkeys(list(here) + list(moved))) if again else moved
+                    here = both if not again or len(both) <= MAX_DIRS else list(here) + [None][None in here:]
         fetched = fetched or any(k in ("fetch", "decode") for _, kinds, _, _ in read for k in kinds)
         scan.steady = settled
     scan.dirs, scan.course, scan.reading, scan.steady = entry_dirs, entry_course, outer_reading, outer_steady
