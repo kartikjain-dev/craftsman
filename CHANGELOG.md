@@ -12,8 +12,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ## [0.21.2] - 2026-12-31
 
 ### Changed
-- The dependency guard now refuses a command that only reads the policy folder when the command also has arithmetic
-  without quotes in it, as in `head -n $((1 + 2)) .craftsman/overlay.md`. It already refused this with quotes around the
+- The dependency guard now refuses a command that only reads the policy folder when arithmetic without quotes stands as
+  a word before the path, as in `head -n $((1 + 2)) .craftsman/overlay.md`. It already refused this with quotes around the
   arithmetic. Write the number itself instead.
 - A few very long commands take longer to judge than in 0.21.1: about 2.5 s for 14 kB where it took 0.3 s.
 
@@ -25,12 +25,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 ### Security
 - The dependency guard now takes a substitution, an expansion or arithmetic with a space in it for one word, as the shell
   does. It missed the program after one, as in `TOKEN=$(cat .token) npm ci`, and what followed one, as in
-  `npm --prefix $(git rev-parse --show-toplevel) ci`, unless double quotes stood around it.
+  `npm --prefix $(git rev-parse --show-toplevel) ci`, unless double quotes stood around it. The integration-first skill's
+  `security.md` lists what it still misses, such as `env $(cat .env) npm ci`.
 - A data file (`.json`, `.jsonl`, `.ndjson` or `.tsv`) that a command writes for a script is judged as commands again when
-  the same command also runs it another way: with `git bisect run` or `git rebase -x`, a shell behind `sudo`, an `awk`
-  that pipes into a shell, or a setting such as `PAGER="sh a.json"`. 0.21.1 took it for data.
+  the same command also runs it another way, such as with `git bisect run` or `git rebase -x`, a shell behind `sudo`, an
+  `awk` that pipes into a shell, or a setting such as `PAGER="sh a.json"`. 0.21.1 took it for data.
 - A backquote at the very end of a command that closes nothing no longer hides the word before it (``npm ci` ``). In
   PowerShell, one at the end of a comment no longer joins the next line to the comment.
+- A `#` in an expansion no longer hides the install that follows, as in `V=${A:-x # y} npm ci`, with up to two more
+  expansions nested in each other before it.
 
 ## [0.21.1] - 2026-12-30
 
