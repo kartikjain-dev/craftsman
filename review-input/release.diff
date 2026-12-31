@@ -1,0 +1,103 @@
+diff --git a/.claude-plugin/marketplace.json b/.claude-plugin/marketplace.json
+index 285ba2c..21246a5 100644
+--- a/.claude-plugin/marketplace.json
++++ b/.claude-plugin/marketplace.json
+@@ -10,7 +10,7 @@
+       "name": "craftsman",
+       "source": "./craftsman-plugin",
+       "description": "Agent-discipline toolkit: portable agent set plus skills enforcing minimal-diff coding, root-cause debugging, recurring-bug detection via graphify, environment-quirk memory, and an ask-before-writing project scaffolder",
+-      "version": "0.21.1",
++      "version": "0.21.2",
+       "license": "MIT",
+       "author": {
+         "name": "bufferbrew",
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2ea9ff3..c474b23 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -9,6 +9,14 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
+ 
+ ## [Unreleased]
+ 
++## [0.21.2] - 2026-12-31
++
++### Changed
++- The dependency guard now refuses a command that only reads the policy folder when arithmetic without quotes stands as
++  a word before the path, as in `head -n $((1 + 2)) .craftsman/overlay.md`. It already refused this with quotes around the
++  arithmetic. Write the number itself instead.
++- A few very long commands take longer to judge than in 0.21.1: about 2.5 s for 14 kB where it took 0.3 s.
++
+ ### Fixed
+ - The dependency guard no longer judges the parts of a deeply nested command again for every level around them: an 11 kB
+   command that took 5.6 s now takes 1 s. A command that writes a file and sets the same variable from a substitution 600
+@@ -17,12 +25,15 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
+ ### Security
+ - The dependency guard now takes a substitution, an expansion or arithmetic with a space in it for one word, as the shell
+   does. It missed the program after one, as in `TOKEN=$(cat .token) npm ci`, and what followed one, as in
+-  `npm --prefix $(git rev-parse --show-toplevel) ci`, unless double quotes stood around it.
++  `npm --prefix $(git rev-parse --show-toplevel) ci`, unless double quotes stood around it. The integration-first skill's
++  `security.md` lists what it still misses, such as `env $(cat .env) npm ci`.
+ - A data file (`.json`, `.jsonl`, `.ndjson` or `.tsv`) that a command writes for a script is judged as commands again when
+-  the same command also runs it another way: with `git bisect run` or `git rebase -x`, a shell behind `sudo`, or a setting
+-  such as `PAGER="sh a.json"`. 0.21.1 took it for data.
++  the same command also runs it another way, such as with `git bisect run` or `git rebase -x`, a shell behind `sudo`, an
++  `awk` that pipes into a shell, or a setting such as `PAGER="sh a.json"`. 0.21.1 took it for data.
+ - A backquote at the very end of a command that closes nothing no longer hides the word before it (``npm ci` ``). In
+   PowerShell, one at the end of a comment no longer joins the next line to the comment.
++- A `#` in an expansion no longer hides the install that follows, as in `V=${A:-x # y} npm ci`, with up to two more
++  expansions nested in each other before it.
+ 
+ ## [0.21.1] - 2026-12-30
+ 
+diff --git a/craftsman-plugin/.claude-plugin/plugin.json b/craftsman-plugin/.claude-plugin/plugin.json
+index cc131d6..414360b 100644
+--- a/craftsman-plugin/.claude-plugin/plugin.json
++++ b/craftsman-plugin/.claude-plugin/plugin.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "craftsman",
+   "description": "Agent-discipline toolkit: a portable agent set plus skills enforcing minimal-diff coding, root-cause debugging, recurring-bug detection via graphify, environment-quirk memory, and an ask-before-writing project scaffolder",
+-  "version": "0.21.1",
++  "version": "0.21.2",
+   "author": {
+     "name": "bufferbrew",
+     "email": "bufferbrew@gmail.com"
+diff --git a/docs/compatibility.md b/docs/compatibility.md
+index 2691a13..dceb511 100644
+--- a/docs/compatibility.md
++++ b/docs/compatibility.md
+@@ -10,8 +10,8 @@ description: Which tools and systems Craftsman is tested on, what is unknown, an
+ 
+ | Tool | Status | What works | What does not |
+ |---|---|---|---|
+-| Claude Code | Supported. Install, component list, uninstall and update tested with 2.1.356 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-30; the same without the update on macOS 27.2.1, 2026-12-23 | Agents, skills, slash commands, hooks and MCP servers are all registered. Hook behavior has its own tests. Connecting to the MCP servers is not tested | |
+-| Codex CLI | Supported through an export. Export, skill loading and uninstall tested with 0.179.0 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-30, and on macOS 27.2.1, 2026-12-23 | Skills, and agents as custom agent files. The test confirms the agent files are written, not that Codex runs them | Hooks and slash commands, so none of the guards run |
++| Claude Code | Supported. Install, component list, uninstall and update tested with 2.1.356 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-31; the same without the update on macOS 27.2.1, 2026-12-23 | Agents, skills, slash commands, hooks and MCP servers are all registered. Hook behavior has its own tests. Connecting to the MCP servers is not tested | |
++| Codex CLI | Supported through an export. Export, skill loading and uninstall tested with 0.179.0 on hosted Windows Server 2025 and Ubuntu runners, 2026-12-31, and on macOS 27.2.1, 2026-12-23 | Skills, and agents as custom agent files. The test confirms the agent files are written, not that Codex runs them | Hooks and slash commands, so none of the guards run |
+ | OpenCode, GitHub Copilot, Gemini CLI | Not supported, not tested | Their documentation says they read skills from `~/.agents/skills`, where the Codex export puts them | Agents, hooks and commands are not exported |
+ | Cursor | Not supported, unknown | | |
+ 
+@@ -22,8 +22,8 @@ The third row was read on 2026-12-22 in the documentation of [OpenCode](https://
+ | System | Install | Hooks and scripts |
+ |---|---|---|
+ | macOS | Tested, see above | Tested on every change |
+-| Linux | Tested on a hosted Ubuntu runner, 2026-12-30 | Last passing hosted run: 2026-12-30 |
+-| Windows | Tested on a hosted Windows Server 2025 runner, 2026-12-30. Needs Git for Windows | Last passing hosted run: 2026-12-30 |
++| Linux | Tested on a hosted Ubuntu runner, 2026-12-31 | Last passing hosted run: 2026-12-31 |
++| Windows | Tested on a hosted Windows Server 2025 runner, 2026-12-31. Needs Git for Windows | Last passing hosted run: 2026-12-31 |
+ 
+ ## Repeat the install test
+ 
+@@ -48,10 +48,10 @@ The version follows [semantic versioning](https://semver.org/). Until 1.0, a bre
+ 
+ ## Going back to an earlier version
+ 
+-Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.21.0`:
++Every release has a tag. To return to one, install from a checkout of it, with the tag you want in place of `v0.21.1`:
+ 
+ ~~~sh
+-git clone --branch v0.21.0 https://github.com/kartikjain-dev/craftsman craftsman-previous
++git clone --branch v0.21.1 https://github.com/kartikjain-dev/craftsman craftsman-previous
+ claude plugin uninstall craftsman@craftsman
+ claude plugin marketplace remove craftsman
+ claude plugin marketplace add ./craftsman-previous
