@@ -1105,7 +1105,30 @@ LOOP_FIRST = re.compile(r"^(?:(?:\{|then|else|do|if|!)\s+)*(?:for|while|until|se
 FUNCTION = re.compile(r"(?:^|[;&|{\n])\s*[\w-]+\s*\(\s*\)")
 
 
-real_folder = functools.lru_cache(maxsize=8192)(os.path.realpath)
+REAL = {}
+
+
+def real_folder(path):
+    """os.path.realpath, which looks at a folder once, however many paths go through it."""
+    up = path = os.path.normpath(path) if os.name == "nt" else path
+    left = []
+    while up not in REAL:
+        if len(left) == 50 or os.path.dirname(up) == up:
+            REAL[up] = os.path.realpath(up)
+        else:
+            left.append(up)
+            up = os.path.dirname(up)
+    for path in reversed(left):
+        up, name = os.path.split(path)
+        real = REAL[up]
+        if name == "..":
+            real = os.path.dirname(real)
+        elif name not in ("", "."):
+            up, real = real, os.path.join(real, name)
+            if os.path.exists(up) if os.name == "nt" else os.path.islink(real):  # no link and no short name in what isn't there
+                real = os.path.realpath(real)
+        REAL[path] = real
+    return REAL[path]
 
 
 @functools.lru_cache(maxsize=8192)
@@ -1118,12 +1141,10 @@ def resolve_dir(base, path):
         return None
     if os.name == "nt":  # Git Bash spells C:\\x as /c/x
         path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", path) + ("/" if re.match(r"^/[A-Za-z]$", path) else "")
-    name, path = path, os.path.join(base, os.path.expanduser(path))
-    if os.name != "nt" and re.match(r"[^/~.][^/]*\Z", name) and real_folder(base) == base and not os.path.islink(path):
-        return path  # a plain name in a resolved folder: one look, however deep the folder is
+    path = os.path.join(base, os.path.expanduser(path))
     real = real_folder(path)
     # `link/..` is one place to a shell's cd and another to everything else.
-    return real if real == real_folder(os.path.normpath(path)) else None
+    return real if ".." not in path or real == real_folder(os.path.normpath(path)) else None
 
 
 def project_dir(d, tool):
@@ -2221,7 +2242,7 @@ RUNS_SETTING = re.compile(r"(PAGER|EDITOR|VISUAL|BROWSER|[RS]SH|SSH_COMMAND|ASKP
 GIT_VALUES = re.compile(r"^(-c)?(user|author|committer|commit|advice|color)\.", re.I)
 # What starts another program in awk: these anywhere, a pipe after a print. And the sed commands that do.
 AWK_STARTS = re.compile(r"\bsystem\s*\(|(?<!\|)\|&?\s*getline\b")
-AWK_TEXT = re.compile(r'"(?:[^"\w]*|(?:(?!print)[^"{};/\n])*)"')  # not what stands between the quotes of /"/ and "sh"
+AWK_TEXT = re.compile(r'\\.|"(?:\\.|[^"\\\n])*"|((?:^|[(,{;!~&|\n])[ \t]*)/(?:\\.|[^/\\\n])*/', re.S)  # "a|b" and /a|b/
 AWK_PIPE = re.compile(r"(?<!\|)\|(?!\|)&?\s*[\"\w(]")
 SED_STARTS = re.compile(r"^(?:" + _SED_ADDR + r"(?:\s*,\s*" + _SED_ADDR + r")?)?\s*(?:!\s*)?(?:e(?:\s|$)|"
                         r"s(?P<d>[^\\\n\w\s])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpiImM0-9]*e)", re.S)
@@ -2248,7 +2269,7 @@ def git_code(toks):
 def starts_programs(toks):
     """Can this reader, filter or git command start a program that its own words name?"""
     if toks[0] in ("awk", "gawk", "mawk", "nawk"):
-        progs = [AWK_TEXT.sub('""', w) for w in toks[1:]]  # print $1 "|" $2
+        progs = [AWK_TEXT.sub(lambda m: m.group() if m.group()[0] == "\\" else (m.group(1) or "") + '""', w) for w in toks[1:]]
         return any(AWK_STARTS.search(p) for p in progs) or any(
             m and AWK_PIPE.search(part, m.end()) for p in progs for part in re.split(r"[;}\n]", p) for m in [AWK_PRINT.search(part)])
     if toks[0] in ("sed", "gsed"):
@@ -2713,7 +2734,8 @@ HOLDS_CLOSED = re.compile(r"\$\{[^{}'\"\\`]*\}|\$\[[^\[\]'\"\\`]*\]|\(\([^()'\"\
 
 
 # ${...} outside quotes: a # in it, also one after a space, is text.
-WHOLE_EXPANSION = re.compile(r"""(?<!\\)\$\{(?:[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|\{(?:[^{}'"\\]|\{[^{}'"\\]*\})*\})*\}""", re.S)
+_IN_BRACES = r"""[^{}'"\\]|\\.|'[^']*'|"(?:\\.|[^"\\])*\""""
+WHOLE_EXPANSION = re.compile(r"(?<!\\)\$\{(?:%s|\{(?:%s|\{(?:%s)*\})*\})*\}" % ((_IN_BRACES,) * 3), re.S)
 
 
 COMMENT_LINE = re.compile(r"[ \t]*#")
@@ -2778,7 +2800,7 @@ def without_idle_backquotes(cmd, powershell):
     end += (end - len(cmd[:end].rstrip("\\"))) % 2  # \` is a letter
     if "`" not in cmd[end:]:
         return cmd
-    live = sum(re.sub(r"\\.", "", m, flags=re.S).count("`") for m in TICKS.findall(cmd[:end]) if m[0] in '`"')
+    live = sum(re.sub(r"\\.", "", m, flags=re.S).count("`") for m in TICKS.findall(split_heredocs(cmd[:end])[0]) if m[0] in '`"')
     bare = cmd[:end] + "`" * (live % 2)  # X=`which yarn`: that one closes a substitution
     return cmd if bare == cmd.rstrip() else bare
 
@@ -3377,13 +3399,20 @@ def takes_policy_folder(word, dirs):
     return False
 
 
+@functools.lru_cache(maxsize=8192)
+def records_in(folder):
+    """The folder that docs/decisions in this one is, links resolved."""
+    found = os.path.join(folder, "docs", "decisions")
+    return os.path.realpath(found) if os.path.lexists(os.path.join(folder, "docs")) else found
+
+
 @functools.lru_cache(maxsize=1024)
 def records_folder(folder):
     """The docs/decisions that is this folder, or a link to it, in one of the folders above it; else None."""
-    real = up = os.path.realpath(folder)
+    real = up = real_folder(folder)
     while True:
         found = os.path.join(up, "docs", "decisions")
-        if found == real or os.path.lexists(os.path.join(up, "docs")) and os.path.realpath(found) == real:
+        if real in (found, records_in(up)):
             return found
         if os.path.dirname(up) == up:
             return None

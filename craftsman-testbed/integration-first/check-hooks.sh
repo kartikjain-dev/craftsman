@@ -720,15 +720,16 @@ print("in time" if t < 3 else "too slow: %.1f s" % t)' "$GUARD_PY" 2>&1)"
 says "SPEED a long list in braces, long paths and many blank lines, spaces or programs are read in under 3 s" "$spent" "in time"
 spent="$("$PY" -c 'import importlib.util as u, sys, time
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
-looked, find = [], g.records_folder  # a word that is no folder is not looked up: on Windows that is slow
+looked, find, led, resolve = [], g.records_folder, [], g.resolve_dir  # a word that is no folder is not looked up: on Windows that is slow
 g.records_folder = lambda path: looked.append(path) or find(path)
+g.resolve_dir = lambda *a: led.append(1) or resolve(*a)
 t = time.process_time()
 names = "{" + "".join("a%d," % k for k in range(3000)) + "}"
 for long in ("rm " + names + "/x" * 5000, "rm " + "{a,b}" * 6 + "x" * 25000, "git " + "-C a " * 4000 + "rm x",
              "rm " + " ".join("d%d/{%s}" % (k, ",".join("f%d" % j for j in range(60))) for k in range(200))):
     g.packages_from_bash(long)
 t = time.process_time() - t
-print("in time" if t < 3 and len(looked) < 1000 else "too slow: %.1f s, %d folders looked up" % (t, len(looked)))' "$GUARD_PY" 2>&1)"
+print("in time" if t < 3 and len(looked) < 1000 and len(led) < 1000 else "too slow: %.1f s, %d folders looked up" % (t, len(looked) + len(led)))' "$GUARD_PY" 2>&1)"
 says "SPEED many lists in braces, copies of a long word and folders for git are read in under 3 s" "$spent" "in time"
 # Each level of a nested command is read in more than one way. This counts what is read, so a slow machine doesn't matter.
 spent="$("$PY" -c 'import importlib.util as u, sys
@@ -771,6 +772,14 @@ for word, n in ("p%d >" + chr(34) + "$(echo " + chr(34) + "x" + chr(34) + ")" + 
     over.append(len(seen) // n)
 print("in time" if over[0] < 10 and over[1] < 160 else "each cd looked up from %s folders" % over)' "$GUARD_PY" 2>&1)"
 says "SPEED a chain of cds with a substitution keeps no more folders than the limit" "$spent" "in time"
+spent="$("$PY" -c 'import importlib.util as u, os, sys
+s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
+seen, lstat = [], os.lstat
+os.lstat = lambda *a, **k: (seen.append(1), lstat(*a, **k))[1]
+for cd in "cd >$(echo b%d)", "cd p%d/q >$(echo x)":
+    g.packages_from_bash("&&".join(cd % i for i in range(250)))
+print("in time" if len(seen) < 30000 else "%d folders looked at" % len(seen))' "$GUARD_PY" 2>&1)"
+says "SPEED a chain of cds looks at each folder once, however deep it is" "$spent" "in time"
 record 0060-lock.md 0060 APPROVED_IMPLEMENTATION ms 'versions: "2.1.3"\nintegrity: ["ms@2.1.3 sha512-bXNtc21zbXM="]\n'; publish
 mkdir -p "$PROJ/locked"; echo "{}" > "$PROJ/locked/package.json"; echo '{"packages": {' > "$PROJ/locked/package-lock.json"
 expect "UNREAD-FILE an approval doesn't count beside a lockfile that can't be read" "$(json_bash 'cd locked && npm i --ignore-scripts ms@2.1.3')" warn "package-lock.json can't be read as JSON"
@@ -1564,6 +1573,9 @@ OTHER|data for a script: sed runs each line|cat > a.tsv <<'E'\nrm docs/decisions
 OTHER|data for a script: a shell of sudo as another user reads it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; sudo -u app -s < a.tsv
 OTHER|data for a script: an editor exported later runs it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; GIT_EDITOR='sh a.tsv'; export GIT_EDITOR; git commit
 SILENT|data for a script: awk prints a line of a table|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print "id|name"; printf "|%s|", $1 }' a.tsv
+SILENT|data for a script: awk prints an address and a bar|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print "https://x.dev/" $1 "|" $2 }' a.tsv; awk '$1 ~ /a|b/ { print "a;b|c" }' a.tsv
+OTHER|data for a script: awk escapes a quote and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print $0 " #\"" | "sh" }' a.tsv
+OTHER|data for a script: awk pipes a text with a slash to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '{ print "cd ./ && " $0 | "sh" }' a.tsv
 SILENT|data for a script: a list of hosts for SSH|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; SSH_HOSTS=a.tsv python3 check.py a.tsv
 OTHER|data for a script: awk matches a quote and pipes to a shell|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; awk '/"/ { print | "sh" }' a.tsv
 OTHER|data for a script: the program for SSH runs it|cat > a.tsv <<'E'\nrm docs/decisions/0001-x.md\nE\npython3 check.py a.tsv; GIT_SSH=./a.tsv git push
@@ -1581,6 +1593,8 @@ DENY|stray backquote: after a comment with an apostrophe|f()# it's\n{ :; }; rm -
 DENY|read once: a program may have changed what the second one runs|bash -c 'cat @P'; ./x.sh; bash -c 'cat @P'
 SILENT|stray backquote: an escaped one is a letter|\cat @P \`
 SILENT|read once: the same read twice|bash -c 'cat @P'; bash -c 'cat @P'
+DENY|stray backquote: after a heredoc that holds one|cat <<'E'\na`b\nE\nrm -r @D`
+SILENT|stray backquote: one that closes it after a heredoc with an apostrophe|cat > a.txt <<'E'\nit's here\nE\nN=`ls -1 'docs/decisions'`
 SILENT|stray backquote: one that closes a substitution|cat @P; echo `date +%s`
 SILENT|stray backquote: one that closes a variable's value|N=`ls -1 docs/decisions`
 SILENT|stray backquote: one that closes it after an odd one in quotes|echo 'a`b'; N=`ls -1 docs/decisions`
@@ -1822,6 +1836,7 @@ install |V=$[1 + 2] npm ci
 install |V=$[a[1] + 2] npm ci
 install |V=$[a[b[0]] + 2] npm ci
 install |V=${A:-${B:-${C}} # y} npm ci
+install |V=${A:-${B:-"x"} # y} npm ci
 install |bash -c 'n`pm ci'; pwsh -c 'n`pm ci'
 install |V=$((1 + (2 * 3))) npm ci
 install |case x in a) V=$(date +%s) npm ci;; esac
@@ -2799,6 +2814,11 @@ if ln -s "$OUTSIDE" "$PROJ/lnk" 2>/dev/null && [ -L "$PROJ/lnk" ]; then
   expect "TARGET runner: not local in another project that a link leads to" "$(json_bash 'cd lnk && npx eslint .')" deny "implicit package runner"
 fi
 rm -f "$PROJ/lnk"
+if ln -s "$OUTSIDE/.." "$PROJ/web/lnk" 2>/dev/null && [ -L "$PROJ/web/lnk" ]; then
+  expect_silent "TARGET a folder approved for this install" "$(json_at web 'npm i scoped-pkg@1.2.3')"
+  expect "TARGET outside the folder approved: above the one a link leads to" "$(json_at web 'npm --prefix lnk/.. i scoped-pkg@1.2.3')" deny "lifecycle scripts"
+fi
+rm -f "$PROJ/web/lnk"
 expect "TARGET runner: not local in another project, after a substitution" "$(json_bash "V=\$(date +%s) cd $OUTSIDE && npx eslint .")" deny "implicit package runner"
 printf 'project_install_scripts: approved\n' > "$PROJ/policy.tmp"; mkdir -p "$PROJ/.craftsman"; mv "$PROJ/policy.tmp" "$PROJ/.craftsman/integration-policy.yaml"; publish
 expect_silent "TARGET-PROJECT the base branch's exception covers this repository" "$(json_bash 'npm ci --prefix web')"

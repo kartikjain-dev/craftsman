@@ -225,9 +225,9 @@ new-capability judgement, scope discipline, and hand-rolled subsystems written w
   itself (`make` without `-f`), piped as a group into anything but a shell or interpreter
   (`{ cat <<EOF … } | docker exec -i app sh`, `| make -f -`, `| ssh host`), or written as `crontab` schedule
   lines. Control: the sandbox.
-- **A stored file run by `git bisect run`, `sudo -s <` or a setting** (`PAGER="sh notes.txt" git log`): any file in a call
-  that starts no script, a `.txt` or `.md` file in every call, and a data file (`.json`, `.jsonl`, `.ndjson`, `.tsv`)
-  that no script in the call is given. Control: the sandbox.
+- **A stored file run by `git bisect run`, `sudo -s <` or a setting** (`PAGER="sh notes.txt" git log`). The guard
+  sees that only when a script in the same call is given the file (for a `.txt` or `.md` file not even then), or when
+  the call starts any script and the file has a shell's extension or none. Control: the sandbox.
 - **A `.txt` or `.md` file stored in the same call** and run by an interpreter other than a shell
   (`python3 notes.txt`, `awk 'BEGIN{system("sh notes.txt")}'`), by another user or container
   (`su app notes.txt`, `docker cp` and then `docker exec`), through a variable that `make -f` or
