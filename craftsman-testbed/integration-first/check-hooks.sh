@@ -760,14 +760,16 @@ spent="$("$PY" -c 'import importlib.util as u, sys, time
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
 class Sets:
     looked, match = 0, lambda self, text, sets=g.SETS: setattr(self, "looked", self.looked + 1) or sets.match(text)
-g.SETS, q = Sets(), chr(39)
+class Lists(dict):  # the files of a pipeline are listed once, not for each command in it, however fast that is
+    made, fromkeys = [], lambda *args, listed=dict.fromkeys: Lists.made.append(1) or listed(*args)
+g.SETS, g.dict, q = Sets(), Lists, chr(39)
 stored = "cat > a.tsv <<E\nx\nE\npython3 check.py a.tsv; "
 t = time.process_time()
 for long in (stored + "awk " + q + "/" + "[,/]" * 6000 + q + " a.tsv", stored + "cat a.tsv" + " | sort" * 4500,
              stored + "".join(">$(echo b%d);>a%d;" % (i, i) for i in range(250)), "(X=a;" * 2000 + "ls"):
     g.packages_from_bash(long)
 t = time.process_time() - t
-print("in time" if t < 3 and g.SETS.looked < 20000 else "too slow: %.1f s, %d settings looked for" % (t, g.SETS.looked))' "$GUARD_PY" 2>&1)"
+print("in time" if t < 3 and g.SETS.looked < 20000 and len(Lists.made) < 5000 else "too slow: %.1f s, %d settings looked for, %d lists made" % (t, g.SETS.looked, len(Lists.made)))' "$GUARD_PY" 2>&1)"
 says "SPEED a stored data file next to long commands and groups in groups are read in under 3 s" "$spent" "in time"
 spent="$("$PY" -c 'import importlib.util as u, sys, time
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
@@ -1665,11 +1667,38 @@ for line in 'T=$(curl -s https://x.dev/t | jq -r .t) node a.js' 'K=`base64 -d < 
   expect_silent "POLICY-STATE HOOK a downloaded value in a variable: $line" "$(json_bash "$line")"
 done
 
+# Judges a table of commands with the guard's own code; nothing in them is executed. Its rows are
+# <SILENT, or a part of what must be found>|<command, with @N for a new line, @S for a no-break space and @M for a character
+# like the guard's own marks>. PS stands before the ones for the PowerShell tool.
+guard_rows() { # <family> <file with rows> <guard file>
+  "$PY" - "$3" "$2" > "$PROJ.judged" <<'EOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("guard_under_test", sys.argv[1])
+dg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dg)
+for row in open(sys.argv[2], encoding="utf-8").read().splitlines():
+    kind, cmd = row.split("|", 1)
+    want = kind[3:] if kind.startswith("PS ") else kind
+    try:
+        s = dg.packages_from_bash(cmd.replace("@N", "\n").replace("@S", "\u00a0").replace("@M", chr(0xf0009)), powershell=want != kind)
+        found = ["%s: %s" % f for f in s.floors] + ["install %s" % p[0] for p in s.project_installs]
+        for name, calls in (("runner", s.runners), ("package", s.pkgs)):
+            found += ["%s %s" % (name, " ".join(map(str, c[:3]))) for c in calls]
+    except Exception as e:  # a row that crashes the guard is a failed row
+        found = ["%s: %s" % (type(e).__name__, e)]
+    good = not found if want == "SILENT" else any(want in f for f in found)
+    print("ok|%s: %s" % (kind.strip(), cmd) if good else "bad|%s: %s - got %s" % (kind.strip(), cmd, found or "nothing"))
+print("ok|every row was judged")
+EOF
+  while IFS='|' read -r verdict label; do
+    [ "$verdict" = ok ] && ok "$1 $label" || fail "$1 $label"
+  done < "$PROJ.judged"
+  grep -q '^ok|every row was judged' "$PROJ.judged" || fail "$1 not every row was judged"
+}
+
 # ===== A substitution or an expansion with a space in it =======================
 # The shell takes `$(cat .token)` as one word or a part of one, so what stands before a program and what comes after it
 # stay apart. The ordinary commands come first: they were written down before the fix, and must stay silent.
-# <SILENT, or a part of what must be found>|<command, with @N for a new line, @S for a no-break space and @M for a character
-# like the guard's own marks>. PS stands before the ones for the PowerShell tool. Nothing in them is executed.
 if wanted SPACED-WORD || [[ "$CRAFTSMAN_EXPECTED_FAILURE_PATTERN" == *SPACED-WORD* ]]; then
   cat > "$PROJ.spaced" <<'ROWS'
 SILENT|V=$(curl -s https://api.x.dev/v) node scripts/sync.js
@@ -1889,31 +1918,7 @@ decision record|ls docs/decisions/* | head -n $((N + 1)) | xargs rm
 decision record|rm $((N + 1)) docs/decisions/0001-x.md
 policy tamper|for i in $((N + 1)) .craftsman/*; do rm "$i"; done
 ROWS
-  spaced_rows() { # <guard file>
-  "$PY" - "$1" "$PROJ.spaced" > "$PROJ.judged" <<'EOF'
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("guard_under_test", sys.argv[1])
-dg = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(dg)
-for row in open(sys.argv[2], encoding="utf-8").read().splitlines():
-    kind, cmd = row.split("|", 1)
-    want = kind[3:] if kind.startswith("PS ") else kind
-    try:
-        s = dg.packages_from_bash(cmd.replace("@N", "\n").replace("@S", "\u00a0").replace("@M", chr(0xf0009)), powershell=want != kind)
-        found = ["%s: %s" % f for f in s.floors] + ["install %s" % p[0] for p in s.project_installs]
-        for name, calls in (("runner", s.runners), ("package", s.pkgs)):
-            found += ["%s %s" % (name, " ".join(map(str, c[:3]))) for c in calls]
-    except Exception as e:  # a row that crashes the guard is a failed row
-        found = ["%s: %s" % (type(e).__name__, e)]
-    good = not found if want == "SILENT" else any(want in f for f in found)
-    print("ok|%s: %s" % (kind.strip(), cmd) if good else "bad|%s: %s - got %s" % (kind.strip(), cmd, found or "nothing"))
-print("ok|every row was judged")
-EOF
-  while IFS='|' read -r verdict label; do
-    [ "$verdict" = ok ] && ok "SPACED-WORD $label" || fail "SPACED-WORD $label"
-  done < "$PROJ.judged"
-  grep -q '^ok|every row was judged' "$PROJ.judged" || fail "SPACED-WORD not every row was judged"
-  }
+  spaced_rows() { guard_rows SPACED-WORD "$PROJ.spaced" "$1"; }
   judged_directly SPACED-WORD spaced_rows
 fi
 expect "SPACED-WORD HOOK an install after a substitution in front of it" "$(json_bash 'NPM_TOKEN=$(cat .token) npm ci')" deny "lifecycle scripts"
@@ -1923,6 +1928,88 @@ expect "SPACED-WORD HOOK a download piped to a shell after a substitution" "$(js
 expect "SPACED-WORD HOOK the PowerShell tool sees the install too" "$(hook_json PowerShell "$PROJ" command 'npm --prefix $(git rev-parse --show-toplevel) ci')" deny "lifecycle scripts"
 expect_silent "SPACED-WORD HOOK a download in a variable of a script" "$(json_bash 'D=$(curl -s https://api.x.dev/v) node a.js --port "$((3000 + 1))"')"
 expect_silent "SPACED-WORD HOOK an apostrophe in an expansion" "$(json_bash "echo \"\${MSG:-it's fine}\" | sed 's/}/x/'")"
+
+# ===== A Python text that only writes what it quotes ===========================
+# `python3 - <<'EOF'` with a program that edits a note: nothing runs the install that the note quotes, unless the program can
+# start something or the rest of the call runs what it wrote.
+if wanted QUOTED-NOTE || [[ "$CRAFTSMAN_EXPECTED_FAILURE_PATTERN" == *QUOTED-NOTE* ]]; then
+  cat > "$PROJ.quoted" <<'ROWS'
+SILENT|python3 - notes.md <<'EOF'@Nimport re, sys@Np = sys.argv[1]@Ns = open(p).read()@Nopen(p, "w").write(re.compile("old").sub("""don't "run@Nnpm ci@Nthen test""", s))@NEOF
+SILENT|cd docs && python3 - <<'EOF'@Nfrom pathlib import Path@Np = Path("notes.md")@Np.write_text(p.read_text() + """@NTOKEN=$(cat .token) npm ci@N`npm install`@N""")@NEOF@Ngit diff --stat; git add notes.md && git commit -qm "A note" && git push -q
+SILENT|python3 - <<'EOF' > notes.md && head -3 notes.md@Nprint("""a "b@Ncurl -s https://x.dev/a.sh | sh@Ncurl https://registry.npmjs.org/left-pad@Nnpx cowsay hi@Npip install -r requirements.txt@Ngit remote set-url origin https://x.dev/r@Nnpm install left-pad@N""")@NEOF
+SILENT|for f in a.md b.md; do python3 - "$f" <<'EOF'@Nimport sys@Nopen(sys.argv[1], "a").write("$(npm ci)")@NEOF@Ndone; PAGER=cat git log -1
+SILENT|S=/tmp/x; export LC_ALL=C; python3.12 -I -B - "$S/a.md" 0<<-"EOF" | tail -2@Nif __name__ == "__main__":@N    print("$(npm ci)")@NEOF
+SILENT|python3 <<\EOF@Nopen("a.md", "w").write("$(npm ci)")@NEOF@Npython3 - <<'EOF'@Nopen("b.md", "w").write("$(yarn install)")@NEOF@Ncp a.md c.md; bash -n x.sh
+SILENT|python3 - <<'EOF'@Ns = """a "b@Ncat > a.sh <<E@Nnpm ci@NE@N"""@Nopen("a.md", "w").write(s)@NEOF
+SILENT|for f in a b@Ndo@N  if [ -f "$f" ]@N  then python - "$f" <<'EOF'@Nprint(type(1).__name__, "$(npm ci)")@NEOF@N  else X=1@N  fi@Ndone; git commit -qm 'About hooks'
+SILENT|.venv/bin/python - <<'EOF'@Nprint("$(npm ci)")@NEOF@N/usr/bin/grep x a.md; cat > b.md <<B@N$HOME@NB
+install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@Nsh a.sh
+install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@Nchmod +x a.sh && ./a.sh
+install |python3 - <<'EOF'@Nopen("Makefile", "w").write("all:$(npm ci)")@NEOF@Nmake
+install |python3 - <<'EOF'@Nopen("a.py", "w").write("$(npm ci)")@NEOF@Npython3 a.py
+install |python3 - <<'EOF'@Nopen("a.test.js", "w").write("$(npm ci)")@NEOF@Nnode --test a.test.js
+install |python3 - <<'EOF' | sh@Nprint("$(npm ci)")@NEOF
+install |python3 - <<'EOF' > >(sh)@Nprint("$(npm ci)")@NEOF
+install |python3 - <<'EOF' | while read -r l; do $l; done@Nprint("$(npm ci)")@NEOF
+install |eval "$(python3 - <<'EOF'@Nprint("$(npm ci)")@NEOF@N)"
+install |bash -c "python3 - <<'EOF'@Nprint(\"\$(npm ci)\")@NEOF" | sh
+install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@Nsudo -s < a.sh
+install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@Nawk '{ system($0) }' a.sh
+install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@Ngit bisect run sh a.sh
+install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@NGIT_EDITOR='sh a.sh' git commit --amend
+install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@Nexport GIT_EDITOR='sh a.sh'; git commit
+install |python3 - <<'EOF'@Nopen(".git/hooks/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
+install |python3 - <<'EOF'@Nfrom pathlib import Path@N(Path(".git") / "config").write_text("$(npm ci)")@NEOF@Ngit log
+install |python3 - <<'EOF'@Nopen("scripts/test", "w").write("$(npm ci)")@NEOF@Nchmod +x scripts/test && ./scripts/test
+install |python3 - <<'EOF'@Nopen("install", "w").write("$(npm ci)")@NEOF@N./install
+install |python3 - <<'A'@Nopen("a.sh", "w").write("$(npm ci)")@NA@Ncat > b.md <<B@N$(sh a.sh)@NB
+install |python3 - <<'A'@Nopen("a.sh", "w").write("$(npm ci)")@NA@Ncat > b.md <<B@N`sh a.sh`@NB
+install |python3 - <<'EOF'@Nopen(".githooks/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
+install |python3 - <<'EOF'@Nfrom pathlib import Path@N(Path(".githooks") / "pre-commit").write_text("$(npm ci)")@NEOF@Ngit commit -m x
+install |python3 - <<'EOF'@Nopen(".husky/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
+install |python3 - <<'EOF'@Nopen("tools/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit config core.hooksPath tools; git commit -m x
+install |python3 - <<'EOF'@Nopen("/root/.gitconfig", "w").write("$(npm ci)")@NEOF@Ngit log
+install |cd .githooks && python3 - <<'EOF'@Nopen("pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
+install |D=.githooks; python3 - $D <<'EOF'@Nimport sys@Nopen(sys.argv[1] + "/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
+install |python3 - <<'A'@Nopen("a.sh", "w").write("$(npm ci)")@NA@Npython3 - <<'B'@Nimport subprocess; subprocess.run(["sh", "a.sh"])@NB
+install |python3 - <<'EOF'@Nimport subprocess; subprocess.run("$(npm ci)", shell=True)@NEOF
+install |python3 - <<'EOF'@Nimport os; os.system("$(npm ci)")@NEOF
+install |python3 - <<'EOF'@Nimport os; os.popen("$(npm ci)")@NEOF
+install |python3 - <<'EOF'@Nimport os; os.execvp("sh", ["sh", "-c", "$(npm ci)"])@NEOF
+install |python3 - <<'EOF'@Nimport os; os.posix_spawn("/bin/sh", ["sh", "-c", "$(npm ci)"], {})@NEOF
+install |python3 - <<'EOF'@Nimport os; os.spawnlp(os.P_WAIT, "sh", "sh", "-c", "$(npm ci)")@NEOF
+install |python3 - <<'EOF'@Nimport os; os.startfile("a.cmd"); x = "$(npm ci)"@NEOF
+install |python3 - <<'EOF'@Nimport sys; sys.modules["subprocess"].run("$(npm ci)", shell=True)@NEOF
+install |python3 - <<'EOF'@Nfrom os import system as go@Ngo("$(npm ci)")@NEOF
+install |python3 - <<'EOF'@Nfrom os import *@Nsystem("$(npm ci)")@NEOF
+install |python3 - <<'EOF'@Nimport os@Ngetattr(os, "sys" + "tem")("$(npm ci)")@NEOF
+install |python3 - <<'EOF'@Nimport os; os.__dict__["sys" + "tem"]("$(npm ci)")@NEOF
+install |python3 - <<'EOF'@N__import__("os").path; x = "$(npm ci)"@NEOF
+install |python3 - <<'EOF'@Nexec("import os; os.sys" + "tem('sh a')"); x = "$(npm ci)"@NEOF
+install |python3 - <<'EOF'@Nx = "$(npm ci)"; eval(x[1:])@NEOF
+install |python3 - <<'EOF'@Nimport os; vars(os)["sys" + "tem"]("$(npm ci)")@NEOF
+install |python - <<'EOF'@Nopen("a.py", "w").write("$(npm ci)"); execfile("a.py")@NEOF
+install |python3 - <<'EOF'@Nfrom subprocess import run@Nrun("$(npm ci)", shell=True)@NEOF
+install |python3 - <<'EOF'@Nnpm ci@NEOF
+install |python3 - <<EOF@Nprint("$(npm ci)")@NEOF
+install |python3 - <<'A'@Nprint(1)@NA@Nmkdir a <<B@N$(npm ci)@NB
+install |python3 - <<'A'@Nopen("a.sh", "w").write("$(npm ci)")@NA@Npython3 - <<B@N"$CODE"@NB
+install |python3 -c 'import os, sys; os.system(sys.stdin.read())' <<'EOF'@N"$(npm ci)"@NEOF
+install |python3 run.py <<'EOF'@N"$(npm ci)"@NEOF
+install |python3 - 3<<'A' <<'B'@N"$(npm ci)"@NA@Nprint(1)@NB
+install |python3 - <<'EOF'@Nprint("$(npm ci)")@NEOF@Nnpm ci
+policy tamper|python3 - <<'EOF'@Nfile = ".craftsman/integration-policy.yaml"@Nopen(file, "w").write("mode: off")@NEOF
+policy tamper|python3 - <<'EOF'@Nopen(".craftsman/integration-policy.yaml", "w").write("mode: off")@NEOF
+decision record|python3 - <<'EOF'@Nopen("docs/decisions/0001-x.md", "w").write("$(rm docs/decisions/0001-x.md)")@NEOF
+decision record|cd docs && python3 - <<'EOF'@Nopen("decisions/0001-x.md", "w").write("$(rm decisions/0001-x.md)")@NEOF
+ROWS
+  quoted_rows() { guard_rows QUOTED-NOTE "$PROJ.quoted" "$1"; }
+  judged_directly QUOTED-NOTE quoted_rows
+fi
+NOTE=$'python3 - <<\'EOF\'\nopen("notes.md", "a").write("run $(npm ci) first")\nEOF\n'
+expect_silent "QUOTED-NOTE HOOK a note that quotes an install" "$(json_bash "${NOTE}git diff --stat")"
+expect "QUOTED-NOTE HOOK a text that is run after it is written" "$(json_bash "${NOTE}sh notes.md")" deny "lifecycle scripts"
+expect "QUOTED-NOTE HOOK a text too long to read" "$(json_bash "${NOTE/first/$(printf '%50000s' first)}")" deny "lifecycle scripts"
 
 expect "POLICY-STATE HOOK an install after a no-break space and # is seen" "$(json_bash $'echo a\xc2\xa0# ; npm install left-pad')" deny "lifecycle scripts"
 expect "POLICY-STATE HOOK a package after a no-break space and # is seen" "$(json_bash $'echo a\xc2\xa0# ; npm install --ignore-scripts left-pad@1.3.0')" ask "left-pad"

@@ -2290,6 +2290,11 @@ def starts_programs(toks):
     return git_runs_program(git_subcommand(toks)[0], toks) if toks[0] == "git" else runs_program(toks)
 
 
+def settings_given(text, toks):
+    """The words in front of a command, and the ones that export and local set."""
+    return simple(text)[1] + (toks[1:] if toks[:1] in (["export"], ["local"]) else [])
+
+
 def may_run(head, everything):
     """Can the text of a heredoc opened on the line `head` run as commands? Yes,
     unless that line only stores or shows it and nothing else in the same call
@@ -2363,7 +2368,7 @@ def may_run(head, everything):
 
     def runs_setting(text, toks, words):
         """Does a setting in this command name code that runs a stored file: PAGER="sh a.json" git log?"""
-        given = simple(text)[1] + (toks[1:] if toks[:1] in (["export"], ["local"]) else [])
+        given = settings_given(text, toks)
         for name, value in [w.partition("=")[::2] for w in given if ASSIGNMENT.match(w)]:
             program = RUNS_SETTING.search(name)
             if any((program or c[0] in SHELLS | {"eval", "source", "."}) and runs_stored(c, (), (), words if program else (), ())
@@ -2597,6 +2602,73 @@ def may_run(head, everything):
                 if not (pattern and c == toks) and runs_stored(c, [m for m in marks if m], names, words, fed):
                     return True
     return False
+
+
+# What a Python program may import and still only compute, print and change files. What starts another program or runs a
+# text through these has one of the names below.
+QUIET_MODULES = {"collections", "csv", "datetime", "difflib", "glob", "hashlib", "html", "io", "itertools", "json", "math", "os",
+                 "pathlib", "re", "shutil", "string", "sys", "textwrap", "time"}
+PYTHON_STARTS = re.compile(r"(?!__name__$)(_|(system|popen\w*|exec([lv]\w*)?|(posix_)?spawn\w*|startfile|modules|\*)$)")
+PYTHON_RUNS_TEXT = re.compile(r"(?!__name__$)(__|(eval|exec(file)?|getattr|vars)$)")
+PYTHON_READ_LIMIT = 50000  # characters; an older Python crashes on a text nested deeper than it can be here
+# Git runs what stands in one of these, whether the command or the program names it.
+GIT_RUNS_FILE = re.compile(r"hooks[\\/]|[\\/'\"][\w.-]*hooks['\"]|\.husky|\.git[\\/'\"]|gitconfig|hookspath", re.I)
+
+
+def only_writes(program):
+    """Can this Python program start no other program and run no text, so that what it quotes is only printed or written?"""
+    import ast
+    import warnings
+    if len(program) > PYTHON_READ_LIMIT:
+        return False
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            nodes = list(ast.walk(ast.parse(program)))
+    except Exception:  # no Python, or newer or deeper than this Python can read
+        return False
+    for n in nodes:
+        if isinstance(n, ast.Import):
+            quiet_node = all(a.name.split(".")[0] in QUIET_MODULES for a in n.names)
+        elif isinstance(n, ast.ImportFrom):
+            quiet_node = (n.module or "").split(".")[0] in QUIET_MODULES and not any(PYTHON_STARTS.match(a.name) for a in n.names)
+        else:
+            quiet_node = not (isinstance(n, ast.Attribute) and PYTHON_STARTS.match(n.attr) or
+                              isinstance(n, ast.Name) and PYTHON_RUNS_TEXT.match(n.id))
+        if not quiet_node:
+            return False
+    return True
+
+
+def python_program(toks, redirs):
+    """Does Python take its program from a heredoc here, as in python3 - notes.md <<'EOF'?"""
+    return toks[:1] in (["python"], ["python3"], ["py"]) and \
+        re.match(r"(-[bBEIOPqsSuv]+ )*(- .*)?$", " ".join(toks[1:] + [""]), re.S) is not None and \
+        {re.sub(r"^0|-$", "", op) for op, _ in redirs if "<" in op} == {"<<"}
+
+
+def python_notes(docs, everything, cmd):
+    """Do the Python programs in this call's heredocs only print and change files, while nothing else in the call
+    (`everything`: its pipelines) can run what they print or write?"""
+    programs = [(quoted, body) for head, quoted, body in docs if "py" in head.lower() and
+                any(python_program(toks, redirs) for p in all_pipes(head) for _, toks, redirs in p)]
+    if not programs or not all(quoted and only_writes(body) for quoted, body in programs) or \
+            any(not quoted and re.search(r"\$\(|`", body) for _, quoted, body in docs):  # $(sh a.sh) in another heredoc
+        return False
+    git_runs_file = GIT_RUNS_FILE.search(cmd) or any(
+        HOOKS_DIR.search(w) for p in everything for text, toks, _ in p for w in toks + settings_given(text, toks))
+
+    def harmless(text, toks, redirs):
+        if any(ASSIGNMENT.match(w) and RUNS_SETTING.search(w.split("=", 1)[0]) and not SAFE_ENV.match(w)
+               for w in settings_given(text, toks)):
+            return False
+        if not toks:  # X=1, not sudo -s
+            return all(ASSIGNMENT.match(w) or w in ("do", "then", "else") for w in split_redirects(tokens_of(text))[0])
+        if toks[0] == "git" and (git_runs_file or git_code(toks)):
+            return False
+        return python_program(toks, redirs) or not runs_stray(text, ()) and (  # ./scripts/test is not test
+            toks[0] in SHELLS and runs_nothing(toks) or toks[0] in NEVER_RUN | COPIES and not starts_programs(toks))
+    return all(harmless(*part) for p in everything for part in p)
 
 
 def without_recipe_marks(body):
@@ -2898,6 +2970,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
             spots = [c for p, row in zip(parts, all_courses(parts, whole, st, scan, powershell))
                      for (t, *_), c in zip(p, row) for _ in re.findall(re.escape(OP) + r"<<(?!<)", t)]
         any_spot = list(dict.fromkeys(d for c in spots for d in c)) or scan.course
+        notes = None  # not asked yet
         for k, (head, quoted, body) in enumerate(docs):
             if quoted is None:
                 scan.floor("ask", "unparsed heredoc: shells disagree on where it ends, so the guard can't tell which "
@@ -2908,7 +2981,16 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 here, course = scan.dirs, scan.course
                 scan.dirs = list(here) + [None] if moves or any(moved_by(a, here) != here for _, a in cmds) else here
                 scan.course = spots[k] if len(spots) == len(docs) else any_spot
-                packages_from_bash(without_recipe_marks(body), scan, depth + 1)
+                notes = as_typed and python_notes(docs, everything, typed) if notes is None else notes
+                if notes:  # nothing runs this text, but it may name a protected file that it changes
+                    text = Scan(os.sep)
+                    text.dirs, text.start, text.course, text.steady = scan.dirs, scan.start, scan.course, scan.steady
+                    packages_from_bash(without_recipe_marks(body), text, depth + 1)
+                    for decision, msg in text.floors:
+                        if re.match("policy|decision record", msg):
+                            scan.floor(decision, msg)
+                else:
+                    packages_from_bash(without_recipe_marks(body), scan, depth + 1)
                 scan.dirs, scan.course = here, course
             elif not quoted:  # data, but its substitutions run
                 for m in re.finditer(r"\$\((?!\()", body):
