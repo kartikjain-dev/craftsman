@@ -9,6 +9,8 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+## [0.21.3] - 2027-01-01
+
 ### Fixed
 - The dependency guard no longer refuses a command in which Python edits a note, a changelog or another text that quotes
   an install, a download or a package runner (`python3 - <<'EOF'`). It took the quoted line for a command. This holds only
