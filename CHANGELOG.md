@@ -9,6 +9,13 @@ Version numbers track `.claude-plugin/plugin.json` (kept in sync with the root
 
 ## [Unreleased]
 
+### Fixed
+- The dependency guard no longer refuses a command in which Python edits a note, a changelog or another text that quotes
+  an install, a download or a package runner (`python3 - <<'EOF'`). It took the quoted line for a command. This holds only
+  for a program that can't start another one, in a command that doesn't run what the program writes. With an unquoted end
+  word (`<<EOF`), or a test run in the same command, such a text is still judged as commands; run the test in a command
+  of its own.
+
 ## [0.21.2] - 2026-12-31
 
 ### Changed
