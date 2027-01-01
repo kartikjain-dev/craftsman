@@ -760,14 +760,16 @@ spent="$("$PY" -c 'import importlib.util as u, sys, time
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
 class Sets:
     looked, match = 0, lambda self, text, sets=g.SETS: setattr(self, "looked", self.looked + 1) or sets.match(text)
-g.SETS, q = Sets(), chr(39)
+class Lists(dict):  # the files of a pipeline are listed once, not for each command in it, however fast that is
+    made, fromkeys = [], lambda *args, listed=dict.fromkeys: Lists.made.append(1) or listed(*args)
+g.SETS, g.dict, q = Sets(), Lists, chr(39)
 stored = "cat > a.tsv <<E\nx\nE\npython3 check.py a.tsv; "
 t = time.process_time()
 for long in (stored + "awk " + q + "/" + "[,/]" * 6000 + q + " a.tsv", stored + "cat a.tsv" + " | sort" * 4500,
              stored + "".join(">$(echo b%d);>a%d;" % (i, i) for i in range(250)), "(X=a;" * 2000 + "ls"):
     g.packages_from_bash(long)
 t = time.process_time() - t
-print("in time" if t < 3 and g.SETS.looked < 20000 else "too slow: %.1f s, %d settings looked for" % (t, g.SETS.looked))' "$GUARD_PY" 2>&1)"
+print("in time" if t < 3 and g.SETS.looked < 20000 and len(Lists.made) < 5000 else "too slow: %.1f s, %d settings looked for, %d lists made" % (t, g.SETS.looked, len(Lists.made)))' "$GUARD_PY" 2>&1)"
 says "SPEED a stored data file next to long commands and groups in groups are read in under 3 s" "$spent" "in time"
 spent="$("$PY" -c 'import importlib.util as u, sys, time
 s = u.spec_from_file_location("g", sys.argv[1]); g = u.module_from_spec(s); s.loader.exec_module(g)
