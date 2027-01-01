@@ -2984,7 +2984,7 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 notes = as_typed and python_notes(docs, everything, typed) if notes is None else notes
                 if notes:  # nothing runs this text, but it may name a protected file that it changes
                     text = Scan(os.sep)
-                    text.dirs, text.start, text.course = scan.dirs, scan.start, scan.course
+                    text.dirs, text.start, text.course, text.steady = scan.dirs, scan.start, scan.course, scan.steady
                     packages_from_bash(without_recipe_marks(body), text, depth + 1)
                     for decision, msg in text.floors:
                         if re.match("policy|decision record", msg):

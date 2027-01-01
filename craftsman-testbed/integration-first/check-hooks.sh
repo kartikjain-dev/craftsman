@@ -1996,6 +1996,7 @@ install |python3 -c 'import os, sys; os.system(sys.stdin.read())' <<'EOF'@N"$(np
 install |python3 run.py <<'EOF'@N"$(npm ci)"@NEOF
 install |python3 - 3<<'A' <<'B'@N"$(npm ci)"@NA@Nprint(1)@NB
 install |python3 - <<'EOF'@Nprint("$(npm ci)")@NEOF@Nnpm ci
+policy tamper|python3 - <<'EOF'@Nfile = ".craftsman/integration-policy.yaml"@Nopen(file, "w").write("mode: off")@NEOF
 policy tamper|python3 - <<'EOF'@Nopen(".craftsman/integration-policy.yaml", "w").write("mode: off")@NEOF
 decision record|python3 - <<'EOF'@Nopen("docs/decisions/0001-x.md", "w").write("$(rm docs/decisions/0001-x.md)")@NEOF
 decision record|cd docs && python3 - <<'EOF'@Nopen("decisions/0001-x.md", "w").write("$(rm decisions/0001-x.md)")@NEOF
