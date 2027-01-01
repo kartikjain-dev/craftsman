@@ -175,7 +175,9 @@ PowerShell tools. In every mode, warn and off included:
   What a Python program in a heredoc quotes, as when it edits a note, isn't judged either, but only when the shell
   fills nothing in (`python3 - <<'EOF'`), the program imports nothing but a few standard modules such as `re`, `json`,
   `os` and `pathlib` and uses no name that starts a program or runs a text (`os.system`, `exec`, `getattr`), and the rest
-  of the call only reads, copies or uses git. The policy folder and the decision records still count when it names them;
+  of the call only reads, copies or uses git. With git in the call, the note is judged when the call names a place git
+  runs files from (`hooks/`, `.husky`, `.git/`, `core.hooksPath`), even if only in the note's text. The policy folder and
+  the decision records still count when it names them;
 - `xargs` adds words the guard can't see: an install that takes its package list from `xargs` counts as
   an unapproved, unpinned package (by policy mode), and a package runner or package manager that gets
   its package or subcommand that way is denied;

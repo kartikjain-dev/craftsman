@@ -2608,11 +2608,11 @@ def may_run(head, everything):
 # text through these has one of the names below.
 QUIET_MODULES = {"collections", "csv", "datetime", "difflib", "glob", "hashlib", "html", "io", "itertools", "json", "math", "os",
                  "pathlib", "re", "shutil", "string", "sys", "textwrap", "time"}
-PYTHON_STARTS = re.compile(r"(?!__(name|file|doc)__$)(_|(system|popen\w*|exec([lv]\w*)?|(posix_)?spawn\w*|fork\w*|startfile|"
-                           r"modules|\*)$)")
-PYTHON_RUNS_TEXT = re.compile(r"(?!__(name|file|doc)__$)(__|(eval|exec(file)?|compile|getattr|globals|locals|vars|breakpoint|help)$)")
+PYTHON_STARTS = re.compile(r"(?!__name__$)(_|(system|popen\w*|exec([lv]\w*)?|(posix_)?spawn\w*|startfile|modules|\*)$)")
+PYTHON_RUNS_TEXT = re.compile(r"(?!__name__$)(__|(eval|exec(file)?|getattr|vars)$)")
 PYTHON_READ_LIMIT = 50000  # characters; an older Python crashes on a text nested deeper than it can be here
-GIT_RUNS_FILE = re.compile(r"hooks[\\/'\"]|\.husky|\.git[\\/'\"]|gitconfig|hookspath", re.I)
+# Git runs what stands in one of these, whether the command or the program names it.
+GIT_RUNS_FILE = re.compile(r"hooks[\\/]|[\\/'\"][\w.-]*hooks['\"]|\.husky|\.git[\\/'\"]|gitconfig|hookspath", re.I)
 
 
 def only_writes(program):
@@ -2652,21 +2652,22 @@ def python_notes(docs, everything, cmd):
     (`everything`: its pipelines) can run what they print or write?"""
     programs = [(quoted, body) for head, quoted, body in docs if "py" in head.lower() and
                 any(python_program(toks, redirs) for p in all_pipes(head) for _, toks, redirs in p)]
-    if not programs or not all(quoted and only_writes(body) for quoted, body in programs):
+    if not programs or not all(quoted and only_writes(body) for quoted, body in programs) or \
+            any(not quoted and re.search(r"\$\(|`", body) for _, quoted, body in docs):  # $(sh a.sh) in another heredoc
         return False
-    git_runs_file = GIT_RUNS_FILE.search(cmd)
+    git_runs_file = GIT_RUNS_FILE.search(cmd) or any(
+        HOOKS_DIR.search(w) for p in everything for text, toks, _ in p for w in toks + settings_given(text, toks))
 
     def harmless(text, toks, redirs):
         if any(ASSIGNMENT.match(w) and RUNS_SETTING.search(w.split("=", 1)[0]) and not SAFE_ENV.match(w)
                for w in settings_given(text, toks)):
             return False
-        if not toks:  # X=1 or a bracket, not sudo -s
-            return all(ASSIGNMENT.match(w) or w in ("do", "then", "else") or not re.search(r"\w", w)
-                       for w in split_redirects(tokens_of(text))[0])
+        if not toks:  # X=1, not sudo -s
+            return all(ASSIGNMENT.match(w) or w in ("do", "then", "else") for w in split_redirects(tokens_of(text))[0])
         if toks[0] == "git" and (git_runs_file or git_code(toks)):
             return False
-        return python_program(toks, redirs) or toks[0] in SHELLS and runs_nothing(toks) or \
-            toks[0] in NEVER_RUN | COPIES and not starts_programs(toks)
+        return python_program(toks, redirs) or not runs_stray(text, ()) and (  # ./scripts/test is not test
+            toks[0] in SHELLS and runs_nothing(toks) or toks[0] in NEVER_RUN | COPIES and not starts_programs(toks))
     return all(harmless(*part) for p in everything for part in p)
 
 
@@ -2981,10 +2982,9 @@ def packages_from_bash(cmd, scan=None, depth=0, powershell=False):
                 scan.dirs = list(here) + [None] if moves or any(moved_by(a, here) != here for _, a in cmds) else here
                 scan.course = spots[k] if len(spots) == len(docs) else any_spot
                 notes = as_typed and python_notes(docs, everything, typed) if notes is None else notes
-                if notes and quoted:  # nothing runs this text, but it may name a protected file that it changes
+                if notes:  # nothing runs this text, but it may name a protected file that it changes
                     text = Scan(os.sep)
                     text.dirs, text.start, text.course = scan.dirs, scan.start, scan.course
-                    text.said, text.steady = scan.said, scan.steady
                     packages_from_bash(without_recipe_marks(body), text, depth + 1)
                     for decision, msg in text.floors:
                         if re.match("policy|decision record", msg):

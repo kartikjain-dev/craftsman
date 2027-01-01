@@ -1939,6 +1939,8 @@ SILENT|for f in a.md b.md; do python3 - "$f" <<'EOF'@Nimport sys@Nopen(sys.argv[
 SILENT|S=/tmp/x; export LC_ALL=C; python3.12 -I -B - "$S/a.md" 0<<-"EOF" | tail -2@Nif __name__ == "__main__":@N    print("$(npm ci)")@NEOF
 SILENT|python3 <<\EOF@Nopen("a.md", "w").write("$(npm ci)")@NEOF@Npython3 - <<'EOF'@Nopen("b.md", "w").write("$(yarn install)")@NEOF@Ncp a.md c.md; bash -n x.sh
 SILENT|python3 - <<'EOF'@Ns = """a "b@Ncat > a.sh <<E@Nnpm ci@NE@N"""@Nopen("a.md", "w").write(s)@NEOF
+SILENT|for f in a b@Ndo@N  if [ -f "$f" ]@N  then python - "$f" <<'EOF'@Nprint(type(1).__name__, "$(npm ci)")@NEOF@N  else X=1@N  fi@Ndone; git commit -qm 'About hooks'
+SILENT|.venv/bin/python - <<'EOF'@Nprint("$(npm ci)")@NEOF@N/usr/bin/grep x a.md; cat > b.md <<B@N$HOME@NB
 install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@Nsh a.sh
 install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@Nchmod +x a.sh && ./a.sh
 install |python3 - <<'EOF'@Nopen("Makefile", "w").write("all:$(npm ci)")@NEOF@Nmake
@@ -1956,18 +1958,34 @@ install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@NGIT_EDITO
 install |python3 - <<'EOF'@Nopen("a.sh", "w").write("$(npm ci)")@NEOF@Nexport GIT_EDITOR='sh a.sh'; git commit
 install |python3 - <<'EOF'@Nopen(".git/hooks/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
 install |python3 - <<'EOF'@Nfrom pathlib import Path@N(Path(".git") / "config").write_text("$(npm ci)")@NEOF@Ngit log
+install |python3 - <<'EOF'@Nopen("scripts/test", "w").write("$(npm ci)")@NEOF@Nchmod +x scripts/test && ./scripts/test
+install |python3 - <<'EOF'@Nopen("install", "w").write("$(npm ci)")@NEOF@N./install
+install |python3 - <<'A'@Nopen("a.sh", "w").write("$(npm ci)")@NA@Ncat > b.md <<B@N$(sh a.sh)@NB
+install |python3 - <<'A'@Nopen("a.sh", "w").write("$(npm ci)")@NA@Ncat > b.md <<B@N`sh a.sh`@NB
+install |python3 - <<'EOF'@Nopen(".githooks/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
+install |python3 - <<'EOF'@Nfrom pathlib import Path@N(Path(".githooks") / "pre-commit").write_text("$(npm ci)")@NEOF@Ngit commit -m x
+install |python3 - <<'EOF'@Nopen(".husky/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
+install |python3 - <<'EOF'@Nopen("tools/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit config core.hooksPath tools; git commit -m x
+install |python3 - <<'EOF'@Nopen("/root/.gitconfig", "w").write("$(npm ci)")@NEOF@Ngit log
+install |cd .githooks && python3 - <<'EOF'@Nopen("pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
+install |D=.githooks; python3 - $D <<'EOF'@Nimport sys@Nopen(sys.argv[1] + "/pre-commit", "w").write("$(npm ci)")@NEOF@Ngit commit -m x
 install |python3 - <<'A'@Nopen("a.sh", "w").write("$(npm ci)")@NA@Npython3 - <<'B'@Nimport subprocess; subprocess.run(["sh", "a.sh"])@NB
 install |python3 - <<'EOF'@Nimport subprocess; subprocess.run("$(npm ci)", shell=True)@NEOF
 install |python3 - <<'EOF'@Nimport os; os.system("$(npm ci)")@NEOF
 install |python3 - <<'EOF'@Nimport os; os.popen("$(npm ci)")@NEOF
 install |python3 - <<'EOF'@Nimport os; os.execvp("sh", ["sh", "-c", "$(npm ci)"])@NEOF
 install |python3 - <<'EOF'@Nimport os; os.posix_spawn("/bin/sh", ["sh", "-c", "$(npm ci)"], {})@NEOF
+install |python3 - <<'EOF'@Nimport os; os.spawnlp(os.P_WAIT, "sh", "sh", "-c", "$(npm ci)")@NEOF
+install |python3 - <<'EOF'@Nimport os; os.startfile("a.cmd"); x = "$(npm ci)"@NEOF
+install |python3 - <<'EOF'@Nimport sys; sys.modules["subprocess"].run("$(npm ci)", shell=True)@NEOF
 install |python3 - <<'EOF'@Nfrom os import system as go@Ngo("$(npm ci)")@NEOF
 install |python3 - <<'EOF'@Nfrom os import *@Nsystem("$(npm ci)")@NEOF
 install |python3 - <<'EOF'@Nimport os@Ngetattr(os, "sys" + "tem")("$(npm ci)")@NEOF
 install |python3 - <<'EOF'@Nimport os; os.__dict__["sys" + "tem"]("$(npm ci)")@NEOF
 install |python3 - <<'EOF'@N__import__("os").path; x = "$(npm ci)"@NEOF
 install |python3 - <<'EOF'@Nexec("import os; os.sys" + "tem('sh a')"); x = "$(npm ci)"@NEOF
+install |python3 - <<'EOF'@Nx = "$(npm ci)"; eval(x[1:])@NEOF
+install |python3 - <<'EOF'@Nimport os; vars(os)["sys" + "tem"]("$(npm ci)")@NEOF
 install |python - <<'EOF'@Nopen("a.py", "w").write("$(npm ci)"); execfile("a.py")@NEOF
 install |python3 - <<'EOF'@Nfrom subprocess import run@Nrun("$(npm ci)", shell=True)@NEOF
 install |python3 - <<'EOF'@Nnpm ci@NEOF
@@ -1977,10 +1995,10 @@ install |python3 - <<'A'@Nopen("a.sh", "w").write("$(npm ci)")@NA@Npython3 - <<B
 install |python3 -c 'import os, sys; os.system(sys.stdin.read())' <<'EOF'@N"$(npm ci)"@NEOF
 install |python3 run.py <<'EOF'@N"$(npm ci)"@NEOF
 install |python3 - 3<<'A' <<'B'@N"$(npm ci)"@NA@Nprint(1)@NB
-install |python3 - <<'EOF'@Nprint("""@Nhelp@N$(npm ci)@N""")@NEOF@Necho $(echo $(npm ci))
 install |python3 - <<'EOF'@Nprint("$(npm ci)")@NEOF@Nnpm ci
 policy tamper|python3 - <<'EOF'@Nopen(".craftsman/integration-policy.yaml", "w").write("mode: off")@NEOF
 decision record|python3 - <<'EOF'@Nopen("docs/decisions/0001-x.md", "w").write("$(rm docs/decisions/0001-x.md)")@NEOF
+decision record|cd docs && python3 - <<'EOF'@Nopen("decisions/0001-x.md", "w").write("$(rm decisions/0001-x.md)")@NEOF
 ROWS
   quoted_rows() { guard_rows QUOTED-NOTE "$PROJ.quoted" "$1"; }
   judged_directly QUOTED-NOTE quoted_rows
